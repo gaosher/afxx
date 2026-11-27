@@ -79,7 +79,7 @@ afxx mcp upgrade --agent codex
 然后在 Codex 对话中输入 Prompt：
 
 ```text
-使用 $afx-issue-repair 修复 <issue ID>，完成验证后 commit 修复代码并生成 summary.yaml
+使用 $afx-issue-repair 修复 <issue ID>，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。完成验证后 commit 修复代码并生成 summary.yaml
 ```
 
 Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署验证 → 关联回归”，交付修复 commit、验证结论和 `summary.yaml`，不会自动 push 或发布总结。无需先手动 deploy。
@@ -507,7 +507,7 @@ afxx skills install --agent codex
 - 相同内容重复安装会跳过；
 - 已有内容不同则返回 `SKILL_CONFLICT`，保留旧文件，需先备份并移走旧目录再安装。
 
-Skill 调用示例：`使用 $afx-issue-repair 修复 AFX issue F001，验证和回归通过后 commit 修复代码并生成 summary.yaml ，等待检视。`
+Skill 调用 Prompt 示例：`使用 $afx-issue-repair 修复 AFX issue F001，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。验证和回归通过后 commit 修复代码并生成 summary.yaml ，等待检视。`
 
 ### MCP 配置与调用
 
