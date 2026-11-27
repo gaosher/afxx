@@ -940,6 +940,29 @@ def main():
 
 
 def execute(c, job, mode, component):
+    if mode != "update" or not (component or {}).get("afx"):
+        return execute_environment(c, job, mode, component)
+    from afxx import deploy_client
+
+    # Stop before taking the venv/CANN locks: active workers may hold them.
+    # Reuse the lifecycle boundary used by deploy, but preserve the registered
+    # execution environment rather than switching it to a deployment target.
+    try:
+        with deploy_client.coordinate(c, job, enabled=True) as client:
+            try:
+                return execute_environment(c, job, mode, component)
+            except BaseException:
+                marker = state_path(c)
+                state = workflow_common.read(marker) if marker.is_file() else {}
+                # A failed or unavailable rollback must never restart workers.
+                client.install_started = state.get("state") in ("updating", "invalid")
+                raise
+    except BaseException as error:
+        workflow_common.update_record(job / "result.json", state="failed", error=str(error))
+        raise
+
+
+def execute_environment(c, job, mode, component):
     workflow_common.update_record(
         job / "result.json", state="running", mode=mode, component=component
     )

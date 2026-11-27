@@ -82,9 +82,9 @@ class Coordination:
 
 
 @contextmanager
-def coordinate(c, job):
+def coordinate(c, job, *, enabled=None):
     request = common.read(job/'request.json') if (job/'request.json').exists() else {}
-    if not request.get('coordinate_client'):
+    if not (request.get('coordinate_client') if enabled is None else enabled):
         yield None
         return
     before = launcher.control(c, 'status')

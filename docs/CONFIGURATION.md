@@ -93,7 +93,7 @@ afxx env update --cann 20261123 --ops
 
 CANN 更新只接受日期或 latest，不允许降级；`--ops` 必须同时提供 `--cann`。OPS 型号使用配置覆盖或自动探测，先确定 Toolkit 发布目录再查对应 OPS，缺包在安装前失败，不回退到其他批次。未指定 OPS 时保留现有 OPS 并记录其原批次，已知跨越不兼容主版本则要求一起更新。NNAL 不在本次更新范围内。Toolkit/OPS 使用官方升级接口，所有目标 run 包先下载并校验，成功后清理安装包，失败保留现场。跨版本组件兼容性仍需实际环境验证。
 
-Python 更新失败时尝试旧锁回滚；一旦开始 CANN 安装，不承诺自动回滚，失败标记环境 invalid 并保留报告与安装日志。成功后保存实际版本、来源和哈希。更新要求 ready 的受管理环境，已有包清单、锁和缓存仍需有效；平台自动升级或手工修改造成清单漂移时，需先核对处理。不会同步 token，也不会自动停止或重启客户端，仍检查 venv 占用，更新 CANN 时额外检查其安装目录占用。
+Python 更新失败时尝试旧锁回滚；一旦开始 CANN 安装，不承诺自动回滚，失败标记环境 invalid 并保留报告与安装日志。成功后保存实际版本、来源和哈希。更新要求 ready 的受管理环境，已有包清单、锁和缓存仍需有效；平台自动升级或手工修改造成清单漂移时，需先核对处理。不会同步 token。包含 `--afx` 时，复用客户端协调器：在获取 venv/CANN 更新锁前停止唯一存活 client，并等待 daemon/supervisor 退出；成功后恢复原 home、注册的执行环境和运行意图（idle 只启动 daemon，running 启动新会话，stopped 保持停止）。不保证原会话 ID、队列或临时 dump 开关原样恢复，任务配置由 AFX 启动流程决定。回滚验证成功后恢复旧环境；回滚失败或 CANN 安装后无法回滚时保持停止。恢复失败会将任务标为失败，在 result.json 的 client_coordination 中记录，升级后的包可能已经安装成功。不含 `--afx` 时不自动启停。仍检查 venv 占用，更新 CANN 时额外检查其安装目录占用。
 
 包源默认值及 OPS 映射集中在 [package_sources.json](../afxx/environment/package_sources.json)。
 
