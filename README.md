@@ -473,6 +473,17 @@ afxx retest list
 
 ## Agent 接入
 
+### 等待部署
+
+```bash
+afxx deploy --detach --coordinate-client --request-id F001
+afxx deploy wait --request-id F001 --run 2
+```
+
+run 使用 deploy 返回的轮次；省略时固定等待器启动时的最新轮次。每 60 秒查询简短状态，stderr 显示阶段，stdout 结束时返回一次 JSON。只有 state=success 且 passed=true 才表示部署及客户端恢复完成；失败返回错误摘要和日志位置。--timeout 或 Ctrl+C 只停止等待，不取消部署。人工仍可用默认 deploy 的实时日志跟随。
+
+MCP 使用 afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-deploy-F001-2")，返回等待操作回执；低频查询 afxx_operation_status。不要重复 deploy 来等待，也不要将本机回执 completed 当成部署成功。
+
 ### 等待平台验证和回归
 
 ```bash
@@ -537,6 +548,7 @@ Agent 可使用以下结构化工具：
 | 工具 | 功能 |
 | --- | --- |
 | `afxx_deploy` | 同步源码、编包并部署，新增部署轮次 |
+| `afxx_deploy_wait` | 后台等待固定部署轮次及客户端恢复，返回操作回执 |
 | `afxx_replay` | 复跑指定 seed 或 seed 文件，支持 dump 和上传 |
 | `afxx_job_status` | 查询远端任务状态，可等待变化或查看指定 attempt |
 | `afxx_client` | 查询、启动、停止或重启远端 client |

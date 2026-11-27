@@ -317,6 +317,7 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 | 工具 | 主要参数 |
 | --- | --- |
 | afxx_deploy | request_id、dry_run |
+| afxx_deploy_wait | request_id、operation_id，选填 run、timeout |
 | afxx_replay | request_id、seed / seeds_file（二选一）、dump、upload |
 | afxx_job_status | request_id、attempt、fields、wait、since、timeout |
 | afxx_client | action=status/start/stop/restart、request_id（变更操作必填）、timeout |
@@ -488,7 +489,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 - 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 issue verify；原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、issue verify）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
-当前注册 13 个 MCP 工具（10 个业务工具、3 个辅助工具），afxx_run 仍支持 38 条 CLI 命令。
+当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），afxx_run 支持 42 条 CLI 命令。
 
 ### issue verify-check
 
@@ -557,3 +558,9 @@ verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远
 - Ctrl+C 返回 WAIT_INTERRUPTED；平台错误原样返回，任务不取消。
 
 MCP 的 afxx_issue(action="wait-for-verify") 要求 issue_id、round_no、request_id（本机等待操作恢复键），返回后台回执。仅低频查询 afxx_operation_status；同一 request_id 复用旧回执，等待器退出后若要重新等待需用新的操作ID，仍等待原 round_no。结构化入口不接受 wait/timeout；需要总超时可用 afxx_run 的同名命令传 --timeout。
+
+### 部署阻塞等待
+
+`afxx deploy wait --request-id F001 [--run 2] [--timeout 3600]` 固定启动时选中的部署轮次，每 60 秒读取简短状态，不下载完整报告。默认持续等待，stderr 刷新阶段，stdout 返回统一 JSON。event 为 completed、failed、attention 或 timeout；只有 state=success 且 passed=true 才继续，不能仅凭编包完成或安装完成判断通过。success 但 client_coordination 尚未 restored/unchanged 时返回 attention。dry-run 不可等待，unknown/not_found 返回 attention，连接错误保留错误码和已选轮次。Ctrl+C 返回 WAIT_INTERRUPTED，不取消远端任务。
+
+MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeout=3600) 的 request_id 是部署分组，operation_id 是本机等待回执键，重复调用复用同一等待操作。默认 run 在后台启动时选择并固定；建议带提交返回的 run。只查询 afxx_operation_status，检查其 result.data.passed；回执 completed 不等于部署成功。使用通用 afxx_run 时工具级 request_id 是等待回执键，CLI arguments 中的 --request-id 是部署分组。等待器退出后重启等待需使用新的 operation_id，不重新 deploy。

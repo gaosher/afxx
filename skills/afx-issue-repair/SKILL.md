@@ -70,10 +70,10 @@ TASK_CONFIG="/absolute/path/to/task-config.yaml"
 修改源码前，先部署上述主线 worktree。deploy 会同步未提交修改，提交前必须确认 worktree 干净，不包含会被同步的额外源码文件。基线与每轮候选 deploy 前均执行[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)，确认允许协调目标客户端；由 deploy 在包准备好之后停止并恢复，不能只在候选部署时处理。
 
 ```bash
-afxx deploy --config "$TASK_CONFIG" --coordinate-client --request-id <修复流程ID>
+afxx deploy --config "$TASK_CONFIG" --coordinate-client --detach --request-id <修复流程ID>
 ```
 
-记录返回的 `request_id/run` 为基线部署记录，并保存对应的主线 SHA。这个步骤仅部署，不提交平台 verify。
+记录返回的 `request_id/run` 为基线部署记录，并保存对应的主线 SHA。按第 4 步使用 deploy wait 等待该轮成功后再复跑。这个步骤仅部署，不提交平台 verify。
 
 仅当以下条件全部满足时，才可跳过本次 deploy，复用已有基线 job：
 
@@ -137,11 +137,11 @@ afxx evidence read --config "$TASK_CONFIG" --request-id <流程request-id> --run
 每轮部署使用 `--coordinate-client`，执行前阅读[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)。由远端 worker 在编包完成后停止客户端、安装并恢复；agent 不再拆开执行 stop/deploy/start。
 
 ```bash
-afxx deploy --config "$TASK_CONFIG" --coordinate-client --request-id <修复流程ID>
-afxx deploy show --config "$TASK_CONFIG" --request-id <修复流程ID> --run <候选run>
+afxx deploy --config "$TASK_CONFIG" --coordinate-client --detach --request-id <修复流程ID>
+afxx deploy wait --config "$TASK_CONFIG" --request-id <修复流程ID> --run <候选run>
 ```
 
-部署等待时查询同一 request_id/run 的 deploy show；等待 state=success，保留源码和实际包身份。断线先查记录，不重复部署。构建或安装失败不进入 verify。replay 使用 replay show 查询。
+部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy show，保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay show 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
 
 环境一致性 WARNING 不会自动阻止 AFXX；agent 应读懂差异，并确认候选环境能用于该问题。不能把带差异的配置视为精确复现证据。平台复测执行期间不覆盖它使用的候选环境。
 

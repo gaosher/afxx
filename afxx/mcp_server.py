@@ -26,6 +26,7 @@ Command = Literal[
     "deploy",
     "deploy list",
     "deploy show",
+    "deploy wait",
     "replay",
     "replay list",
     "replay show",
@@ -90,7 +91,7 @@ async def invoke(arguments):
     return process.returncode, stdout.decode("utf-8", errors="replace")
 
 
-LONG_COMMANDS = {"issue wait-for-verify", "env init", "env update", "deploy",
+LONG_COMMANDS = {"deploy wait", "issue wait-for-verify", "env init", "env update", "deploy",
                  "client start", "client stop", "client restart", "issue verify"}
 RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 JobId = Annotated[str, Field(pattern=re.compile(JOB_ID_PATTERN))]
@@ -241,6 +242,24 @@ def create_server(default_config=None):
         if coordinate_client:
             args += ["--coordinate-client"]
         return await dispatch("deploy",args,config,request_id)
+
+    @server.tool()
+    async def afxx_deploy_wait(request_id: RequestId, operation_id: RequestId,
+                               run: Annotated[int, Field(ge=1)] | None = None,
+                               timeout: Annotated[float, Field(gt=0)] | None = None,
+                               config: str | None = None) -> CallToolResult:
+        """Wait for a fixed deploy run, polling compact status every 60s in a local worker.
+        request_id is the deploy group; operation_id is the idempotent waiter receipt key.
+        Omitted run selects latest once when the worker starts. Returns an operation receipt;
+        query afxx_operation_status sparingly. Inspect result.data.passed, not just completed.
+        Timeout or interruption never cancels deployment. No package installation is triggered.
+        """
+        args = ["--request-id", request_id]
+        if run is not None:
+            args += ["--run", str(run)]
+        if timeout is not None:
+            args += ["--timeout", str(timeout)]
+        return await dispatch("deploy wait", args, config, operation_id)
 
     @server.tool()
     async def afxx_replay(request_id: RequestId, seed: str | None = None,

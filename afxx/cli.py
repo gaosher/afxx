@@ -197,13 +197,16 @@ def parse_arguments():
         if name == "deploy":
             cmd.add_argument("--coordinate-client", action="store_true", help="安装前停止目标 AFX client，成功后恢复运行或空闲状态；不恢复原队列")
             history = cmd.add_subparsers(dest="deploy_action")
-            for action in ("list", "show"):
+            for action in ("list", "show", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="deploy-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
                 query.add_argument("--request-id", required=True)
-                if action == "show":
+                if action in ("show", "wait"):
                     query.add_argument("--run", type=int)
+                if action == "wait":
+                    query.add_argument("--timeout", type=float, help="total wait seconds; default waits until completion")
+                if action == "show":
                     query.add_argument("--full", action="store_true", help="包含完整部署报告和环境快照")
         if name == "update":
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
@@ -391,6 +394,9 @@ def main():
         return workflow_jobs.environment_check(c)
     if args.command.startswith("deploy-"):
         workflow_jobs.local_preflight("status")
+        if args.command == "deploy-wait":
+            from afxx.deploy_wait import wait_for_deploy
+            return wait_for_deploy(c, args.request_id, args.run, timeout=args.timeout)
         return deploy_runs.list_runs(c, args.request_id) if args.command == "deploy-list" else deploy_runs.show(c, args.request_id, args.run, full=args.full)
     if args.command.startswith("replay-"):
         workflow_jobs.local_preflight("status")
