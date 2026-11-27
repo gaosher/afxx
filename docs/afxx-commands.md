@@ -545,3 +545,15 @@ afxx status --request-id F001 --type replay --run 2 --wait --timeout 30
 `--type` 区分独立计数的 deploy/replay；`--run` 省略时固定查询开始时的最新轮次，返回实际 run，后续轮询建议显式携带。支持原有 `--since`、`--attempt`、`--fields`。不传 `--type` 保留原独立任务查询方式，env 任务仍只需其 ENV ID。MCP 对应 `afxx_job_status(request_id=..., task_type="replay", run=2)`。
 
 verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远端通过 AFX status 采集包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 request_id，复用已冻结的 request_key。
+
+### 客户端等待验证
+
+`afxx issue wait-for-verify --issue-id F001 --round-no 1 [--timeout 3600]` 默认持续等待，每 120 秒复用 verify-check 单次查询；不提交任务，不重启或续租。stderr 显示进度，stdout 仅返回最终 JSON。
+
+- event=completed：验证与关联回归通过，或已确认没有回归候选。
+- event=failure_detected：已发现 fail/invalid/cancelled/skip；terminal=false 表示整轮尚未结束。
+- event=attention：需要检查轮次状态。
+- event=timeout：仅等待超时，不代表用例失败。
+- Ctrl+C 返回 WAIT_INTERRUPTED；平台错误原样返回，任务不取消。
+
+MCP 的 afxx_issue(action="wait-for-verify") 要求 issue_id、round_no、request_id（本机等待操作恢复键），返回后台回执。仅低频查询 afxx_operation_status；同一 request_id 复用旧回执，等待器退出后若要重新等待需用新的操作ID，仍等待原 round_no。结构化入口不接受 wait/timeout；需要总超时可用 afxx_run 的同名命令传 --timeout。

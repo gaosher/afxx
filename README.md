@@ -473,6 +473,16 @@ afxx retest list
 
 ## Agent 接入
 
+### 等待平台验证和回归
+
+```bash
+afxx issue wait-for-verify --issue-id F001 --round-no 1
+```
+
+客户端每 120 秒检查一次，stderr 显示进度；首个失败、异常或验证与回归完成时返回结构化 JSON。terminal=false 表示平台任务可能仍在执行。可用 --timeout 3600 限制总等待时间；Ctrl+C 只停止等待。连接错误退出后，恢复时重新等待原轮次即可。
+
+MCP 使用 afxx_issue(action="wait-for-verify", issue_id="F001", round_no=1, request_id="wait-F001-1")，返回后台操作回执；低频查询 afxx_operation_status，不再同时轮询平台。回执 completed 不等于验证通过，需检查 result。
+
 ### Skill 安装与使用
 
 安装随 AFXX 发布的修复和总结 skill：

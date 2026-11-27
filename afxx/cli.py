@@ -109,6 +109,7 @@ def parse_arguments():
         "issue-wait",
         "issue-verify",
         "issue-verify-check",
+        "issue-wait-for-verify",
         "issue-renew",
         "issue-release",
         "issue-detail",
@@ -140,6 +141,7 @@ def parse_arguments():
         "issue-status": "问题验证：查询平台验证和回归结果",
         "issue-wait": "问题验证：轮询等待验证和回归结果",
         "issue-verify-check": "只读检查验证和关联回归，可等待并汇总失败任务",
+        "issue-wait-for-verify": "每 120 秒检查验证和回归，出现失败或结束后返回",
         "issue-verify": "问题验证：针对已部署的 AF 提交验证",
         "issue-renew": "问题验证：续期已领取问题的租约",
         "issue-detail": "问题查询：查看生命周期、租约和历史轮次",
@@ -217,8 +219,10 @@ def parse_arguments():
         if name in issues and name != "issue-list":
             cmd.add_argument("--issue-id", required=name != "issue-verify",
                              help="AFX platform issue, e.g. F152")
-        if name in ("issue-wait", "issue-status", "issue-verify-check"):
+        if name in ("issue-wait", "issue-status", "issue-verify-check", "issue-wait-for-verify"):
             cmd.add_argument("--round-no", type=int, required=True, help="verification round returned by issue verify")
+        if name == "issue-wait-for-verify":
+            cmd.add_argument("--timeout", type=float, help="总等待秒数，默认持续等待")
         if name == "issue-verify-check":
             cmd.add_argument("--wait", action="store_true")
             cmd.add_argument("--timeout", type=float)
@@ -424,6 +428,9 @@ def main():
             if args.request_id is None:
                 print(f"issue claim --request-id {request_id}", file=sys.stderr, flush=True)
             return platform.claim(c, request_id, issue_id=args.issue_id)
+        if args.command == "issue-wait-for-verify":
+            from afxx.verify_wait import wait_for_verify
+            return wait_for_verify(c, args.issue_id, args.round_no, timeout=args.timeout)
         if args.command == "issue-verify-check":
             return platform.verify_check(c, args.issue_id, args.round_no, wait=args.wait, timeout=args.timeout)
         if args.command == "issue-release":

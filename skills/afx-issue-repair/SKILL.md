@@ -170,14 +170,14 @@ verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保
 保存返回的 verify round_no，`submitted` 只表示提交成功，client/session running 也不证明平台已派发或本机已领取。平台复测派发问题当前待平台侧定位；排队、领取和执行结果分别取证，不通过启动额外 client、重复提交 verify 或修改 AFX 领取逻辑绕过。
 
 ```bash
-afxx issue verify-check --config "$TASK_CONFIG" --issue-id <issue-id> --round-no <verify-round-no> --wait --timeout 30
+afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round-no <verify-round-no>
 ```
 
-agent 使用 issue verify-check 等待原验证轮次；MCP 调用 afxx_issue(action="verify-check", issue_id=..., round_no=..., wait=true, timeout=30)。
+只启动一次 wait-for-verify，由客户端脚本每 120 秒检查验证及关联回归。CLI 持续阻塞，stderr 显示进度，stdout 退出时返回一次 JSON。MCP 调用 afxx_issue(action="wait-for-verify", issue_id=..., round_no=..., request_id=<等待操作ID>)，返回后台回执；不要在 agent 层逐次调用 verify-check。
 
-这是只读检查，不续租、不重启、不重复提交；timed_out=true 时继续查询同一轮次。以 state=passed 为通过，failed/invalid/attention 均需检查，running 继续等待。
+等待器只读，不续租、不重启、不重复提交。首次失败（包括 skip/invalid/cancelled）、attention 或终态返回。failure_count>0 且 terminal=false 表示平台任务仍可能执行，先检查失败，不覆盖候选包。只有 state=passed 才通过。超时、中断和网络异常不算通过；恢复后继续等待原轮次，不重新提交 verify。
 
-只有 reason=no_regression_candidates 才记录平台未选择回归。只在阶段变化、新失败或完成时汇报。
+只有 reason=no_regression_candidates 才记录平台未选择回归。外层无法持续阻塞时，最多每 120 秒查询一次本地进程或 afxx_operation_status，不同时查询平台 tasks/status/verify-check。后台回执 completed 后检查 result 内的验证结果。不要逐条转述进度；正常进度最多每 5 分钟汇报一次，新失败、阻塞或最终完成及时汇报。同一 MCP 等待ID复用旧回执；等待器退出后若要重新等待，使用新的等待操作ID，保留原 issue/round。
 
 - verification 未结束：继续等待。
 - verification.outcome=failed：读取失败证据并按第 3 步停止条件分类；原错误仍存在才返回第 2/3 步。错误原因改变则记录遗留问题并收尾，不继续追查新错误。
@@ -190,13 +190,13 @@ agent 使用 issue verify-check 等待原验证轮次；MCP 调用 afxx_issue(ac
 
 ## 6. 等待关联回归
 
-平台在 verify 通过后自动选择并执行回归，无需再次提交 verify 来“触发回归”。继续查询同一个 verify round_no；AFXX 返回其 verification 和关联 regression。
+平台在 verify 通过后自动选择并执行回归，无需再次提交 verify 来“触发回归”。同一个 wait-for-verify 进程会继续跟踪关联回归，不另起轮询。
 
 - regression 存在且未结束：继续等待。
 - regression.outcome=failed：记录失败用例和证据；属于原问题且仍未解决时回到第 2/3 步，其他新错误按第 3 步的范围与停止条件记录为遗留，不自动扩展修复目标。
 - regression.outcome=invalid：处理执行环境和证据问题后再决定重试，不能计为通过。
 - state=passed 且 regression.outcome=passed：转第 7 步。
-- regression=null：继续使用 verify-check；仅 state=passed 且 reason=no_regression_candidates 时记录“平台未选择回归候选”，而非“回归用例全部通过”。running 继续等待，attention 检查证据；若用户要求必须执行回归，则报告缺口并补足要求后再完成。
+- regression=null：由等待器继续跟踪；仅 state=passed 且 reason=no_regression_candidates 时记录“平台未选择回归候选”，而非“回归用例全部通过”。running 继续等待，attention 检查证据；若用户要求必须执行回归，则报告缺口并补足要求后再完成。
 
 只使用本次候选的轮次证据，不拿后续其他修复的通过结果替代当前结果。
 
