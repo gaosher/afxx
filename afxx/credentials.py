@@ -125,7 +125,7 @@ def complete_init(c, job_id, data):
     if data.get("state") != "success" or data.get("task_type") != "init":
         return data
     # Resume with the submission's frozen paths, not a subsequently edited config.
-    frozen = Path(c["local"]["state_dir"]) / job_id / "config.yaml"
+    frozen = common.local_job(c, job_id) / "config.yaml"
     if not frozen.is_file():
         if "platform" in c:
             raise common.WorkflowError("PLATFORM_CREDENTIAL_SYNC_FAILED", "缺少本地 init 冻结配置，无法确认凭据同步目标", {"job_id": job_id, "environment_state": "success"})

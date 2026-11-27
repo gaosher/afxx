@@ -608,6 +608,30 @@ AFX client 数据目录由 AFX 自己管理，不随 workflow_root 改变；实�
 
 dump 也可能位于 client home 的 `debug/` 下；以 `evidence list` 返回的路径为准，不需要手动查数据库或猜目录。
 
+### 本地目录结构
+
+默认状态目录是 `~/.local/state/afxx`，可通过 `local.state_dir` 覆盖。deploy/replay 与远端使用相同的分组及轮次目录：
+
+```text
+~/.local/state/afxx/
+├── repair-F001/
+│   ├── deploy/run-1/          本轮提交配置、请求、执行代码及源码快照
+│   ├── deploy/run-2/
+│   └── replay/run-1/          本轮提交配置、请求及执行代码
+├── ENV-INIT-<id>/             环境初始化提交材料
+├── ENV-UPDATE-<id>/           环境更新提交材料
+├── requests/                 提交回执与幂等记录
+├── deploy-groups/            部署轮次索引和锁
+├── replay-groups/            复跑轮次索引和锁
+├── issues/                   issue 领取记录及修复材料
+├── verification/             平台验证回执
+└── mcp-operations/           MCP 本机长操作记录
+```
+
+本地保存提交材料和查询索引，远端保存执行日志、结果及构建产物，不是完整镜像。源码快照确认远端启动后清理。
+
+历史目录不自动搬迁；查询旧任务时，将 `local.state_dir` 指向原目录（原默认值为 `~/.local/state/graph-autofusion/dev_workflow/jobs`）。该目录内的新任务也采用分组布局，旧任务沿用原路径。
+
 ### 记录与清理规则
 
 | 位置 | 内容 |

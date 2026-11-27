@@ -173,7 +173,7 @@ def normalize_config(raw):
         "local": {
             "source_dir": None,
             "state_dir": str(
-                Path.home() / ".local/state/graph-autofusion/dev_workflow/jobs"
+                Path.home() / ".local/state/afxx"
             ),
         },
         "remote": {

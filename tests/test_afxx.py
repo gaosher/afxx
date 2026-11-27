@@ -1065,3 +1065,11 @@ def test_sync_preserves_generated_egg_metadata(cfg, tmp_path, directory):
     third = job_snapshot(cfg, tmp_path / "third")
     with pytest.raises(ValueError, match="unmanaged files"):
         workflow_source.sync_source(cfg, third)
+
+
+def test_default_local_state_root(cfg):
+    raw = minimal_config(cfg)
+    raw.get("local", {}).pop("state_dir", None)
+    assert workflow_config.normalize_config(raw)["local"]["state_dir"] == str(Path.home() / ".local/state/afxx")
+    raw.setdefault("local", {})["state_dir"] = "/custom/state"
+    assert workflow_config.normalize_config(raw)["local"]["state_dir"] == "/custom/state"

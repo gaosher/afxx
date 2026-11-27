@@ -91,7 +91,7 @@ def prepare(path, selection):
 def _complete(c, job_id, data, report):
     if data.get('state') != 'success':
         return data
-    request_path = Path(c['local']['state_dir']) / job_id / 'request.json'
+    request_path = common.local_job(c, job_id) / 'request.json'
     if not request_path.is_file():
         return data
     request = common.read(request_path)

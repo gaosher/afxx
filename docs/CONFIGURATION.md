@@ -33,7 +33,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | 配置项 | 默认行为 |
 | --- | --- |
 | `local.source_dir` | 必填，本地 graph-autofusion 源码仓库的绝对路径 |
-| `local.state_dir` | 本机 `~/.local/state/graph-autofusion/dev_workflow/jobs` |
+| `local.state_dir` | 本机 `~/.local/state/afxx` |
 | `runtime.venv_dir` | `<workflow_root>/venv` |
 | `cann.install_root` | `<workflow_root>/Ascend`，CANN home 为其下的 cann/ |
 | `remote.source_dir` | `<workflow_root>/graph-autofusion` |

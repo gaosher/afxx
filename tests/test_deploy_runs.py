@@ -86,7 +86,7 @@ def test_mcp_verify_current_group_and_conflicting_id(monkeypatch):
     assert len(seen) == 1
 
 
-def test_grouped_remote_paths_and_query(cfg, monkeypatch, tmp_path):
+def test_grouped_local_and_remote_paths_and_query(cfg, monkeypatch, tmp_path):
     import json
     import shutil
     import subprocess
@@ -100,6 +100,11 @@ def test_grouped_remote_paths_and_query(cfg, monkeypatch, tmp_path):
     assert replay["remote"].endswith("/repair/replay/run-1")
     for data in (first, second, replay):
         remote = Path(data["remote"])
+        local = Path(data["local"])
+        assert local.relative_to(cfg["local"]["state_dir"]) == remote.relative_to(cfg["remote"]["state_dir"])
+        execution = common.execution_id(local)
+        assert common.local_job(cfg, execution) == local
+        assert not (Path(cfg["local"]["state_dir"]) / execution).exists()
         shutil.copytree(data["local"], remote)
         identity = common.execution_id(remote)
         assert identity != "run-1" and identity != "run-2"
@@ -200,3 +205,38 @@ def test_cli_group_status(cfg, monkeypatch):
     monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--run','2'])
     with pytest.raises(common.WorkflowError,match='--run requires --type'):
         cli.main()
+
+
+def test_local_directory_collision_preserves_files(cfg):
+    from pathlib import Path
+    path = Path(cfg["local"]["state_dir"]) / "repair/deploy/run-1"
+    common.write(path / "request.json", {"existing": True})
+    with pytest.raises(common.WorkflowError) as caught:
+        deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
+    assert caught.value.code == "REQUEST_CONFLICT"
+    assert common.read(path / "request.json") == {"existing": True}
+
+
+def test_old_submission_retains_local_flat_path(cfg):
+    from pathlib import Path
+    state = Path(cfg["local"]["state_dir"])
+    common.write(state / "requests" / (common.digest("old") + ".json"),
+                 {"remote_relative": "repair/deploy/run-1"})
+    assert common.local_job(cfg, "old") == state / "old"
+    assert str(common.remote_job(cfg, "old")).endswith("/repair/deploy/run-1")
+
+
+def test_grouped_status_cleans_local_snapshot(cfg):
+    from pathlib import Path
+    data = deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
+    local = Path(data["local"])
+    assert (local / "snapshot").is_dir()
+    jobs.cleanup_after_status(cfg, data["job"], {"state": "success"})
+    assert not (local / "snapshot").exists()
+    assert (local / "request.json").is_file()
+
+
+@pytest.mark.parametrize("name", ["requests", "issues", "verification", "deploy-groups", "replay-groups", "mcp-operations"])
+def test_group_cannot_use_shared_state_directory(name):
+    with pytest.raises(common.WorkflowError):
+        common.grouped_path({"command": "deploy", "request_id": name, "run": 1}, "execution")

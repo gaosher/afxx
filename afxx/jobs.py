@@ -32,7 +32,7 @@ def confirm_submission(record, saved, local, status):
 
 
 def cleanup_after_status(c, job_id, status):
-    local = Path(c["local"]["state_dir"]) / job_id
+    local = workflow_common.local_job(c, job_id)
     receipt = local / "request.json"
     if not receipt.is_file():
         return None  # Older tasks are not swept or guessed at.
@@ -428,17 +428,20 @@ def submit(c, request, request_id, dry_run):
                 "首次冻结任务被中断；检查本地目录后使用新的 request-id，不复用不完整快照。",
             )
         else:
-            workflow_common.require_code(not (state / request_id).exists() and not (state / request_id).is_symlink(),
+            relative = workflow_common.grouped_path(request, request_id)
+            target = state / relative
+            workflow_common.require_code(not target.exists() and not target.is_symlink(),
                                          "REQUEST_CONFLICT", "job directory already exists without a matching request record")
             saved = {
                 "job": request_id,
                 "fingerprint": fingerprint,
-                "remote_relative": workflow_common.grouped_path(request, request_id),
+                "remote_relative": relative,
+                "local_relative": relative,
                 "prepared": False,
             }
             workflow_common.write(record, saved)
         job_id = saved["job"]
-        local = state / job_id
+        local = workflow_common.local_job(c, job_id)
         data = {
             "request_id": request_id,
             "job": job_id,
@@ -695,7 +698,7 @@ def submit_environment(c, request, dry_run):
 def complete_config_save(c, job_id, data):
     if data.get("state") != "success" or "local" not in c:
         return data
-    request_path = Path(c["local"]["state_dir"]) / job_id / "request.json"
+    request_path = workflow_common.local_job(c, job_id) / "request.json"
     if not request_path.is_file():
         return data
     request = workflow_common.read(request_path)

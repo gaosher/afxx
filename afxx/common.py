@@ -12,18 +12,18 @@ import subprocess
 import uuid
 
 
-# Safe single directory component; requests is the local idempotency-record directory.
-JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!requests$)[A-Za-z0-9_.-]{1,128}$"
+# Safe single directory component; exclude shared state namespaces.
+JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!(?:requests|issues|verification|deploy-groups|replay-groups|mcp-operations)$)[A-Za-z0-9_.-]{1,128}$"
 
 
 def validate_job_id(value):
     require_code(isinstance(value, str) and re.fullmatch(JOB_ID_PATTERN, value),
-                 "INVALID_ARGUMENT", "job/request ID must be 1–128 letters, digits, _, . or -; '.', '..' and 'requests' are reserved")
+                 "INVALID_ARGUMENT", "job/request ID must be 1–128 letters, digits, _, . or -; '.', '..' and state directory names are reserved")
     return value
 
 
 def grouped_path(request, execution):
-    """Remote relative directory; allocation remains protected by the local group lock."""
+    """Shared task layout; allocation remains protected by the local group lock."""
     kind = request.get("command")
     if kind not in ("deploy", "replay") or "run" not in request:
         return validate_job_id(execution)
@@ -33,14 +33,26 @@ def grouped_path(request, execution):
     return f"{group}/{kind}/run-{run}"
 
 
-def remote_job(c, execution):
+def task_directory(c, execution, location):
     validate_job_id(execution)
     record = Path(c["local"]["state_dir"]) / "requests" / (digest(execution) + ".json")
-    relative = read(record).get("remote_relative", execution) if record.exists() else execution
+    # Records created before grouped local paths retain their flat directory.
+    field = "local_relative" if location == "local" else "remote_relative"
+    relative = read(record).get(field, execution) if record.exists() else execution
+    require_code(isinstance(relative, str), "INVALID_ARGUMENT", "invalid task path")
     parts = Path(relative).parts
-    require_code(not Path(relative).is_absolute() and all(part not in (".", "..") for part in parts),
-                 "INVALID_ARGUMENT", "invalid remote task path")
-    return Path(c["remote"]["state_dir"]) / relative
+    require_code(bool(parts) and not Path(relative).is_absolute()
+                 and all(part not in (".", "..") for part in parts),
+                 "INVALID_ARGUMENT", "invalid task path")
+    return Path(c[location]["state_dir"]) / relative
+
+
+def local_job(c, execution):
+    return task_directory(c, execution, "local")
+
+
+def remote_job(c, execution):
+    return task_directory(c, execution, "remote")
 
 
 def execution_id(job):
