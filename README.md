@@ -166,7 +166,8 @@ afxx env update --afx --save-config
 - `--cann`、`--torch-npu` 不带值时默认 `latest`，也可指定日期（`YYYYMMDD`）。
 - `--torch` 必须带确切版本；`--ops` 必须与 `--cann` 一起使用。
 
-> - 包含 `--afx` 的更新会自动停止唯一存活 client，升级验证成功或回滚验证成功后恢复。原来仅 daemon 在线就仅恢复 daemon；原来运行会话则启动新会话，沿用原 home 和执行环境，不保证原 session ID 或队列续跑。原来停止则保持停止。回滚失败时保持停止。
+> - 组件更新前检查目标 venv 占用；更新 CANN 时另查其安装目录。发现占用则退出更新并返回 `ENVIRONMENT_IN_USE`、PID、进程启动程序及占用路径，不自动停止或重启 client。请先停止相关进程，再重试更新。无组件参数的版本查询不要求空闲。
+> - 外部升级造成的版本差异只记录，不直接阻断；Python 更新先建立当前实际环境的回滚基线。依赖可按需更新，未选择的 torch、torch-npu、AFX 保持版本不变。CANN-only 不依赖历史 Python 锁和 wheel 缓存。
 > - 不含 `--afx` 的更新仍需手动协调 client；多个 client、活动操作、非稳定 local 会话或 Python 环境不匹配会阻止自动更新。
 > - Python 更新失败会尝试回滚，CANN 安装失败不保证自动回滚，需保留报告检查。具体限制见[环境更新说明](docs/CONFIGURATION.md#初始化和更新环境)
 

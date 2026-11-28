@@ -89,11 +89,17 @@ afxx env update --cann latest
 afxx env update --cann 20261123 --ops
 ```
 
-`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。torch 联动更新允许解析所需依赖；其他 Python 更新保留非目标包的版本和来源，依赖冲突在安装前报错。选定包哈希未变化时跳过。无参数查询仍返回 job，可从日志和结果中的 installed 查看当前包版本及 CANN 清单。
+`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。Python 更新允许解析所选组件所需的依赖，未选择的 torch、torch-npu、AFX 保持版本不变，依赖冲突在安装前报错。选定包哈希未变化时跳过。无参数查询仍返回 job，可从日志和结果中的 installed 查看当前包版本及 CANN 清单。
 
 CANN 更新只接受日期或 latest，不允许降级；`--ops` 必须同时提供 `--cann`。OPS 型号使用配置覆盖或自动探测，先确定 Toolkit 发布目录再查对应 OPS，缺包在安装前失败，不回退到其他批次。未指定 OPS 时保留现有 OPS 并记录其原批次，已知跨越不兼容主版本则要求一起更新。NNAL 不在本次更新范围内。Toolkit/OPS 使用官方升级接口，所有目标 run 包先下载并校验，成功后清理安装包，失败保留现场。跨版本组件兼容性仍需实际环境验证。
 
-Python 更新失败时尝试旧锁回滚；一旦开始 CANN 安装，不承诺自动回滚，失败标记环境 invalid 并保留报告与安装日志。成功后保存实际版本、来源和哈希。更新要求 ready 的受管理环境，已有包清单、锁和缓存仍需有效；平台自动升级或手工修改造成清单漂移时，需先核对处理。不会同步 token。包含 `--afx` 时，复用客户端协调器：在获取 venv/CANN 更新锁前停止唯一存活 client，并等待 daemon/supervisor 退出；成功后恢复原 home、注册的执行环境和运行意图（idle 只启动 daemon，running 启动新会话，stopped 保持停止）。不保证原会话 ID、队列或临时 dump 开关原样恢复，任务配置由 AFX 启动流程决定。回滚验证成功后恢复旧环境；回滚失败或 CANN 安装后无法回滚时保持停止。恢复失败会将任务标为失败，在 result.json 的 client_coordination 中记录，升级后的包可能已经安装成功。不含 `--afx` 时不自动启停。仍检查 venv 占用，更新 CANN 时额外检查其安装目录占用。
+Python 更新失败时尝试用本次更新前的实际环境基线回滚；一旦开始 CANN 安装，不承诺自动回滚，失败标记环境 invalid 并保留报告与安装日志。成功后保存实际版本、来源和哈希。
+
+更新要求 ready 的受管理环境；按实际目标路径核对归属，不因连接别名或等价符号链接变化而拒绝。Python 包与旧记录不一致时，记录 environment_drift，并按实际版本重建回滚基线；缺失的锁或 wheel 尝试重新获取，无法建立基线则在安装前返回 UPDATE_BASELINE_UNAVAILABLE。AFX 自行升级后，更新 torch-npu 不会将其恢复到旧记录版本。
+
+依赖解析优先保留已装版本，允许所选组件的依赖按需变化，但保护未选择的 torch、torch-npu、AFX；安装后核对解析计划并执行加载检查。CANN-only 更新不要求 Python 锁或 wheel 缓存有效，也不刷新 Python 环境锁；任务配置仅冻结 CANN 选择，后续 Python 更新再核对实际清单。不会同步 token。
+
+组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client。先停止相关进程后重试。无组件参数的版本查询不做占用检查。
 
 包源默认值及 OPS 映射集中在 [package_sources.json](../afxx/environment/package_sources.json)。
 

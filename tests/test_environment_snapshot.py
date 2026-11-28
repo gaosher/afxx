@@ -103,3 +103,23 @@ def test_package_manifest_limits_occupancy_scope(tmp_path):
         "/stage/lib64/libascir.so\n/stage/python/autofuse/pyautofuse.so\n/stage/header.h\n"
     )
     assert runtime.packaged_libraries(tmp_path) == {"libascir.so", "pyautofuse.so"}
+
+
+def test_venv_python_detected_without_mapped_venv_libraries(tmp_path, monkeypatch):
+    root = tmp_path / "venv"
+    root.mkdir()
+    proc = tmp_path / "proc"
+    process = proc / "123456789"
+    process.mkdir(parents=True)
+    (process / "maps").write_text("1-2 r-xp 0 00:00 1 /usr/lib/libc.so\n")
+    (process / "cmdline").write_bytes((str(root / "bin/python") + "\0-m\0afx\0--token\0secret\0").encode())
+    original = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda p: original(proc if p == Path("/proc") else p))
+    with pytest.raises(runtime.workflow_common.WorkflowError) as caught:
+        runtime.check_idle(root)
+    assert caught.value.code == "ENVIRONMENT_IN_USE"
+    assert caught.value.data["processes"] == [{"pid": 123456789, "command": str(root / "bin/python"), "paths": [str(root / "bin/python")]}]
+    assert "secret" not in str(caught.value.data)
+    # A similarly named venv must not count as this environment.
+    (process / "cmdline").write_bytes((str(root) + "-other/bin/python\0").encode())
+    runtime.check_idle(root)

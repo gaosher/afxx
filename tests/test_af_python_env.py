@@ -19,6 +19,7 @@ from afxx.environment import python as e
 @pytest.fixture
 def env_cfg(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(e.bootstrap, "check_python", lambda *a, **k: {"passed": True})
+    monkeypatch.setattr(e, "dependency_changes", lambda c, changed, artifacts: list(changed))
     (tmp_path / "uv").symlink_to(sys.executable)
     cfg["python_env"] = {
         "uv_bin": str(tmp_path / "uv"),
@@ -176,6 +177,8 @@ def test_update_only_selected_component_and_rollback(
     monkeypatch.setattr(e, "resolve", lambda *a, **k: new_lock)
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: "uv fixture")
     name = "torch-npu" if target == "torch_npu" else "autofusex"
+    new_lock.write_text("".join('[[packages]]\nname="' + k + '"\nversion="' + v + '"\n'
+                                for k, v in dict(inventory, **{name: "new"}).items()))
     calls = []
 
     def apply(c, locked, job, component=None):
@@ -337,7 +340,7 @@ def test_resolve_rejects_stable_package_drift(env_cfg, tmp_path, monkeypatch):
     artifacts = {
         name: {"path": str(tmp_path / (name + ".whl"))} for name in ("torch_npu", "afx")
     }
-    with pytest.raises(ValueError, match="stable dependencies"):
+    with pytest.raises(ValueError, match="unselected packages"):
         e.resolve(env_cfg, artifacts, job, previous=old, changed=["autofusex"])
     assert (job / "stable-constraints.txt").read_text() == "torch==2.10.0\n"
     project = e.tomllib.loads((job / "pyproject.toml").read_text())
@@ -389,6 +392,7 @@ def test_failed_rollback_preserves_original_error(env_cfg, tmp_path, monkeypatch
     monkeypatch.setattr(e, "packages", lambda c: before["packages"])
     monkeypatch.setattr(e, "artifact", lambda *a: {"path": "/new.whl", "sha256": "new"})
     new_lock = job / "pylock.toml"
+    new_lock.write_text('[[packages]]\nname="autofusex"\nversion="new"\n')
     monkeypatch.setattr(e, "resolve", lambda *a, **kw: new_lock)
 
     def sync(c, locked, *args):

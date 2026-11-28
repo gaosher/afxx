@@ -268,9 +268,15 @@ def resolve(c, artifacts, job, previous=None, changed=()):
     )
     if Path(p["uv_bin"]) == Path(c["runtime"]["venv_dir"]) / "bin/uv":
         roots.append(MANAGED_UV)
+    if previous:
+        # Keep installed packages as roots, while constraints below protect only
+        # packages outside the selected components' dependency closure.
+        roots = [name for name in read_lock(previous) if name not in ("torch", "torch-npu", "autofusex")]
+        roots += [value for value in p["stable_requirements"] if value.startswith("torch==")]
     roots += [
         "torch-npu @ " + Path(artifacts["torch_npu"]["path"]).as_uri(),
-        "autofusex[execution] @ " + Path(artifacts["afx"]["path"]).as_uri(),
+        ("autofusex[execution]" if previous is None or "autofusex" in changed else "autofusex")
+        + " @ " + Path(artifacts["afx"]["path"]).as_uri(),
     ]
     text = '[project]\nname = "afxx-environment"\nversion = "0.0.0"\nrequires-python = ">=3.11,<3.12"\n'
     text += "dependencies = " + json.dumps(roots) + "\n"
@@ -306,6 +312,15 @@ def resolve(c, artifacts, job, previous=None, changed=()):
             str(locked),
         ]
         if previous:
+            # Seed uv's output preferences so compatible installed dependencies
+            # stay at their current versions rather than drifting to latest.
+            old_records = read_lock(previous)
+            if all(any(key in row for key in ("wheels", "sdist", "archive", "directory", "vcs"))
+                   for row in old_records.values()):
+                content = Path(previous).read_text()
+                content = re.sub(r'(?m)^(\s*path\s*=\s*)("[^"\n]*")',
+                                 lambda match: match[1] + json.dumps(str((Path(previous).parent / json.loads(match[2])).resolve())), content)
+                locked.write_text(content)
             constraints = job / "stable-constraints.txt"
             constraints.write_text(
                 "".join(
@@ -330,8 +345,8 @@ def resolve(c, artifacts, job, previous=None, changed=()):
             old = {k: v for k, v in read_lock(previous).items() if k not in changed}
             new = {k: v for k, v in read_lock(locked).items() if k not in changed}
             require(
-                new == old,
-                "update would change stable dependencies or their sources; create a new environment instead",
+                all(name in new and new[name].get("version") == record.get("version") for name, record in old.items()),
+                "update would change unselected packages",
             )
         # Both locations have the same depth so uv's relative wheel paths remain valid.
         destination = locks / workflow_common.sha(locked) / locked.name
@@ -810,27 +825,109 @@ def config_updates(selection, inventory, artifacts, cann):
             **({"cann": {"date": cann["date"]}} if "cann" in selection else {})}
 
 
+def valid_artifact(item):
+    path = Path(item.get("path", ""))
+    return path.is_file() and workflow_common.sha(path) == item.get("sha256")
+
+
+def update_baseline(c, before, actual, job):
+    """Reconcile provenance and an exact rollback lock before mutating the venv."""
+    baseline = copy.deepcopy(before)
+    baseline.update(packages=actual, runtime=c["runtime"], connection=c["connection"])
+    baseline["stable_requirements"] = [name + "==" + version for name, version in actual.items()
+                                       if name not in ("autofusex", "torch-npu")]
+    baseline_config = update_config(c, baseline, {})
+    drift = {name: {"recorded": before["packages"].get(name), "actual": actual.get(name)}
+             for name in before["packages"].keys() | actual.keys()
+             if before["packages"].get(name) != actual.get(name)}
+    workflow_common.update_record(job / "result.json", environment_drift=drift)
+    rebuilt = bool(drift)
+    for name, distribution in (("afx", "autofusex"), ("torch_npu", "torch-npu")):
+        item = baseline["artifacts"][name]
+        if actual.get(distribution) == before["packages"].get(distribution) and valid_artifact(item):
+            continue
+        if name == "afx":
+            baseline_config["python_env"][name] = {"version": actual[distribution]}
+        elif actual.get(distribution) != before["packages"].get(distribution):
+            match = re.fullmatch(r"(\d+\.\d+\.\d+).*\.dev(\d{8})", actual[distribution])
+            workflow_common.require_code(match is not None, "UPDATE_BASELINE_UNAVAILABLE",
+                                         "cannot recover installed torch-npu Daily: " + actual[distribution])
+            baseline_config["python_env"][name].update(version=match[1], date=match[2], sha256=None)
+        candidate = artifact(baseline_config, name, job)
+        workflow_common.require_code(candidate["metadata"]["version"] == actual[distribution],
+                                     "UPDATE_BASELINE_UNAVAILABLE", "recovered wheel differs from installed " + distribution)
+        baseline["artifacts"][name] = candidate
+        rebuilt = True
+    locked = Path(before["lock"]["path"])
+    if rebuilt or not locked.is_file() or workflow_common.sha(locked) != before["lock"]["sha256"]:
+        # A synthetic constraint input describes reality, not the stale init lock.
+        inventory = job / "baseline-inventory.toml"
+        inventory.write_text("".join("[[packages]]\nname = " + json.dumps(name)
+                                     + "\nversion = " + json.dumps(version) + "\n"
+                                     for name, version in sorted(actual.items())))
+        locked = resolve(baseline_config, baseline["artifacts"], job, previous=inventory)
+        require({name: row["version"] for name, row in read_lock(locked).items()} == actual,
+                "resolved rollback baseline differs from installed packages")
+        baseline["lock"] = {"path": str(locked), "sha256": workflow_common.sha(locked)}
+    return baseline
+
+
+def dependency_changes(c, changed, artifacts):
+    """Permit dependency changes, but never implicitly update another key component."""
+    code = """
+import importlib.metadata as md,json,re
+from packaging.requirements import Requirement
+out={}
+for dist in md.distributions():
+ name=re.sub('[-_.]+','-',dist.metadata['Name']).lower()
+ out[name]=[re.sub('[-_.]+','-',Requirement(v).name).lower() for v in dist.requires or []]
+print(json.dumps(out))
+"""
+    graph = json.loads(workflow_common.capture([workflow_runtime.python(c), "-I", "-c", code], env=clean_env()))
+    for item in artifacts.values():
+        info = item.get("metadata", {})
+        name = info.get("name", "").lower().replace("_", "-")
+        if name:
+            graph.setdefault(name, []).extend(re.split(r"[ <>=!;\[(@]", value)[0].lower().replace("_", "-")
+                                             for value in info.get("requires", []))
+    allowed = set(changed)
+    pending = list(changed)
+    protected = {"torch", "torch-npu", "autofusex"} - allowed
+    while pending:
+        for name in graph.get(pending.pop(), []):
+            if name not in allowed and name not in protected:
+                allowed.add(name)
+                pending.append(name)
+    return sorted(allowed)
+
+
 def update(c, job, selection):
     selection = validate_selection(selection)
     marker = state_path(c)
     require(marker.is_file(), "update only accepts environments created by this installer")
     before = workflow_common.read(marker)
     require(before["state"] == "ready" and before.get("manager") == "uv", "requires a ready uv-managed environment")
-    require(c["runtime"] == before["runtime"] and c["connection"] == before["connection"],
-            "environment paths or connection differ from manifest")
+    targets = ("venv_dir", "install_root") if "cann" in selection else ("venv_dir",)
+    require(all(Path(c["runtime"][key]).resolve() == Path(before["runtime"][key]).resolve()
+                for key in targets), "environment paths differ from manifest")
     actual = packages(c)
     workflow_common.update_record(job / "result.json", installed={
         "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex")}, "cann": before["cann"]})
     if not selection:
         print("No components selected. Use --torch-npu DATE|latest, --afx VERSION|latest, --torch VERSION, --cann DATE|latest [--ops].", flush=True)
         return
-    require(actual == before["packages"], "environment changed outside installer; reconcile before update")
-    c.update(update_config(c, before, selection))
-    validate(c, "update", None)
+    python_update = bool(set(selection) & {"torch", "torch_npu", "afx"})
+    if python_update:
+        require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
+                "managed Python environment is missing a key component")
+        try:
+            before = update_baseline(c, before, actual, job)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            raise workflow_common.WorkflowError("UPDATE_BASELINE_UNAVAILABLE",
+                                                "cannot prepare current environment for rollback: " + str(error)) from error
+        c.update(update_config(c, before, selection))
+        validate(c, "update", None)
     previous_lock = Path(before["lock"]["path"])
-    require(workflow_common.sha(previous_lock) == before["lock"]["sha256"], "previous lock missing or changed")
-    for item in before["artifacts"].values():
-        require(workflow_common.sha(item["path"]) == item["sha256"], "cached wheel missing or changed")
     plan = planned_components(c, before, job, selection)
     changed = ["torch-npu" if name == "torch_npu" else "autofusex" for name, _ in plan]
     torch_changed = selection.get("torch", actual["torch"]) != actual["torch"]
@@ -838,8 +935,13 @@ def update(c, job, selection):
         changed.append("torch")
     artifacts = dict(before["artifacts"])
     artifacts.update(plan)
-    locked = (resolve(c, artifacts, job, previous=None if torch_changed else previous_lock, changed=changed)
+    allowed = dependency_changes(c, changed, artifacts) if changed else []
+    locked = (resolve(c, artifacts, job, previous=previous_lock, changed=allowed)
               if changed else previous_lock)
+    if changed:
+        workflow_common.update_record(job / "result.json", package_plan={
+            name: {"before": actual.get(name), "after": row.get("version")}
+            for name, row in read_lock(locked).items() if row.get("version") != actual.get(name)})
     # Download/check every CANN component before changing Python or CANN.
     cann_plan = af_cann_env.prepare_update(c, job, selection["cann"], bool(selection.get("ops")), before["cann"]) if "cann" in selection else None
     save_requested = (job / "request.json").is_file() and bool(workflow_common.read(job / "request.json").get("save_config"))
@@ -850,6 +952,8 @@ def update(c, job, selection):
                 "--save-config cannot represent mixed CANN component releases; include --ops or omit --save-config")
     workflow_common.update_record(job / "result.json", components=[*changed, *(["cann", "ops"] if selection.get("ops") else ["cann"] if cann_plan else [])])
     if not changed and not cann_plan:
+        if python_update:
+            workflow_common.write(marker, before)
         if save_requested:
             workflow_common.update_record(job / "result.json", config_updates=config_updates(selection, actual, artifacts, before["cann"]))
         print("Selected components already match the installed environment", flush=True)
@@ -862,19 +966,27 @@ def update(c, job, selection):
         if cann_plan:
             cann_started = True
             af_cann_env.install_release(c, job, cann_plan, upgrade=True)
-        verify(c, job)
+        if python_update:
+            verify(c, job)
         after = packages(c)
-        if not torch_changed:
-            require({k: v for k, v in after.items() if k not in changed} ==
-                    {k: v for k, v in before["packages"].items() if k not in changed}, "update changed other packages")
+        if changed:
+            require(after == {name: row["version"] for name, row in read_lock(locked).items()},
+                    "installed packages differ from resolved update plan")
         workflow_common.update_record(job / "result.json", installed={
             "packages": {k: after.get(k) for k in ("torch", "torch-npu", "autofusex")},
             "cann": installed_cann(c, job) if cann_plan else before["cann"]})
         cann = installed_cann(c, job) if cann_plan else before["cann"]
         if save_requested:
             workflow_common.update_record(job / "result.json", config_updates=config_updates(selection, after, artifacts, cann))
-        workflow_common.write(marker, ready(c, artifacts, locked, cann,
-                                            dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"]))
+        if python_update:
+            c["python_env"]["stable_requirements"] = [name + "==" + version for name, version in after.items()
+                                                    if name not in ("autofusex", "torch-npu")]
+            manifest = ready(c, artifacts, locked, cann,
+                             dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"])
+        else:
+            manifest = dict(before, state="ready", cann=cann,
+                            cann_config=dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"])
+        workflow_common.write(marker, manifest)
     except BaseException as failure:
         workflow_common.write(marker, dict(before, state="invalid"))
         workflow_common.update_record(job / "result.json", state="failed", error=str(failure), rollback={"state": "running"})
@@ -897,7 +1009,8 @@ def main():
         job = Path(sys.argv[2]).resolve()
         c = workflow_config.validate_config(workflow_common.read(job / "config.yaml"))
         mode = {"_init_job": "init", "_update_job": "update"}[sys.argv[1]]
-        validate(c, mode, None)
+        if mode == "init":
+            validate(c, mode, None)
         return execute(c, job, mode, workflow_common.read(job / "request.json").get("updates", {}) if mode == "update" else None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["init", "update"])
@@ -912,7 +1025,8 @@ def main():
     )
     c = workflow_config.config(args.config)
     selection = validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "cann", "ops")})
-    validate(c, args.mode, None)
+    if args.mode == "init":
+        validate(c, args.mode, None)
     if args.dry_run:
         print(
             json.dumps(
@@ -940,25 +1054,22 @@ def main():
 
 
 def execute(c, job, mode, component):
-    if mode != "update" or not (component or {}).get("afx"):
-        return execute_environment(c, job, mode, component)
-    from afxx import deploy_client
-
-    # Stop before taking the venv/CANN locks: active workers may hold them.
-    # Reuse the lifecycle boundary used by deploy, but preserve the registered
-    # execution environment rather than switching it to a deployment target.
     try:
-        with deploy_client.coordinate(c, job, enabled=True) as client:
-            try:
-                return execute_environment(c, job, mode, component)
-            except BaseException:
-                marker = state_path(c)
-                state = workflow_common.read(marker) if marker.is_file() else {}
-                # A failed or unavailable rollback must never restart workers.
-                client.install_started = state.get("state") in ("updating", "invalid")
-                raise
-    except BaseException as error:
-        workflow_common.update_record(job / "result.json", state="failed", error=str(error))
+        # Fail before waiting for worker-held locks; never stop a client implicitly.
+        if mode == "update" and component:
+            workflow_runtime.check_idle(c["runtime"]["venv_dir"])
+            if component.get("cann"):
+                workflow_runtime.check_idle(c["runtime"]["install_root"])
+        if mode == "update":
+            p = c["python_env"]
+            if p.get("uv_bin") is None:
+                managed = Path(c["runtime"]["venv_dir"]) / "bin/uv"
+                p["uv_bin"] = str(managed) if managed.is_file() else shutil.which("uv")
+            workflow_common.require_code(bool(p["uv_bin"]), "DEPENDENCY_MISSING", "uv not found; set python_env.uv_bin")
+        return execute_environment(c, job, mode, component)
+    except workflow_common.WorkflowError as error:
+        workflow_common.update_record(job / "result.json", state="failed", error=str(error),
+                                      error_code=error.code, error_details=error.data)
         raise
 
 
@@ -993,9 +1104,16 @@ def execute_environment(c, job, mode, component):
                 if component and component.get("cann"):
                     workflow_runtime.check_idle(c["runtime"]["install_root"])
                 update(c, job, component or {})
-            workflow_execution.save_frozen_config(
-                c, job, workflow_common.read(state_path(c))
-            )
+            if mode == "update" and not (set(component or {}) & {"torch", "torch_npu", "afx"}):
+                # A CANN-only update must not require or claim a refreshed Python lock.
+                frozen = copy.deepcopy(c)
+                frozen.pop("environment_lock", None)
+                frozen["cann"] = workflow_common.read(state_path(c))["cann_config"]
+                workflow_common.write(job / "config.yaml", frozen)
+            else:
+                workflow_execution.save_frozen_config(
+                    c, job, workflow_common.read(state_path(c))
+                )
             workflow_common.update_record(job / "result.json", state="success")
         except BaseException as error:
             workflow_common.update_record(

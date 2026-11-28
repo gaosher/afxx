@@ -6,7 +6,7 @@ from afxx.afx.replay import failure_index
 
 def status_view(data, full=False, attempt_id=None, fields=None):
     names = ("result.json", "environment.json", "platform.json")
-    task_keys = ("job_id", "task_type", "state", "phase", "pid", "exit_code", "error_code", "error", "log", "artifact", "snapshot_cleanup")
+    task_keys = ("job_id", "task_type", "state", "phase", "pid", "exit_code", "error_code", "error", "error_details", "log", "artifact", "snapshot_cleanup")
     out = {key: data[key] for key in task_keys if key in data}
     if "job" in data:
         out["job_id"] = data["job"]
@@ -74,8 +74,9 @@ def status_view(data, full=False, attempt_id=None, fields=None):
         out["update"] = {"packages": installed.get("packages", {}),
                          "cann": {k: cann[k] for k in ("version", "date", "release") if k in cann},
                          "components": report.get("components", [])}
-        if "rollback" in report:
-            out["update"]["rollback"] = report["rollback"]
+        for key in ("rollback", "environment_drift", "package_plan"):
+            if key in report:
+                out["update"][key] = report[key]
     if "client_coordination" in report:
         coordination = report["client_coordination"]
         out["client_coordination"] = {k: coordination[k] for k in

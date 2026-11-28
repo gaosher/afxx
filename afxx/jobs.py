@@ -95,16 +95,22 @@ def worker(job):
             workflow_common.phase(job, "python_bootstrap")
             interpreter = bootstrap.prepare(c, job)
             workflow_common.phase(job, request["command"])
-            workflow_common.run(
-                [
-                    interpreter,
-                    "-m",
-                    "afxx.environment.python",
-                    "_" + request["command"] + "_job",
-                    job,
-                ],
-                cwd=job,
-            )
+            try:
+                workflow_common.run(
+                    [
+                        interpreter,
+                        "-m",
+                        "afxx.environment.python",
+                        "_" + request["command"] + "_job",
+                        job,
+                    ],
+                    cwd=job,
+                )
+            except subprocess.CalledProcessError:
+                report = workflow_common.read(job / "result.json") if (job / "result.json").is_file() else {}
+                if report.get("error_code"):
+                    raise workflow_common.WorkflowError(report["error_code"], report["error"], report.get("error_details"))
+                raise
         elif request["command"] == "replay":
             workflow_execution.replay(c, job, request)
         else:
@@ -154,6 +160,7 @@ def worker(job):
                 "phase": previous.get("phase"),
                 "error": str(exc),
                 "error_code": exc.code if isinstance(exc, workflow_common.WorkflowError) else phase_error(previous.get("phase")),
+                "error_details": exc.data if isinstance(exc, workflow_common.WorkflowError) else None,
                 "exit_code": getattr(exc, "returncode", 1),
                 "pid": os.getpid(),
             },

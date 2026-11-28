@@ -1,73 +1,55 @@
-"""AFX updates preserve client intent and restart only verified environments."""
+"""Environment updates reject occupied targets without stopping clients."""
 import pytest
 from afxx import common, deploy_client
 from afxx.environment import python as env
-from test_deploy_client import setup as setup
 
 
-@pytest.mark.parametrize('initial', ['running', 'idle', 'stopped'])
-@pytest.mark.parametrize('outcome', ['success', 'preflight_failed', 'rolled_back', 'rollback_failed'])
-def test_update_client_restoration(cfg, setup, monkeypatch, tmp_path, initial, outcome):
-    job, state, calls, _ = setup
-    # Environment updates coordinate without a deploy flag.
-    common.write(job/'request.json', {})
-    state.update(state=initial, daemon_running=initial != 'stopped')
-    marker = tmp_path/'environment.json'
-    common.write(marker, {'state': 'ready'})
-    monkeypatch.setattr(env, 'state_path', lambda c: marker)
-    def execute(c, target, mode, component):
-        assert any(a == 'stop' for a, _ in calls) == (initial != 'stopped')
-        assert component == {'afx': 'latest'}
-        common.write(marker, {'state': 'invalid' if outcome == 'rollback_failed' else 'ready'})
-        if outcome != 'success':
-            raise RuntimeError(outcome)
-        return 0
-    monkeypatch.setattr(env, 'execute_environment', execute)
-    if outcome == 'success':
-        assert env.execute(cfg, job, 'update', {'afx': 'latest'}) == 0
-    else:
-        with pytest.raises(RuntimeError, match=outcome):
-            env.execute(cfg, job, 'update', {'afx': 'latest'})
-    starts = [kw for action, kw in calls if action == 'start']
-    assert bool(starts) == (initial != 'stopped' and outcome != 'rollback_failed')
-    if starts:
-        assert starts[0]['home'] == state['home']
-        assert starts[0]['daemon_only'] == (initial == 'idle')
-        assert starts[0]['environment_override']['ASCEND_HOME_PATH'] == state['execution_environment']['env']['ASCEND_HOME_PATH']
-    if outcome != 'success':
-        assert common.read(job/'result.json')['state'] == 'failed'
+@pytest.mark.parametrize("component", [{"afx": "latest"}, {"torch_npu": "latest"}, {"cann": "latest"}])
+def test_busy_update_exits_before_locks_or_mutation(cfg, tmp_path, monkeypatch, component):
+    details = {"processes": [{"pid": 123, "command": "/venv/bin/python", "paths": ["/venv/bin/python"]}]}
+    def busy(*args):
+        raise common.WorkflowError("ENVIRONMENT_IN_USE", "installation in use", details)
+    monkeypatch.setattr(env.workflow_runtime, "check_idle", busy)
+    monkeypatch.setattr(env, "execute_environment", lambda *a: pytest.fail("must not start update"))
+    monkeypatch.setattr(deploy_client, "coordinate", lambda *a, **kw: pytest.fail("must not stop client"))
+    with pytest.raises(common.WorkflowError) as caught:
+        env.execute(cfg, tmp_path, "update", component)
+    assert caught.value.code == "ENVIRONMENT_IN_USE"
+    report = common.read(tmp_path / "result.json")
+    assert report["error_details"] == details
+    assert report["state"] == "failed"
 
 
-@pytest.mark.parametrize('mode,component', [('init', None), ('update', {}), ('update', {'torch_npu': 'latest'})])
-def test_other_operations_do_not_stop_client(cfg, tmp_path, monkeypatch, mode, component):
-    monkeypatch.setattr(deploy_client, 'coordinate', lambda *a, **kw: pytest.fail('unexpected client coordination'))
-    monkeypatch.setattr(env, 'execute_environment', lambda *a: 0)
-    assert env.execute(cfg, tmp_path, mode, component) == 0
+@pytest.mark.parametrize("component", [{"afx": "latest"}, {"torch_npu": "latest"}, {"cann": "latest"}, {}])
+def test_update_checks_selected_targets_without_client_control(cfg, tmp_path, monkeypatch, component):
+    cfg["python_env"] = {"uv_bin": "/uv"}
+    paths = []
+    monkeypatch.setattr(env.workflow_runtime, "check_idle", lambda path: paths.append(path))
+    monkeypatch.setattr(env, "execute_environment", lambda *a: 0)
+    monkeypatch.setattr(deploy_client, "coordinate", lambda *a, **kw: pytest.fail("unexpected client control"))
+    assert env.execute(cfg, tmp_path, "update", component) == 0
+    expected = [cfg["runtime"]["venv_dir"]] if component else []
+    if "cann" in component:
+        expected.append(cfg["runtime"]["install_root"])
+    assert paths == expected
 
 
-def test_stop_failure_aborts_upgrade(cfg, setup, monkeypatch):
-    job, _, _, _ = setup
-    control = deploy_client.launcher.control
-    def fail(c, action, **kw):
-        if action == 'stop':
-            raise RuntimeError('stop timeout')
-        return control(c, action, **kw)
-    monkeypatch.setattr(deploy_client.launcher, 'control', fail)
-    monkeypatch.setattr(env, 'execute_environment', lambda *a: pytest.fail('must not update'))
-    with pytest.raises(RuntimeError, match='stop timeout'):
-        env.execute(cfg, job, 'update', {'afx': 'latest'})
-
-
-def test_restore_failure_does_not_report_success(cfg, setup, monkeypatch):
-    job, _, _, _ = setup
-    control = deploy_client.launcher.control
-    def fail(c, action, **kw):
-        if action == 'start':
-            raise RuntimeError('start failed')
-        return control(c, action, **kw)
-    monkeypatch.setattr(deploy_client.launcher, 'control', fail)
-    monkeypatch.setattr(env, 'execute_environment', lambda *a: 0)
-    with pytest.raises(common.WorkflowError):
-        env.execute(cfg, job, 'update', {'afx': 'latest'})
-    assert common.read(job/'result.json')['state'] == 'failed'
-    assert common.read(job/'result.json')['client_coordination']['state'] == 'restore_failed'
+def test_worker_preserves_update_occupancy_error(cfg, tmp_path, monkeypatch):
+    import subprocess
+    from afxx import jobs, job_view
+    from afxx.environment import bootstrap
+    job = tmp_path / 'job'
+    details = {'processes': [{'pid': 123, 'command': '/venv/bin/python', 'paths': ['/venv/bin/python']}]}
+    common.write(job / 'config.yaml', cfg)
+    common.write(job / 'request.json', {'command': 'update'})
+    monkeypatch.setattr(jobs.workflow_config, 'validate_config', lambda c: c)
+    monkeypatch.setattr(bootstrap, 'prepare', lambda *a: '/python')
+    def fail(*args, **kwargs):
+        common.write(job / 'result.json', {'error_code': 'ENVIRONMENT_IN_USE', 'error': 'installation in use', 'error_details': details})
+        raise subprocess.CalledProcessError(2, ['/python'])
+    monkeypatch.setattr(common, 'run', fail)
+    assert jobs.worker(job) == 1
+    status = common.read(job / 'status.json')
+    assert status['error_code'] == 'ENVIRONMENT_IN_USE'
+    assert status['error'] == 'installation in use'
+    assert job_view.status_view(status)['error_details'] == details

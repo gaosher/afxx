@@ -269,31 +269,41 @@ def check_idle(install_root, *, library_names=None):
         if not process.name.isdecimal() or int(process.name) == os.getpid():
             continue
         try:
+            argv = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except (OSError, ValueError):
+            argv = []
+        try:
+            executable = os.readlink(process / "exe")
+        except OSError:
+            executable = ""
+        paths = set()
+        # argv[0] retains the venv path even when /proc/exe resolves to base Python.
+        if library_names is None:
+            for path in [executable, *(argv[:1])]:
+                if path.startswith(root):
+                    paths.add(path)
+        try:
             maps = (process / "maps").read_text()
-        except FileNotFoundError:
-            continue
-        except PermissionError:
-            # Some unrelated processes deny ptrace/maps even to the same UID.
-            # Reject visible users of this prefix, without treating every such PID as busy.
-            try:
-                command = (process / "cmdline").read_bytes().decode(errors="replace")
-                executable = os.readlink(process / "exe")
-            except (PermissionError, FileNotFoundError, ProcessLookupError):
-                continue
-            if library_names is None and (root in command or executable.startswith(root)):
-                busy.append(process.name)
-            continue
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            maps = ""
         for line in maps.splitlines():
             fields = line.split(None, 5)
             if len(fields) < 6:
                 continue
             path = fields[5].removesuffix(" (deleted)")
             if path.startswith(root) and (library_names is None or Path(path).name in library_names):
-                busy.append(process.name)
-                break
-    workflow_common.require(
-        not busy, "installation in use by processes: " + ", ".join(busy)
-    )
+                paths.add(path)
+        if paths:
+            # Do not expose arbitrary arguments, which may contain credentials.
+            busy.append({"pid": int(process.name), "command": argv[0] if argv else executable,
+                         "paths": sorted(paths)})
+    if busy:
+        busy.sort(key=lambda item: item["pid"])
+        raise workflow_common.WorkflowError(
+            "ENVIRONMENT_IN_USE",
+            "installation in use by processes: " + ", ".join(str(item["pid"]) for item in busy)
+            + "; stop these processes before retrying; no processes were terminated",
+            {"processes": busy, "path": root.rstrip("/")})
 
 
 def deployment_reference(path):

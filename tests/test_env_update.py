@@ -6,6 +6,8 @@ from afxx.environment import cann
 from afxx.environment import python as env
 from test_af_python_env import env_cfg as env_cfg, managed
 
+DEPENDENCY_CHANGES = env.dependency_changes
+
 
 @pytest.mark.parametrize('selection', [
     {'ops': True}, {'cann': '20260230'}, {'torch_npu': 'yesterday'},
@@ -201,9 +203,10 @@ def test_torch_update_resolves_matching_npu_and_dependency_changes(env_cfg, tmp_
         return candidate
     monkeypatch.setattr(env, 'artifact', artifact)
     locked=job/'pylock.toml'
-    locked.write_text('new lock')
+    locked.write_text("".join('[[packages]]\nname="' + k + '"\nversion="' + v + '"\n'
+                              for k, v in dict(inventory, torch='2.11.0', **{'torch-npu': '2.11.0', 'sympy': 'new'}).items()))
     def resolve(c, artifacts, job, previous, changed):
-        assert previous is None and set(changed) == {'torch', 'torch-npu'}
+        assert str(previous) == before['lock']['path'] and set(changed) == {'torch', 'torch-npu'}
         assert artifacts['afx'] == before['artifacts']['afx']
         return locked
     monkeypatch.setattr(env, 'resolve', resolve)
@@ -332,3 +335,141 @@ def test_update_uses_installed_torch_index(env_cfg, tmp_path, torch_version, sel
         assert result['torch_npu']['date'] == '20261015'
         assert result['afx'] == before['artifacts']['afx']['source']
     assert env_cfg == original
+
+
+def write_inventory(path, inventory):
+    import json
+    path.write_text(''.join('[[packages]]\nname=' + json.dumps(name) + '\nversion=' + json.dumps(version) + '\n'
+                            for name, version in inventory.items()))
+    return path
+
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_external_afx_upgrade_preserved_on_update_and_rollback(env_cfg, tmp_path, monkeypatch, failure):
+    before, job = managed(env_cfg, tmp_path)
+    inventory = dict(before['packages'], autofusex='0.7.0', extra='1.0')
+    actual = dict(inventory)
+    monkeypatch.setattr(env, 'packages', lambda c: dict(inventory))
+    candidates = []
+    def artifact(c, name, target):
+        candidates.append((name, dict(c['python_env'][name])))
+        version = '0.7.0' if name == 'afx' else 'new'
+        return dict(before['artifacts'][name], sha256=version,
+                    source=dict(c['python_env'][name]), metadata={'version': version})
+    monkeypatch.setattr(env, 'artifact', artifact)
+    baseline_lock = job / 'baseline.toml'
+    new_lock = job / 'new.toml'
+    resolutions = []
+    def resolve(c, artifacts, target, previous=None, changed=()):
+        resolutions.append(changed)
+        if not changed:
+            assert env.read_lock(previous)['autofusex']['version'] == '0.7.0'
+            return write_inventory(baseline_lock, actual)
+        assert str(previous) == str(baseline_lock)
+        assert artifacts['afx']['metadata']['version'] == '0.7.0'
+        return write_inventory(new_lock, dict(actual, **{'torch-npu': 'new'}))
+    monkeypatch.setattr(env, 'resolve', resolve)
+    def sync(c, lock, target, changed):
+        inventory.clear()
+        inventory.update({k: v['version'] for k, v in env.read_lock(lock).items()})
+    monkeypatch.setattr(env, 'sync', sync)
+    def verify(*args):
+        if failure and inventory['torch-npu'] == 'new':
+            raise ValueError('new package failed')
+    monkeypatch.setattr(env, 'verify', verify)
+    monkeypatch.setattr(common, 'capture', lambda *a, **kw: 'test')
+    if failure:
+        with pytest.raises(ValueError, match='new package failed'):
+            env.update(env_cfg, job, {'torch_npu': 'latest'})
+        assert inventory == actual
+    else:
+        env.update(env_cfg, job, {'torch_npu': 'latest'})
+        assert inventory['torch-npu'] == 'new'
+    assert inventory['autofusex'] == '0.7.0'
+    assert inventory['extra'] == '1.0'
+    assert candidates[0] == ('afx', {'version': '0.7.0'})
+    report = common.read(job / 'result.json')
+    assert report['environment_drift']['autofusex']['actual'] == '0.7.0'
+    assert common.read(env.state_path(env_cfg))['packages']['autofusex'] == '0.7.0'
+
+
+def test_unrecoverable_actual_baseline_never_installs(env_cfg, tmp_path, monkeypatch):
+    before, job = managed(env_cfg, tmp_path)
+    monkeypatch.setattr(env, 'packages', lambda c: dict(before['packages'], autofusex='0.7.0'))
+    monkeypatch.setattr(env, 'artifact', lambda *a: (_ for _ in ()).throw(OSError('source unavailable')))
+    monkeypatch.setattr(env, 'sync', lambda *a: pytest.fail('must not mutate'))
+    with pytest.raises(common.WorkflowError) as caught:
+        env.update(env_cfg, job, {'torch_npu': 'latest'})
+    assert caught.value.code == 'UPDATE_BASELINE_UNAVAILABLE'
+    assert common.read(env.state_path(env_cfg)) == before
+
+
+def test_cann_only_ignores_python_drift_and_missing_caches(env_cfg, tmp_path, monkeypatch):
+    env_cfg['cann'] = {}
+    from pathlib import Path
+    before, job = managed(env_cfg, tmp_path)
+    Path(before['lock']['path']).unlink()
+    Path(before['artifacts']['afx']['path']).unlink()
+    monkeypatch.setattr(env, 'packages', lambda c: dict(before['packages'], autofusex='0.7.0'))
+    monkeypatch.setattr(env, 'validate', lambda *a: pytest.fail('no full Python validation'))
+    monkeypatch.setattr(env, 'artifact', lambda *a: pytest.fail('no wheels needed'))
+    monkeypatch.setattr(env, 'verify', lambda *a: pytest.fail('no Python loading check'))
+    monkeypatch.setattr(env, 'sync', lambda *a: pytest.fail('no Python mutation'))
+    monkeypatch.setattr(cann, 'prepare_update', lambda *a: {'release': 'new'})
+    monkeypatch.setattr(cann, 'install_release', lambda *a, **kw: None)
+    monkeypatch.setattr(env, 'installed_cann', lambda *a: {'date': '20261127', 'release': 'new'})
+    env.update(env_cfg, job, {'cann': 'latest'})
+    state = common.read(env.state_path(env_cfg))
+    assert state['cann']['release'] == 'new'
+    assert state['packages'] == before['packages']  # Do not claim to have refreshed the Python snapshot.
+
+
+def test_same_resolved_paths_and_new_connection_alias_allowed(env_cfg, tmp_path, monkeypatch):
+    from pathlib import Path
+    before, job = managed(env_cfg, tmp_path)
+    alias = tmp_path / 'venv-alias'
+    alias.symlink_to(env_cfg['runtime']['venv_dir'])
+    env_cfg['runtime']['venv_dir'] = str(alias)
+    env_cfg['connection']['environment'] = 'renamed-connection'
+    monkeypatch.setattr(env, 'packages', lambda c: before['packages'])
+    env.update(env_cfg, job, {})
+    env_cfg['runtime']['venv_dir'] = str(tmp_path / 'different')
+    with pytest.raises(ValueError, match='paths differ'):
+        env.update(env_cfg, job, {})
+
+
+def test_dependency_closure_protects_other_key_components(env_cfg, monkeypatch):
+    import json
+    # Exercise real traversal, not the fixture's transaction stub.
+    graph = {'autofusex': ['common-dep', 'torch'], 'common-dep': ['leaf'], 'torch': ['torch-dep']}
+    monkeypatch.setattr(common, 'capture', lambda *a, **kw: json.dumps(graph))
+    artifacts = {'afx': {'metadata': {'name': 'autofusex', 'requires': ['new-dep>=2', 'torch-npu']}}}
+    assert set(DEPENDENCY_CHANGES(env_cfg, ['autofusex'], artifacts)) == {'autofusex', 'common-dep', 'leaf', 'new-dep'}
+
+
+@pytest.mark.parametrize('missing', ['lock', 'wheel'])
+def test_missing_historical_material_is_rebuilt(env_cfg, tmp_path, monkeypatch, missing):
+    from pathlib import Path
+    before, job = managed(env_cfg, tmp_path)
+    target = before['lock']['path'] if missing == 'lock' else before['artifacts']['afx']['path']
+    Path(target).unlink()
+    restored = []
+    def artifact(c, name, target):
+        restored.append(name)
+        return dict(before['artifacts'][name], metadata={'version': 'old'})
+    monkeypatch.setattr(env, 'artifact', artifact)
+    lock = write_inventory(job / 'recovered.toml', before['packages'])
+    monkeypatch.setattr(env, 'resolve', lambda *a, **kw: lock)
+    baseline = env.update_baseline(env_cfg, before, dict(before['packages']), job)
+    assert baseline['lock']['path'] == str(lock)
+    assert baseline['packages'] == before['packages']
+    assert bool(restored) == (missing == 'wheel')
+
+
+def test_status_reports_drift_and_resolved_plan():
+    from afxx.job_view import status_view
+    report = {'environment_drift': {'autofusex': {'recorded': '0.6.1', 'actual': '0.7.0'}},
+              'package_plan': {'torch-npu': {'before': 'old', 'after': 'new'}}}
+    result = status_view({'task_type': 'update', 'state': 'running', 'result.json': report})
+    assert result['update']['environment_drift'] == report['environment_drift']
+    assert result['update']['package_plan'] == report['package_plan']
