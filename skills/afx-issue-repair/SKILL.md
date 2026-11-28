@@ -53,7 +53,7 @@ afxx issue preview --issue-id <issue-id> --full
 
 在该 SHA 上建立干净的独立 worktree，任务配置的 local.source_dir 指向它；首次复现前执行下面的“deploy 主线基线 → 等待成功 → replay 复现”。修复分支从同一基线继续；已有基线部署只有满足下述全部条件才可复用。
 
-保留原工作区及配置，不通过 reset、清理或切分支覆盖用户已有修改。若用户指定其他修复分支，单独记录其与基线的差异，不把它冒充上游原始基线。upstream/master 不存在或获取失败时明确报告，不能静默替换为 origin/master、缓存引用或当前工作区。
+创建 worktree 前记录原本地工作区的绝对路径、分支和 HEAD，作为第 7 步交付目标；不要把临时 worktree 当作原工作区。保留原工作区及配置，不通过 reset、清理或切分支覆盖用户已有修改。若用户指定其他修复分支，单独记录其与基线的差异，不把它冒充上游原始基线。upstream/master 不存在或获取失败时明确报告，不能静默替换为 origin/master、缓存引用或当前工作区。
 
 使用 worktree 时，复制配置并仅将 `local.source_dir` 改为 worktree 绝对路径，不覆盖默认配置。从此步开始，所有后续操作（包括 status、issue 查询和 verify）必须带 `--config "$TASK_CONFIG"`，MCP 显式传同一路径；仅 cd 到 worktree 不会切换配置。deploy 前核对源码路径，无需 env update。
 
@@ -203,8 +203,13 @@ afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round
 ## 7. commit、总结交接、等待检视
 
 1. 核对将提交的源码与已验证部署一致；影响产物的代码若再次变化，重新部署验证。
-2. 遵循目标仓库规范，只提交 graph-autofusion 仓内本次修复和必要测试/文档，记录完整 SHA。用户要求仅出补丁或不提交时遵循该要求。
+2. 遵循目标仓库规范，只提交 graph-autofusion 仓内本次修复和必要测试/文档，记录完整 SHA。按文件显式暂存，不使用 `git add .` 把总结或其他修改带入提交；summary.yaml 不暂存、不 commit。用户要求仅出补丁或不提交时遵循该要求。
 3. 读取并使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 生成可提交的 summary.yaml。交接 issue、源码仓库、基线与修复 commit、已有 IR/日志/测试证据位置、平台 verify/回归轮次、任务配置及输出路径 `<local.state_dir>/issues/<issue-id>/summary.yaml`。直接沿用已有任务上下文，不另建交接文件；本地路径用于取证，不进入总结正文。
-4. 向用户交付修复 commit、summary.yaml 绝对路径和验证结论，等待人工检视。总结规则与模板由 afx-issue-summary 维护，不在这里重复。
+4. 将修复交付到第 2 步记录的原本地工作区：
+   - 核对原工作区与修复 worktree 属于同一 Git 仓库。共享提交对象，无需复制源码或 cherry-pick；从已验证的最终修复 SHA 创建新的交付分支，默认 `codex/<issue-id>-repair`，名称已占用时使用新名称，不覆盖已有分支。
+   - 原工作区干净时，在原工作区执行 `git switch -c <新分支> <修复SHA>`。这使修复代码直接出现在原工作区，并保持已验证 SHA 不变；不向原分支 merge，也不重写修复提交。
+   - 原工作区有暂存、未提交或未跟踪文件时，只创建指向修复 SHA 的新分支，不自动 stash、reset、clean 或强制切换。明确报告“分支已创建，工作区切换待处理”，保留修复 worktree，交付切换命令；不能宣称代码已回到原工作区。
+5. 在代码提交完成后，将生成的 summary.yaml 复制到原工作区根目录，保留 state_dir 中的原件。若目标已存在且内容不同，或该路径已被 Git 跟踪，改用未占用且未被跟踪的 `summary-<issue-id>.yaml`（必要时加序号），不覆盖用户文件。复制后核对内容一致，确认总结没有进入暂存区或本次修复提交；后续也不要为使工作区干净而提交它。不修改 `.gitignore`。
+6. 向用户交付原工作区路径、新分支名、修复 commit、工作区中的 summary 绝对路径和验证结论，等待人工检视。正常交付应满足：原工作区 HEAD 等于最终修复 SHA，总结已复制且未提交。若切换被原有修改阻塞，单独说明。不要自动删除修复 worktree。总结规则与模板由 afx-issue-summary 维护，不在这里重复。
 
 不自动发布总结。人工检视且用户明确要求提交后，再按 [平台提交说明](references/platform-evidence.md) 执行独立的 issue submit-summary；若检视导致代码变化，重新验证受影响内容并更新总结。不得将测试通过推断为已经合入或平台归档完成。
