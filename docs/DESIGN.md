@@ -156,7 +156,7 @@ deploy 仅负责同步、构建和安装，不关联 issue 或自动续租；租
 
 ### 关键技术/算法
 
-SHA-256 用于源码、包、加载文件和锁文件一致性校验。源码同步比较托管清单，删除范围由文件归属限制。复跑汇总对预期 seed/backend/shape 集合核验。动态 Shape 数量从 AFX seed 解码，结果通过 AFX CLI 分页及详情查询。平台轮询核对 issue 编号和 round_no，采用平台验收结论。
+SHA-256 用于源码、包、加载文件和锁文件一致性校验。源码同步以新快照覆盖专用目录，删除非排除范围内的多余文件，保留构建产物和缓存；目录标记仅用于确认归属，不保存旧文件清单。复跑汇总对预期 seed/backend/shape 集合核验。动态 Shape 数量从 AFX seed 解码，结果通过 AFX CLI 分页及详情查询。平台轮询核对 issue 编号和 round_no，采用平台验收结论。
 
 ### 流程设计
 
@@ -173,7 +173,7 @@ SHA-256 用于源码、包、加载文件和锁文件一致性校验。源码同
 | afxx/cli.py | CLI 参数、JSON 响应与命令分发 |
 | afxx/common.py | 异常、文件读写与哈希、子进程、文件锁及阶段状态 |
 | afxx/config.py | YAML 加载、默认值推导、配置与平台参数校验 |
-| afxx/source.py | 源码快照、归属清单、同步与清理 |
+| afxx/source.py | 源码快照、目录归属、同步与清理 |
 | afxx/environment/runtime.py | 环境加载、依赖检查、库探测、部署身份与锁路径 |
 | afxx/execution.py | deploy/replay 阶段与环境配置冻结 |
 | afxx/jobs.py | 本地预检、幂等提交、远端作业协议及 worker 分发 |

@@ -186,51 +186,19 @@ def sync_source(c, job):
         marker.exists() or not any(source.iterdir()),
         "refusing unmanaged remote source directory",
     )
-    old = workflow_common.read(marker) if marker.exists() else {"files": {}}
-    if old.get("complete", True):
-        workflow_common.require(
-            inventory(source) == set(old["files"]), "unmanaged files in remote source"
-        )
-        if old["files"]:
-            verify(source, old)
     new = workflow_common.read(job / "source.json")
     verify(job / "snapshot", new)
-    # Persist ownership BEFORE changing files so interrupted transfers are recoverable.
-    pending = dict(old["files"])
-    pending.update(new["files"])
-    workflow_common.write(
-        marker,
-        {
-            "files": pending,
-            "sha256": workflow_common.digest(pending),
-            "complete": False,
-        },
-    )
-    # Delete only files owned by a previous complete or interrupted synchronization.
-    for name in sorted(
-        set(old["files"]) - set(new["files"]),
-        key=lambda n: len(Path(n).parts),
-        reverse=True,
-    ):
-        path = safe_path(source, name)
-        workflow_common.require(
-            not path.is_dir() or path.is_symlink(),
-            "managed file became directory: " + name,
-        )
-        path.unlink(missing_ok=True)
-        parent = path.parent
-        while parent != source:
-            try:
-                parent.rmdir()
-            except OSError:
-                break
-            parent = parent.parent
-    for name in new["files"]:
-        safe_path(source, name)
+    # Mark the dedicated directory before transfer so an interrupted sync can retry.
+    # File ownership and previous checksums are not needed for mirror synchronization.
+    workflow_common.write(marker, {"managed": True})
     workflow_common.run(
-        ["rsync", "-a", "--checksum", str(job / "snapshot") + "/", str(source) + "/"]
+        ["rsync", "-a", "--checksum", "--delete", "--force"]
+        + ["--exclude=" + pattern for pattern in workflow_common.SOURCE_EXCLUDES]
+        + [str(job / "snapshot") + "/", str(source) + "/"]
+    )
+    workflow_common.require(
+        inventory(source) == set(new["files"]), "source file set mismatch after sync"
     )
     verify(source, new)
-    workflow_common.write(marker, dict(new, complete=True))
     cleanup_snapshot(job, "source_sync_verified")
     return source, new

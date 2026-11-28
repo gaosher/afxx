@@ -240,3 +240,5 @@ status 的公开参数和输出使用 request_id；replay 查询使用 request_i
 环境操作 `env init/update` 分别自动生成 `ENV-INIT-` / `ENV-UPDATE-` 加 12 位随机十六进制后缀的任务 ID，不接受 `--request-id`。通过返回 ID 使用 `status --request-id ID` 查询。MCP 调用记录与远端环境任务分别自动分配 ID：先用调用回执查询 `afxx_operation_status`，再用其中 CLI 结果的任务 ID 查询远端状态。
 
 `env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 request_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
+
+源码同步以本次快照覆盖专用远端目录，删除非排除范围内的多余文件；不要求恢复远端手工修改，也不读取旧源码清单。首次同步只接受空目录或带 `.af-workflow` 标记的目录，标记仅表示目录归属。构建目录、缓存和其他源码排除项保留；传输前后校验新快照，同步失败保留快照供重试。

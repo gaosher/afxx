@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import fnmatch
 import re
 from pathlib import Path
 import signal
@@ -82,6 +83,9 @@ PROTECTED = {
     "open_source",
     ".af-workflow",
 }
+
+
+SOURCE_EXCLUDES = tuple(sorted(PROTECTED)) + (".env*", "*.pem", "*.key", "*.egg-info")
 
 
 class WorkflowError(ValueError):
@@ -162,7 +166,7 @@ def relative(value):
 def protected(value):
     p = relative(value)
     return any(
-        x in PROTECTED or x.startswith(".env") or x.endswith((".pem", ".key", ".egg-info"))
+        any(fnmatch.fnmatchcase(x, pattern) for pattern in SOURCE_EXCLUDES)
         for x in p.parts
     )
 

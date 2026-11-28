@@ -170,12 +170,13 @@ def test_sync_refuses_unmanaged_directory(cfg, tmp_path):
     assert (source / "user-work").read_text() == "keep"
 
 
-def test_sync_refuses_remote_user_edits(cfg, tmp_path):
+def test_sync_overwrites_remote_user_edits(cfg, tmp_path):
     job = job_snapshot(cfg, tmp_path / "job")
     source, _ = workflow_source.sync_source(cfg, job)
     (source / "old.cpp").write_text("remote edit")
-    with pytest.raises(ValueError, match="checksum"):
-        workflow_source.sync_source(cfg, job)
+    retry = job_snapshot(cfg, tmp_path / "retry")
+    workflow_source.sync_source(cfg, retry)
+    assert (source / "old.cpp").read_text() == "old"
 
 
 def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
@@ -363,7 +364,7 @@ def test_interrupted_sync_can_retry_and_remove_partial_files(
     job2 = job_snapshot(cfg, tmp_path / "job2")
     source, _ = workflow_source.sync_source(cfg, job2)
     assert not (source / "old.cpp").exists()
-    assert workflow_common.read(source / ".af-workflow")["complete"] is True
+    assert workflow_common.read(source / ".af-workflow") == {"managed": True}
 
 
 def test_run_terminates_child_group_on_interrupt(monkeypatch):
@@ -386,12 +387,13 @@ def test_run_terminates_child_group_on_interrupt(monkeypatch):
     assert calls[1] == ("wait", 10)
 
 
-def test_remote_unmanaged_source_file_rejected(cfg, tmp_path):
+def test_remote_extra_source_file_deleted(cfg, tmp_path):
     job = job_snapshot(cfg, tmp_path / "job")
     source, _ = workflow_source.sync_source(cfg, job)
     (source / "injected.cpp").write_text("untracked remote source")
-    with pytest.raises(ValueError, match="unmanaged files"):
-        workflow_source.sync_source(cfg, job)
+    retry = job_snapshot(cfg, tmp_path / "retry")
+    workflow_source.sync_source(cfg, retry)
+    assert not (source / "injected.cpp").exists()
 
 
 def test_toolchain_parent_directory_is_allowed(cfg, tmp_path):
@@ -1063,8 +1065,8 @@ def test_sync_preserves_generated_egg_metadata(cfg, tmp_path, directory):
     assert all((generated / name).read_text() == "remote build metadata" for name in files)
     (remote / "unknown.cpp").write_text("unmanaged source")
     third = job_snapshot(cfg, tmp_path / "third")
-    with pytest.raises(ValueError, match="unmanaged files"):
-        workflow_source.sync_source(cfg, third)
+    workflow_source.sync_source(cfg, third)
+    assert not (remote / "unknown.cpp").exists()
 
 
 def test_default_local_state_root(cfg):
@@ -1073,3 +1075,37 @@ def test_default_local_state_root(cfg):
     assert workflow_config.normalize_config(raw)["local"]["state_dir"] == str(Path.home() / ".local/state/afxx")
     raw.setdefault("local", {})["state_dir"] = "/custom/state"
     assert workflow_config.normalize_config(raw)["local"]["state_dir"] == "/custom/state"
+
+
+@pytest.mark.parametrize("replacement", ["missing", "directory", "symlink"])
+def test_sync_repairs_remote_source_drift(cfg, tmp_path, replacement):
+    source, _ = workflow_source.sync_source(cfg, job_snapshot(cfg, tmp_path / "first"))
+    target = source / "old.cpp"
+    target.unlink()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep").write_text("untouched")
+    if replacement == "directory":
+        target.mkdir()
+        (target / "extra").write_text("extra")
+    elif replacement == "symlink":
+        target.symlink_to(outside, target_is_directory=True)
+    workflow_source.sync_source(cfg, job_snapshot(cfg, tmp_path / "second"))
+    assert target.read_text() == "old"
+    assert (outside / "keep").read_text() == "untouched"
+
+
+def test_sync_replaces_remote_symlink_parent(cfg, tmp_path):
+    local = Path(cfg["local"]["source_dir"])
+    (local / "nested").mkdir()
+    (local / "nested/source.cpp").write_text("source")
+    source, _ = workflow_source.sync_source(cfg, job_snapshot(cfg, tmp_path / "first"))
+    shutil.rmtree(source / "nested")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "source.cpp").write_text("untouched")
+    (source / "nested").symlink_to(outside, target_is_directory=True)
+    workflow_source.sync_source(cfg, job_snapshot(cfg, tmp_path / "second"))
+    assert not (source / "nested").is_symlink()
+    assert (source / "nested/source.cpp").read_text() == "source"
+    assert (outside / "source.cpp").read_text() == "untouched"
