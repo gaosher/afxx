@@ -273,7 +273,7 @@ afxx env init --config /path/config.yaml
 | `issue detail` | `--issue-id ID` | 查看生命周期、租约和历史轮次 |
 | `issue tasks` | `--issue-id ID`、`--round-no N` | 查询一轮验证 / 回归任务 |
 | `issue regression-preview` | `--issue-id ID` | 查看平台回归候选集；只读，不触发回归 |
-| `case execution` | `--exec-uuid UUID` | 查看平台执行详情、Shape 和日志；仅接受平台执行 UUID |
+| `case execution` | `--exec-uuid UUID` | 默认返回执行摘要及最多 50 个 Shape；--full 返回完整平台响应（含 IR 和日志） |
 
 ### 验证与回归
 
@@ -346,7 +346,7 @@ afxx_operation_status({"request_id":"<返回的本机回执ID>"})
 # 从 data.result 取得 CLI 的轮次回执，再查询 afxx_issue_status
 ```
 
-调用记录返回 data.request_id、operation_id、command、config、state 和 log；pending 表示本地 worker 仍可确认存在，completed 表示 CLI 已退出（包括错误），原始 CLI JSON 在 data.result 中。顶层 ok=true 只表示记录查询成功；必须检查 data.result.ok/error。worker 消失且无结果时返回 unknown，先读日志、查询远端状态，不自动重跑。OPERATION_NOT_FOUND 表示此本机/账号没有该记录。
+调用记录返回 data.request_id、operation_id、command、config、state 和 log；pending 表示本地 worker 仍可确认存在，completed 表示 CLI 已退出（包括错误），data.result 默认是结果摘要，full=True 返回原始 CLI JSON。顶层 ok=true 只表示记录查询成功；必须检查 data.result.ok/error。worker 消失且无结果时返回 unknown，先读日志、查询远端状态，不自动重跑。OPERATION_NOT_FOUND 表示此本机/账号没有该记录。
 
 本机记录位于 `~/.local/state/afxx/mcp-operations/<operation_id>/`：request.json 保存调用参数、配置哈希和 worker PID，result.json 保存 CLI 回执，stderr.log 保存诊断。重复同一 request_id 和输入返回原记录；不同命令、参数、配置内容或工作目录返回 REQUEST_CONFLICT。启动前配置文件内容变化返回 CONFIG_CHANGED，不执行 CLI。
 
@@ -484,7 +484,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 ### MCP 查询收敛
 
 - `afxx_case(action="spec|history", case_key, ...)` 统一 case 查询。history 支持 after/limit（默认 50）；spec 拒绝分页参数。原 case_spec/history 独立工具已移除。
-- `afxx_issue_status(issue_id, round_no, include_tasks=false)` 默认只返回验证/关联回归摘要；true 时分别在 verification.tasks、regression.tasks 添加各轮任务，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 同步支持 `issue status --include-tasks`。原独立 issue_tasks 工具已移除，CLI issue tasks 仍可查询任意轮次。
+- `afxx_issue_status(issue_id, round_no, include_tasks=false)` 默认只返回验证/关联回归摘要；true 时分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），full=true 才展开 tasks，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 同步支持 `issue status --include-tasks`，加 `--full` 展开任务。原独立 issue_tasks 工具已移除，CLI issue tasks 仍可查询任意轮次。
 - `afxx_job_status` 支持 attempt 和 fields（字段名数组），转发 CLI --attempt/--fields；fields 需要 attempt，attempt 与 wait 互斥，since/timeout 仅在 wait=true 时有效（默认 30 秒）。不接受无关参数或空字段列表。
 - 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 issue verify；原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、issue verify）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
@@ -574,3 +574,42 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 `afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内分别提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时沿用 AFX 默认 CPU + AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
 
 AFX 每次接受一个目标后端，AFXX 逐 seed、逐后端提交；staged 执行由 AFX 生成 CPU 参考。结果覆盖按所选后端检查；显式多后端时，batch.total 和 pass/fail/skip 按 seed × 后端统计，references 记录各项 backend，单个目标失败不阻断其他目标。设备、并发与编译线程由 AFX 管理。
+
+### 查询摘要与完整内容
+
+```bash
+# 默认摘要，显式展开 IR、诊断及日志
+afxx case execution --exec-uuid <exec_uuid>
+afxx case execution --exec-uuid <exec_uuid> --full
+# 默认汇总全部任务，显式展开任务明细
+afxx issue status --issue-id F001 --round-no 1 --include-tasks
+afxx issue status --issue-id F001 --round-no 1 --include-tasks --full
+```
+
+MCP 对应 afxx_case_execution(..., full=True)、afxx_issue_status(..., include_tasks=True, full=True)、afxx_operation_status(..., full=True)。完整输出仍受平台自身日志保留与截断规则限制。精简只发生在展示层，不减少平台数据传输，不影响内部判断和原始回执存储。
+
+执行摘要保留 log_missing/log_truncated，以 summary_truncated、shapes_truncated 和 shape.error_truncated 标明摘要截断。操作摘要保留 result.ok/error，以及 result.data 中的 request_id/run、issue_id/round_no、state/passed 等可用字段。completed 不代表验证通过。操作默认不返回 config 元数据；full=True 恢复完整回执。
+
+### 精简查询字段约定与兼容性
+
+- `case execution`：shape_count 为平台提供的 Shape 总数，returned_shape_count 为摘要实际返回数，shapes_truncated 标记列表截断。summary_truncated 标记 log_summary 截断，Shape 的 error_truncated 单独标记错误摘要截断。`--full` 返回原始平台响应，日志在 log、ASCIR 等内容在平台 detail 中；MCP 使用 full=True。
+- `issue status --include-tasks`：task_count 是整轮任务总数，不是展示条数。保留 task_counts 独立分布，同时返回 task_joint_counts 数组，每项包含 status、result、function_status、fail_stage、count。例如 result=skip、function_status=runtime_fail、fail_stage=fused_kernel 的组合可直接统计，缺失值归为 unknown。
+- 兼容性变化：include-tasks 默认不再返回 tasks 数组。逐条任务使用 `issue tasks --issue-id ID --round-no N`，或 `issue status --include-tasks --full`；MCP 对应 afxx_run(command="issue tasks", arguments=[...]) 或 afxx_issue_status(include_tasks=True, full=True)。内部 verify-check/wait-for-verify 继续读取完整任务，不受展示层影响。
+- 操作与任务是两层状态：操作层位于 data.state，completed 表示 CLI 调用结束；结果层位于 data.result.data.state，queued/running/success/failed 表示远端或业务状态。data.result.ok/error 保留调用成功与错误，不能用 completed 替代成功判断。错误 code 原样保留，diagnostics_truncated 标记诊断截断；full=True 可读取原始错误。
+
+### 按需读取执行证据
+
+首次查询默认摘要，available_sections 列出平台现有证据；缺少某项证据时再选 section：
+
+```bash
+afxx case execution --exec-uuid <uuid>
+afxx case execution --exec-uuid <uuid> --section logs --limit 8192
+afxx case execution --exec-uuid <uuid> --section ascir --offset 0 --limit 8192
+afxx case execution --exec-uuid <uuid> --section diagnostics
+```
+
+MCP afxx_case_execution 使用同名 section、offset、limit 参数。offset/limit 以 Unicode 字符计数，默认一页 8192、最多 65536；返回 content、format、total_chars、returned_chars、next_offset 和 truncated。沿 next_offset 继续，null 表示结束；format=json 时拼接各页 content 后解析。available=false 表示平台未提供此项，不能靠 full 恢复。ASCIR 按其原字段路径返回；diagnostics 包含 Shape 明细及移除 ascir_sources 后的 detail。
+
+section 与 full 互斥；offset/limit 必须与 section 一起使用。分页在 AFXX 展示层完成，平台仍返回完整执行记录，不减少 HTTP 传输量。平台自身 log_missing/log_truncated 继续保留。
+
+进度、计数与成功确认使用摘要；逐条任务使用 issue tasks。operation status 用于状态、错误和后续查询标识，具体诊断转到相应任务或执行查询。仅跨 section 核对且分项不足时使用 --full/full=True。

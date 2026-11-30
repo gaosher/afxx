@@ -512,3 +512,32 @@ def test_group_status_parameters(monkeypatch):
     assert '--type' in calls[0] and 'replay' in calls[0]
     assert calls[0][calls[0].index('--run')+1]=='2'
     assert call(server,'afxx_job_status',{'request_id':'repair','run':2}).isError
+
+
+@pytest.mark.parametrize('tool,arguments,expected', [
+    ('afxx_case_execution', {'exec_uuid':'exec-0001','full':True}, ['case','execution','--exec-uuid','exec-0001','--full']),
+    ('afxx_case_execution', {'exec_uuid':'exec-0001','section':'logs','offset':10,'limit':20},
+     ['case','execution','--exec-uuid','exec-0001','--section','logs','--offset','10','--limit','20']),
+    ('afxx_issue_status', {'issue_id':'F001','round_no':1,'include_tasks':True,'full':True},
+     ['issue','status','--issue-id','F001','--round-no','1','--include-tasks','--full']),
+])
+def test_query_full_tools_forward_option(monkeypatch,tool,arguments,expected):
+    seen=[]
+    async def invoke(args):
+        seen.append(args)
+        return 0,json.dumps({'ok':True,'data':{},'error':None})
+    monkeypatch.setattr(m,'invoke',invoke)
+    call(m.create_server("/config"),tool,arguments)
+    assert seen==[expected[:2] + ["--config", "/config"] + expected[2:]]
+
+
+def test_operation_tool_full_option(monkeypatch):
+    seen=[]
+    def status(identity,full=False):
+        seen.append((identity,full))
+        return {'ok':True,'data':{},'error':None}
+    monkeypatch.setattr(op,'status',status)
+    server=m.create_server()
+    call(server,'afxx_operation_status',{'request_id':'op'})
+    call(server,'afxx_operation_status',{'request_id':'op','full':True})
+    assert seen==[('op',False),('op',True)]

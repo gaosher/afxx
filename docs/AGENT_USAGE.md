@@ -2,7 +2,7 @@
 
 所有命令（包括 env init/update）默认读取 `~/.config/afxx/config.yaml`，仅显式 `--config` 覆盖。不读取 AFXX_CONFIG、XDG_CONFIG_HOME 或工作目录配置。`config init --source <源码目录>` 在默认位置生成配置；`--output` 可指定其他位置，已有文件不会覆盖。
 
-MCP 优先使用结构化工具。长操作先选定 request_id，再提交并用 afxx_operation_status 查询；completed 后读取 data.result 中的原 CLI 回执，随后按下表追踪 job 或验证轮次。MCP 取消/断开不停止已提交的长操作；unknown 不得视为成功或直接换键重试。工具 config 与 arguments 内 --config 冲突时不执行。详见 [MCP 调用](afxx-commands.md#11-mcp-调用)。
+MCP 优先使用结构化工具。长操作先选定 request_id，再提交并用 afxx_operation_status 查询；completed 后读取 data.result 中的结果摘要；具体诊断优先转到对应任务查询；仅分项不足时使用 full=True，随后按下表追踪 job 或验证轮次。MCP 取消/断开不停止已提交的长操作；unknown 不得视为成功或直接换键重试。工具 config 与 arguments 内 --config 冲突时不执行。详见 [MCP 调用](afxx-commands.md#11-mcp-调用)。
 
 ## 命令与完成条件
 
@@ -148,7 +148,7 @@ deploy/replay/check 保留提交配置，并将现场采集的 Python 包版本�
 - `issue detail --issue-id F152`：返回完整 issue 详情，包含 status、租约、rounds 和 events。
 - `issue tasks --issue-id F152 --round-no 2`：返回 `{issue_id, round_no, tasks}`；round_no 为实际 verify 或 regress 轮次，范围 1–999999。不要总用 verify 的轮次查询回归失败。
 - `issue regression-preview --issue-id F152`：平台当前预测的回归集合，实际执行集以轮次 tasks 为准。
-- `case execution --exec-uuid exec-0001`：读取执行详情、环境、Shape 和日志。AFX 的执行 UUID 是 8–64 位字母、数字、下划线或连字符；不是数据库数值 exec_id，也不要求标准 UUID 格式。
+- `case execution --exec-uuid exec-0001`：默认读取执行摘要、环境、Shape；日志、ASCIR 和诊断按 available_sections 使用 --section 分页读取。AFX 的执行 UUID 是 8–64 位字母、数字、下划线或连字符；不是数据库数值 exec_id，也不要求标准 UUID 格式。
 
 四个命令均复用本地 platform.token_file 和统一 JSON/错误码，不创建远端 job，不改变 issue 状态。MCP 使用相同命令路径，例如 `afxx_run({"command":"issue tasks","arguments":["--issue-id","F152","--round-no","2"]})`。404 返回 PLATFORM_NOT_FOUND；异常成功响应返回 PLATFORM_RESPONSE_INVALID。
 
@@ -223,11 +223,11 @@ status 的公开参数和输出使用 request_id；replay 查询使用 request_i
 
 使用 `client status/start/stop/restart` 管理远端唯一 client，CLI/MCP 行为一致。部署前先查状态，需要暂停或刷新时在已有授权范围内调用 stop/restart；不要通过 SSH 拼接 kill 或启动第二个 client。stop 超时先查 status，不把请求已接受视为退出完成。start 可能启动 fuzz，平台派发问题仍待定位；保留操作前状态，按用户约定恢复。详见 [生命周期接口](afxx-commands.md#client-生命周期)。
 
-平台定位补充入口：`case spec --case-key <seed>` 读取图元数据，`case history --case-key <seed>` 分页读取执行历史，再用 `case execution` 读取具体执行日志。`retest list` 查询当前用户手动复测批次（不含 issue verify；后者使用 `issue status/tasks`）。这些都是本机 HTTP 查询，不需要启动远端 client。
+平台定位补充入口：`case spec --case-key <seed>` 读取图元数据，`case history --case-key <seed>` 分页读取执行历史，再用 `case execution --section logs` 分页读取具体执行日志。`retest list` 查询当前用户手动复测批次（不含 issue verify；后者使用 `issue status/tasks`）。这些都是本机 HTTP 查询，不需要启动远端 client。
 
 用户明确要求退出已领取的 issue 时，使用 `issue release --issue-id <id> --request-key <稳定请求键>`；失败重试沿用该键，成功后本地租约不可再用，重新领取使用新的请求键。释放不等于取消已提交的执行。对应 MCP：`afxx_issue(action="release")`、`afxx_case(action="spec")`、`afxx_case(action="history")`、`afxx_run(command="retest list")`，参数与 CLI 对齐，均支持可选 `config`。
 
-定位时优先使用结构化 MCP `afxx_issue_status(issue_id, round_no, include_tasks=True)` 找到失败执行，再用 `afxx_case_execution(exec_uuid)` 读取平台详情。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
+定位时先用 `afxx_issue_status(issue_id, round_no, include_tasks=True)` 读取整轮独立计数和联合分类；该选项不再默认返回 tasks。逐条记录用 `issue tasks --issue-id ID --round-no N`（MCP 走 afxx_run），再用 `afxx_case_execution(exec_uuid)` 读取摘要，section="logs"/"ascir"/"diagnostics" 按需分页读取证据。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
 
 验证闭环优先使用 issue verify-check，MCP 为 afxx_issue(action="verify-check", issue_id=..., round_no=..., wait=true, timeout=30)。直接返回聚合结果，无 operation 回执；timed_out 不代表任务失败，继续查询原轮次。该命令不续租、不重启、不提交，不将 skip/invalid 算通过。claim 现在 CLI/MCP 均必须指定 issue_id。
 
@@ -242,3 +242,5 @@ status 的公开参数和输出使用 request_id；replay 查询使用 request_i
 `env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 request_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
 
 源码同步以本次快照覆盖专用远端目录，删除非排除范围内的多余文件；不要求恢复远端手工修改，也不读取旧源码清单。首次同步只接受空目录或带 `.af-workflow` 标记的目录，标记仅表示目录归属。构建目录、缓存和其他源码排除项保留；传输前后校验新快照，同步失败保留快照供重试。
+
+首次查询使用默认摘要；不得为进度、计数或成功确认使用 full。只有明确缺失证据时读取对应 section；跨 section 核对且分项不足时才使用 --full/full=True。

@@ -9,7 +9,7 @@ CASES = [
     (["issue", "detail", "--issue-id", "F152"], "/api/issues/F152", {"issue_id": "F152", "rounds": [], "events": []}),
     (["issue", "tasks", "--issue-id", "F152", "--round-no", "2"], "/api/issues/F152/rounds/2/tasks", [{"task_id": 1, "result": "fail", "detail": "compile error"}]),
     (["issue", "regression-preview", "--issue-id", "F152"], "/api/regression/preview?issue_id=F152", {"issue_id": "F152", "cases": [], "budget": 200}),
-    (["case", "execution", "--exec-uuid", "exec-0001"], "/api/executions/exec-0001", {"exec_uuid": "exec-0001", "log": "failure", "log_truncated": True}),
+    (["case", "execution", "--exec-uuid", "exec-0001", "--full"], "/api/executions/exec-0001", {"exec_uuid": "exec-0001", "log": "failure", "log_truncated": True}),
 ]
 
 
@@ -302,7 +302,7 @@ def test_cli_issue_status_include_tasks(platform_cfg, monkeypatch, capsys):
         return {'verification':{'tasks':[]},'regression':None}
     monkeypatch.setattr(p,'poll',poll)
     assert cli.cli()==0
-    assert json.loads(capsys.readouterr().out)['data']['verification']['tasks']==[]
+    assert json.loads(capsys.readouterr().out)['data']['verification']['task_count']==0
 
 
 def test_claim_id_required(platform_cfg, monkeypatch, capsys):

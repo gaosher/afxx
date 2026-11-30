@@ -29,7 +29,7 @@ def error(code, message):
             'error': {'code': code, 'message': message}}
 
 
-def status(request_id):
+def status(request_id, full=False):
     _CHILDREN[:] = [child for child in _CHILDREN if child.poll() is None]
     identity = hashlib.sha256(request_id.encode()).hexdigest()
     directory = root() / identity
@@ -58,6 +58,12 @@ def status(request_id):
         if (directory/'result.json').exists():
             data.update(state='completed',result=json.loads((directory/'result.json').read_text()))
             data.pop('recovery',None)
+    if not full:
+        from afxx.query_views import operation_result
+        data.pop('config', None)
+        if 'result' in data:
+            data['result'] = operation_result(data['result'])
+        data['full_available'] = True
     return {'schema_version':1, 'ok':True, 'command':'mcp operation', 'data':data, 'error':None}
 
 

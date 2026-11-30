@@ -18,7 +18,7 @@ from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx import jobs as workflow_jobs
 from afxx import credentials
-from afxx import replay_runs, deploy_runs, run_groups
+from afxx import replay_runs, deploy_runs, run_groups, query_views
 from afxx.job_view import status_view
 from afxx.environment import runtime as workflow_runtime
 
@@ -229,8 +229,10 @@ def parse_arguments():
         if name == "issue-verify-check":
             cmd.add_argument("--wait", action="store_true")
             cmd.add_argument("--timeout", type=float)
+        if name in ("issue-status", "case-execution"):
+            cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "issue-status":
-            cmd.add_argument("--include-tasks", action="store_true", help="include verification and associated regression tasks")
+            cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；明细用 issue tasks 或追加 --full")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
         if name == "issue-tasks":
@@ -257,6 +259,9 @@ def parse_arguments():
         if name == "platform-summary":
             cmd.add_argument("--scope", choices=("mine", "all"), default="mine")
         if name == "case-execution":
+            cmd.add_argument("--section", choices=("logs", "ascir", "diagnostics"))
+            cmd.add_argument("--offset", type=int, help="section character offset")
+            cmd.add_argument("--limit", type=int, help="section characters per page, default 8192, max 65536")
             cmd.add_argument("--exec-uuid", required=True, help="AFX execution UUID, not numeric exec_id")
         if name == "issue-wait":
             cmd.add_argument("--timeout", type=float, default=3600)
@@ -423,7 +428,9 @@ def main():
     if args.command == "retest-list":
         return platform.retest_list(c)
     if args.command == "case-execution":
-        return platform.execution_detail(c, args.exec_uuid)
+        query_views.validate_execution_query(args.full, args.section, args.offset, args.limit)
+        return query_views.execution(platform.execution_detail(c, args.exec_uuid), full=args.full,
+                                    section=args.section, offset=args.offset, limit=args.limit)
     if args.command.startswith("issue-"):
         workflow_config.platform_settings(c)
         if args.command == "issue-list":
@@ -462,7 +469,7 @@ def main():
                     "invalid timeout",
                 )
                 return platform.wait(c, args.issue_id, args.round_no, args.timeout)
-            return platform.poll(c, args.issue_id, args.round_no, include_tasks=True) if args.include_tasks else platform.poll(c, args.issue_id, args.round_no)
+            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True) if args.include_tasks else platform.poll(c, args.issue_id, args.round_no), full=args.full)
         workflow_jobs.local_preflight("status")
         if args.request_id:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")

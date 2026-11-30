@@ -224,12 +224,13 @@ def create_server(default_config=None):
         return await dispatch(command, arguments, config, request_id, request_key)
 
     @server.tool()
-    async def afxx_operation_status(request_id: RequestId) -> CallToolResult:
-        """Read durable local invocation state, including the original CLI result when completed.
+    async def afxx_operation_status(request_id: RequestId, full: bool = False) -> CallToolResult:
+        """Read durable local invocation state, with a compact result when completed; full=True is a troubleshooting fallback for the original CLI envelope, never needed for progress.
         No cancellation or resubmission. Works after MCP reconnect on this machine/account.
-        Completion describes the CLI call; use its job_id/round_no to track remote execution.
+        data.state describes the local operation; data.result.data.state describes the remote/business result.
+        Preserve result.ok/error checks; use result request_id/run or issue_id/round_no to track execution.
         """
-        return tool_result(mcp_operations.status(request_id))
+        return tool_result(mcp_operations.status(request_id, full=full))
 
     @server.tool()
     async def afxx_deploy(request_id: RequestId,
@@ -383,22 +384,35 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_issue_status(issue_id: Annotated[str, Field(pattern=r"^[FAP][0-9]{1,9}$")],
                                 round_no: Annotated[int, Field(ge=1, le=999999)],
-                                include_tasks: bool = False, config: str | None = None) -> CallToolResult:
+                                include_tasks: bool = False, full: bool = False, config: str | None = None) -> CallToolResult:
         """Read verify/regression summary; optionally include tasks for both associated rounds.
         round_no identifies the verify round. Pending is not failure. With include_tasks,
-        verification.tasks and regression.tasks contain their respective tasks; no lease needed.
+        task_count is the full round total; task_counts and task_joint_counts summarize all tasks.
+        This replaces the old tasks detail default. Use issue tasks for individual records; full=True is only a troubleshooting fallback. No lease needed.
         """
         args = ["--issue-id", issue_id, "--round-no", str(round_no)]
         if include_tasks: args += ["--include-tasks"]
+        if full: args += ["--full"]
         return await dispatch("issue status", args, config)
 
     @server.tool()
     async def afxx_case_execution(exec_uuid: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")],
-                                   config: str | None = None) -> CallToolResult:
-        """Read platform execution details/logs by exec_uuid, not numeric exec_id.
-        Preserves log_missing/log_truncated; does not contact the NPU or require an issue lease.
+                                   config: str | None = None, full: bool = False,
+                                   section: Literal["logs", "ascir", "diagnostics"] | None = None,
+                                   offset: Annotated[int, Field(ge=0)] | None = None,
+                                   limit: Annotated[int, Field(ge=1, le=65536)] | None = None) -> CallToolResult:
+        """Read summary first, including available_sections and shape/error truncation flags.
+        Fetch a section only for missing evidence; offset/limit page characters (default 8192).
+        Follow next_offset until null; concatenate JSON section content before parsing.
+        full is a troubleshooting fallback, exclusive with section; never needed for progress.
+        Platform log truncation still applies. This query does not contact the NPU.
         """
-        return await dispatch("case execution", ["--exec-uuid", exec_uuid], config)
+        args = ["--exec-uuid", exec_uuid]
+        if full: args += ["--full"]
+        if section is not None: args += ["--section", section]
+        if offset is not None: args += ["--offset", str(offset)]
+        if limit is not None: args += ["--limit", str(limit)]
+        return await dispatch("case execution", args, config)
 
     @server.tool()
     async def afxx_evidence_list(request_id: RequestId, offset: Annotated[int, Field(ge=0)] = 0,

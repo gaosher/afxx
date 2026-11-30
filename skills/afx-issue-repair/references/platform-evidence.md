@@ -11,11 +11,13 @@
 | 生命周期与轮次 | issue detail --issue-id <issue-id> | 检查 status、rounds、events 和租约 |
 | 失败任务 | issue tasks --issue-id <issue-id> --round-no <round-no> | 读取 tasks 中的 case_key、芯片、result、detail 和 attempts；回归失败使用 regression.round_no |
 | 回归候选集 | issue regression-preview --issue-id <issue-id> | 预览不等于最终实际执行集 |
-| 执行详情与日志 | case execution --exec-uuid <exec_uuid> | 使用已有可核验执行 UUID，读取环境、Shape、日志及缺失/截断标记 |
+| 执行详情与日志 | case execution --exec-uuid <exec_uuid> | 使用已有可核验执行 UUID，默认读取环境、Shape、错误摘要及截断标记；按 available_sections 使用 --section logs/ascir/diagnostics 获取证据 |
 
 `case execution` 的参数是 exec_uuid，不是数值 exec_id。任务接口不保证直接给出 exec_uuid；缺少它时先检查已有领取信息、任务 detail 和远端 client/replay 日志，或让用户提供平台执行链接/ID，不拼凑 ID，也不绕过 AFXX 发起 HTTP 查询。
 
-log_truncated=true 表示日志被平台截断，log_missing=true 表示日志内容缺失，不能把它们作为完整证据。
+`issue status --include-tasks` 已改为计数摘要，不再默认返回逐条 tasks。task_count 是整轮任务总数；task_counts 是各字段独立分布，task_joint_counts 是 status/result/function_status/fail_stage 联合分类。定位具体失败用 `issue tasks --issue-id ID --round-no N`（MCP 通过 afxx_run）。
+
+`case execution` 的 shape_count 是总数，returned_shape_count 是本次返回数，shapes_truncated 表示 Shape 列表截断；summary_truncated 和各 Shape 的 error_truncated 表示错误摘要截断。需要日志、ASCIR 或详细诊断时调用 `case execution --section logs|ascir|diagnostics`；MCP 使用 section 参数。offset/limit 按字符分页，默认 8192、最多 65536 字符，沿 next_offset 继续，null 表示结束。JSON section 拼接全部 content 后解析。log_truncated=true 表示平台日志截断，log_missing=true 表示日志缺失；--full 不能恢复平台已丢弃的内容。
 
 已有 claim 返回的 related_knowledge 可直接阅读；当前不扩展 knowledge show/search。修复总结先在本地整理并等待人工检视，不自动发布平台知识或关闭 issue。
 

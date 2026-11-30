@@ -687,3 +687,5 @@ afxx mcp upgrade --agent codex
 `evidence list` 仅返回文件元数据和关联信息，不返回内容摘录；每页最多 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
 
 部署与复跑的日常进度查询可用 `afxx status --request-id <ID> --type deploy|replay --run <N>`；省略 run 查询该类型最新轮次，可加 `--wait --timeout 30` 等待变化。此分组查询只返回状态摘要，不下载证据；详细结果仍使用对应的 show 命令。
+
+查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `issue tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。

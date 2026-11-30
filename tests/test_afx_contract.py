@@ -199,6 +199,9 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
     assert preview["issue_id"] == number and "cases" in preview
     monkeypatch.setattr(sys, "argv", ["afxx", "case", "execution", "--exec-uuid", "exec-0001"])
     execution = afxx.cli.main()
+    assert "log" not in execution and execution["log_available"]
+    monkeypatch.setattr(sys, "argv", ["afxx", "case", "execution", "--exec-uuid", "exec-0001", "--full"])
+    execution = afxx.cli.main()
     assert execution["log"] == "schedule failed: test execution log"
     assert execution["log_truncated"] is False
 
