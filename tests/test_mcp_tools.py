@@ -179,6 +179,7 @@ def test_detached_worker_outlives_submitter(tmp_path):
     # A disposable CLI delays its response so the submitting process exits first.
     package=tmp_path/'afxx';package.mkdir()
     (package/'__init__.py').write_text('')
+    (package/'query_views.py').write_text((Path(op.__file__).parent/'query_views.py').read_text())
     (package/'cli.py').write_text("import time,json; time.sleep(0.5); print(json.dumps({'ok':True,'data':{'job_id':'recorded-job'},'error':None}))")
     import os
     env=dict(os.environ,PYTHONPATH=str(tmp_path))

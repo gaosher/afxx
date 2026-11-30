@@ -51,6 +51,7 @@ def test_submitted_bundle_imports_without_repository(cfg, tmp_path):
     command = "deploy"
     result = workflow_jobs.submit(cfg, {"command": command}, "bundle-" + command, True)
     directory = Path(result["local"])
+    assert (directory / "afxx/query_views.py").is_file()
     modules = [
         ".".join(Path(name).with_suffix("").parts)
         for name in workflow_bundle.FILES

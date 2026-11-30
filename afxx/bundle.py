@@ -25,6 +25,7 @@ FILES = (
     "afxx/run_groups.py",
     "afxx/deploy_runs.py",
     "afxx/job_view.py",
+    "afxx/query_views.py",
     "afxx/evidence_bundle.py",
     "afxx/bundle.py",
     "afxx/environment/snapshot.py",
