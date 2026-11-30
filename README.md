@@ -260,6 +260,9 @@ replay 在远端当前安装的环境中复跑 seed。有 client 时复用其队
 # 单个 seed 复跑
 afxx replay --request-id repair-F001 --seed <seed>
 
+# 一轮复跑多个后端；省略 --backend 时默认 CPU + AF-MLIR
+afxx replay --request-id repair-F001 --seed <seed> --backend af-legacy --backend af-mlir
+
 # 批量复跑：文件每行一个 seed
 afxx replay --request-id repair-F001 --seeds-file /absolute/path/seeds.txt
 ```
@@ -550,7 +553,7 @@ Agent 可使用以下结构化工具：
 | --- | --- |
 | `afxx_deploy` | 同步源码、编包并部署，新增部署轮次 |
 | `afxx_deploy_wait` | 后台等待固定部署轮次及客户端恢复，返回操作回执 |
-| `afxx_replay` | 复跑指定 seed 或 seed 文件，支持 dump 和上传 |
+| `afxx_replay` | 复跑指定 seed 或 seed 文件，支持多后端、dump 和上传 |
 | `afxx_job_status` | 查询远端任务状态，可等待变化或查看指定 attempt |
 | `afxx_client` | 查询、启动、停止或重启远端 client |
 | `afxx_issue` | 领取、预览、释放 issue，提交验证或检查验证结果 |

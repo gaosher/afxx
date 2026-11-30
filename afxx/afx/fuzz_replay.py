@@ -15,12 +15,19 @@ from afxx.afx import replay
 
 
 def validate_options(c, request):
+    backends = request.get('backends')
+    common.require_code(backends is None or (isinstance(backends, list) and bool(backends)
+                        and all(isinstance(b, str) and b in replay.BACKENDS for b in backends)
+                        and len(set(backends)) == len(backends)),
+                        'INVALID_ARGUMENT', 'backends must be nonempty, unique supported backend names')
     common.require_code('upload' not in request and 'upload' not in c, 'INVALID_ARGUMENT',
                         'replay always uploads; remove the upload option')
 
 
-def command(interpreter, seed, dump=False):
+def command(interpreter, seed, dump=False, backend=None):
     argv = [interpreter, '-m', 'afx', 'fuzz', 'replay', seed, '--save']
+    if backend is not None:
+        argv += ['--backend', backend]
     return argv + (['--dump'] if dump else [])
 
 
@@ -206,11 +213,15 @@ def execute(job):
     references, attempts = [], []
     standalone_attempts, client_attempt_ids = [], []
     stopped = None
+    targets = [(index, seed, backend) for index, seed in enumerate(request['seeds'])
+               for backend in request.get('backends', [None])]
     try:
-        for index, seed in enumerate(request['seeds']):
-            argv = command(sys.executable, seed, dump=dump)
-            log = job / ('replay-' + str(index + 1) + '.log')
+        for target_index, (index, seed, backend) in enumerate(targets):
+            argv = command(sys.executable, seed, dump=dump, backend=backend)
+            log = job / ('replay-' + str(target_index + 1) + '.log')
             entry = {'seed': seed, 'command': argv, 'log': str(log), 'state': 'submitting'}
+            if backend is not None:
+                entry['backend'] = backend
             references.append(entry)
             common.phase(job, 'fuzz_replay', seed=seed)
             def checkpoint(rows):
@@ -249,11 +260,14 @@ def execute(job):
                         client_attempt_ids.append(identity)
                     else:
                         standalone_attempts.append(value)
-                summary = replay.summarize(current, [normalized[index]])
+                expected_seed, shapes = normalized[index]
+                expected = {(expected_seed, name): shapes for name in
+                            ([backend] if backend is not None else ['cpu', 'af-mlir'])}
+                summary = replay.summarize(current, [normalized[index]], expected=expected)
                 entry.update(state='pass' if summary['passed'] else 'fail', errors=summary['errors'])
                 expected_seed, shapes = normalized[index]
                 if ({(a['seed'], a['backend']) for a in current} !=
-                        {(expected_seed, 'cpu'), (expected_seed, 'af-mlir')} or
+                        set(expected) or
                         any(a['status'] == 'ok' and
                             sorted(v['shape_index'] for v in a['shape_results']) != list(range(shapes))
                             for a in current)):
@@ -281,16 +295,18 @@ def execute(job):
             finally:
                 common.update_record(job / 'result.json', references=references, attempts=attempts)
         counts = {state: sum(e['state'] == state for e in references) for state in ('pass', 'fail', 'skip')}
-        unresolved = [e['seed'] for e in references if e['state'] not in counts]
-        unsubmitted = request['seeds'][len(references):]
+        unresolved = [({'seed': e['seed'], 'backend': e['backend']} if 'backend' in e else e['seed'])
+                      for e in references if e['state'] not in counts]
+        unsubmitted = ([{'seed': seed, 'backend': backend} for _, seed, backend in targets[len(references):]]
+                       if request.get('backends') else request['seeds'][len(references):])
         complete = not unresolved and not unsubmitted
         report = dict(attempts=attempts, counts=counts,
-                      batch={'complete': complete, 'submitted': len(references), 'total': len(request['seeds']),
+                      batch={'complete': complete, 'submitted': len(references), 'total': len(targets),
                              'unresolved': unresolved, 'unsubmitted': unsubmitted, 'stopped': stopped is not None},
-                      skipped=[{'seed': e['seed'], 'reason': e['reason']} for e in references if e['state'] == 'skip'],
+                      skipped=[{k: e[k] for k in ('seed', 'backend', 'reason') if k in e} for e in references if e['state'] == 'skip'],
                       errors=[e.get('error', '; '.join(e.get('errors', []))) for e in references
                               if e['state'] not in ('pass', 'skip')],
-                      passed=complete and counts['pass'] == len(request['seeds']),
+                      passed=complete and counts['pass'] == len(targets),
                       execution_environments={a['id']: a.get('contexts', {}).get('environment', {}) for a in attempts})
         queued = any(e.get('upload_owner') == 'client' for e in references)
         common.update_record(job / 'result.json', **report, upload={

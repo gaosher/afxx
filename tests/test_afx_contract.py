@@ -228,13 +228,14 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
 
 
-def test_fuzz_replay_command_contract(afx, tmp_path):
+@pytest.mark.parametrize("backend", [None, "af-legacy", "af-mlir"])
+def test_fuzz_replay_command_contract(afx, tmp_path, backend):
     from autofusex.workloads.fuzz.cli import replay_parser
     from afxx.afx.fuzz_replay import command
-    argv = command(sys.executable, "arbitrary-seed", dump=True)
+    argv = command(sys.executable, "arbitrary-seed", dump=True, backend=backend)
     args = replay_parser().parse_args(argv[5:])
     assert args.seed == "arbitrary-seed" and args.save
-    assert args.scheduling == "staged" and args.backend is None
+    assert args.scheduling == "staged" and args.backend == backend
     assert args.database is None and args.dump
     assert args.device is None
     assert "--compile-threads" not in argv

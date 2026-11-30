@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 
 
+BACKENDS = ("cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir")
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)

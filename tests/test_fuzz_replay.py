@@ -307,3 +307,50 @@ def test_batch_exception_boundaries(cfg, tmp_path, monkeypatch, failure, expecte
     assert report['batch']['unsubmitted'] == ([] if continues else ['second'])
     assert report['counts'] == {'pass': int(continues), 'fail': int(failure == 'task'), 'skip': 0}
     assert not report['passed']
+
+
+@pytest.mark.parametrize('legacy_fails', [False, True])
+def test_multiple_backends_keep_results_and_continue(cfg, tmp_path, monkeypatch, legacy_fails):
+    from afxx.afx import managed_client
+    monkeypatch.setattr(managed_client, 'selected_client', lambda: None)
+    paths = types.ModuleType('autofusex.client.paths')
+    paths.data_home = lambda: tmp_path
+    paths.results_database = lambda home: home / 'results.sqlite'
+    monkeypatch.setitem(sys.modules, paths.__name__, paths)
+    token = tmp_path / 'token'; token.write_text('test')
+    monkeypatch.setattr(m.config, 'platform_settings', lambda c: {'client_token_file': str(token)})
+    monkeypatch.setattr(common, 'capture', lambda *a: '[["123",1]]')
+    job = tmp_path / 'job'; job.mkdir()
+    common.write(job / 'config.yaml', cfg)
+    common.write(job / 'request.json', {'seeds': ['seed'], 'backends': ['af-legacy', 'af-mlir']})
+    seen = []
+    def invoke(argv, timeout, log):
+        backend = argv[argv.index('--backend') + 1]
+        seen.append(backend)
+        assert '--device' not in argv and '--compile-threads' not in argv
+        return 0, [{'attempts': [{'attempt_id': backend}]}]
+    def read(database, identity):
+        value = attempt(identity)
+        if identity == 'af-legacy' and legacy_fails:
+            value.update(status='error', shape_results=[])
+        return value
+    monkeypatch.setattr(m, 'invoke', invoke)
+    monkeypatch.setattr(m, 'read_attempt', read)
+    monkeypatch.setattr(m, 'upload_results', lambda c, rows: {'uploaded': len(rows)})
+    if legacy_fails:
+        with pytest.raises(common.WorkflowError, match='fuzz replay failed'):
+            m.execute(job)
+    else:
+        m.execute(job)
+    report = common.read(job / 'result.json')
+    assert seen == ['af-legacy', 'af-mlir']
+    assert report['batch']['complete'] and report['batch']['total'] == 2
+    assert report['counts'] == {'pass': 1 if legacy_fails else 2, 'fail': int(legacy_fails), 'skip': 0}
+    assert [e['backend'] for e in report['references']] == seen
+    assert len(report['attempts']) == 2
+
+
+@pytest.mark.parametrize('backends', [[], ['af-mlir', 'af-mlir'], ['invalid'], 'af-mlir'])
+def test_invalid_backend_selection(cfg, backends):
+    with pytest.raises(common.WorkflowError, match='backends'):
+        m.validate_options(cfg, {'backends': backends})

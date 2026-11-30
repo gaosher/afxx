@@ -318,7 +318,7 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 | --- | --- |
 | afxx_deploy | request_id、dry_run |
 | afxx_deploy_wait | request_id、operation_id，选填 run、timeout |
-| afxx_replay | request_id、seed / seeds_file（二选一）、dump、upload |
+| afxx_replay | request_id、seed / seeds_file（二选一）、backends、dump |
 | afxx_job_status | request_id、attempt、fields、wait、since、timeout |
 | afxx_client | action=status/start/stop/restart、request_id（变更操作必填）、timeout |
 | afxx_issue | action=claim/preview/verify/release、issue_id（必填）；其余参数按 action 校验 |
@@ -568,3 +568,9 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 ### Client 停止错误与退出确认
 
 `client stop` 保留 AFX 返回的错误码和消息。停止期间查询遇到连接断开时，会继续确认 daemon 和 supervisor 已退出；进程仍存活则限时等待，不将连接断开直接当作停止成功。权限、配置等其他错误直接返回，超时不强杀进程。AFX 0.10.0 的 daemon 忙错误仍使用 `ValueError`；AFXX 仅对精确的忙消息（包括 IPC 添加的 `ValueError: ` 前缀）限时重试，不重试其他 `ValueError`。
+
+### 多后端复跑
+
+`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内分别提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时沿用 AFX 默认 CPU + AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
+
+AFX 每次接受一个目标后端，AFXX 逐 seed、逐后端提交；staged 执行由 AFX 生成 CPU 参考。结果覆盖按所选后端检查；显式多后端时，batch.total 和 pass/fail/skip 按 seed × 后端统计，references 记录各项 backend，单个目标失败不阻断其他目标。设备、并发与编译线程由 AFX 管理。

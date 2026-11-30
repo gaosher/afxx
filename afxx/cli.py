@@ -283,6 +283,7 @@ def parse_arguments():
             cmd.add_argument("--since", help="cursor from previous status; requires --wait")
             cmd.add_argument("--timeout", type=float, help="wait timeout in seconds, default 30, maximum 50")
         if name == "replay":
+            cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 CPU + AF-MLIR")
             cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 evidence list/read 读取")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
@@ -341,7 +342,7 @@ def parse_arguments():
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.coordinate_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("replay-"):
-        workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run),
+        workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run or args.backends),
                                      "INVALID_ARGUMENT", "replay 查询不接受执行参数")
     if args.command == "help":
         parser.print_help()
@@ -543,6 +544,8 @@ def main():
     }
     if args.command == "replay":
         request.pop("deployment")
+        if args.backends:
+            request["backends"] = args.backends
         return replay_runs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
     if args.command == "deploy" and args.coordinate_client:
         request["coordinate_client"] = True

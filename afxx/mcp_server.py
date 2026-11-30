@@ -264,9 +264,11 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_replay(request_id: RequestId, seed: str | None = None,
                          seeds_file: str | None = None, dump: bool = False,
+                         backends: list[Literal["cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir"]] | None = None,
                          config: str | None = None) -> CallToolResult:
         """Run afx fuzz replay using the current AFX queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in request_id, without a deployment reference.
+        backends selects one or more targets; omitted defaults to CPU + AF-MLIR.
         Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results are always uploaded.
         Query with afxx_run replay list/show/compare and --request-id, optionally --run/--runs.
         Returns request_id, run and submission state; not an MCP operation receipt.
@@ -274,6 +276,10 @@ def create_server(default_config=None):
         if (seed is None) == (seeds_file is None):
             return tool_result(envelope("replay","INVALID_ARGUMENT","provide exactly one of seed or seeds_file"))
         args = (["--seed",seed] if seed is not None else ["--seeds-file",str(Path(seeds_file).expanduser().resolve())])
+        if backends is not None:
+            if not backends or len(set(backends)) != len(backends):
+                return tool_result(envelope("replay", "INVALID_ARGUMENT", "backends must be nonempty and unique"))
+            for backend in backends: args += ["--backend", backend]
         if dump: args += ["--dump"]
         return await dispatch("replay",args,config,request_id)
 
