@@ -267,7 +267,7 @@ def create_server(default_config=None):
                          config: str | None = None) -> CallToolResult:
         """Run afx fuzz replay using the current AFX queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in request_id, without a deployment reference.
-        Uses the configured Python/CANN environment and replay devices/compile threads. dump=True enables task diagnostics; results are always uploaded.
+        Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results are always uploaded.
         Query with afxx_run replay list/show/compare and --request-id, optionally --run/--runs.
         Returns request_id, run and submission state; not an MCP operation receipt.
         """

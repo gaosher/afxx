@@ -134,17 +134,6 @@ def test_requested_seeds_and_environment(tmp_path):
         adapter.requested_seeds("invalid seed", None)
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "true", "[]", ""])
-def test_auto_devices_rejects_no_or_invalid_devices(value):
-    with pytest.raises(ValueError):
-        adapter.visible_device_count(value)
-
-
-def test_auto_devices_uses_logical_runtime_count():
-    assert adapter.visible_device_count("driver diagnostic\n2\n") == 2
-    assert "torch.npu.device_count()" in adapter.device_command("/target/python")[2]
-
-
 def test_evidence_returns_text_and_missing_directories(tmp_path):
     job = tmp_path / "job"
     results = tmp_path / "results"

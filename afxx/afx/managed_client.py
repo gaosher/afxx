@@ -160,8 +160,6 @@ def execute(settings, run, legacy):
         if (home/'platform-client.json').exists() and not (home/'config.json').exists():
             raise ClientError('PLATFORM_CLIENT_MIGRATION_REQUIRED', 'legacy client identity requires explicit migration before managed init')
         argv = prefix + ['init','--endpoint',settings['endpoint'],'--token',token]
-        for device in settings['devices']:
-            argv += ['--device',device]
         run(argv)
 
     if action in ('stop', 'restart') and current:

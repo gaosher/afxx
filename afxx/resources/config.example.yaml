@@ -28,9 +28,7 @@ cann:
   nnal: false          # 需要 ATB/SiP 时开启
   # 驱动库目录自动探测；非标准安装且探测失败时可用 driver_library_dirs: ["/绝对路径"] 覆盖。
 
-# 默认 replay.devices / workers 为 auto：使用可见逻辑 NPU，每卡一个 worker。
-# 批量 seed 分配到多卡；单 seed 使用第一张可见卡。
-# 需要限制资源时可增加 replay: {devices: ["npu:0"], workers: 1}。
+# replay 的设备选择和并发由 AFX 管理。
 
 # 默认接入 AFX 平台；无 token 且只需环境/部署时，可删除或注释整个 platform 节。
 platform:

@@ -19,11 +19,8 @@ def validate_options(c, request):
                         'replay always uploads; remove the upload option')
 
 
-def command(interpreter, seed, device=None, compile_threads=None, dump=False):
+def command(interpreter, seed, dump=False):
     argv = [interpreter, '-m', 'afx', 'fuzz', 'replay', seed, '--save']
-    for key, value in [('device', device), ('compile-threads', compile_threads)]:
-        if value is not None:
-            argv += ['--' + key, str(value)]
     return argv + (['--dump'] if dump else [])
 
 
@@ -211,9 +208,7 @@ def execute(job):
     stopped = None
     try:
         for index, seed in enumerate(request['seeds']):
-            devices = c['replay']['devices']
-            device = None if devices == 'auto' else devices[index % len(devices)]
-            argv = command(sys.executable, seed, device, c['replay']['compile_threads'], dump)
+            argv = command(sys.executable, seed, dump=dump)
             log = job / ('replay-' + str(index + 1) + '.log')
             entry = {'seed': seed, 'command': argv, 'log': str(log), 'state': 'submitting'}
             references.append(entry)

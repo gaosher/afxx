@@ -231,12 +231,13 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 def test_fuzz_replay_command_contract(afx, tmp_path):
     from autofusex.workloads.fuzz.cli import replay_parser
     from afxx.afx.fuzz_replay import command
-    argv = command(sys.executable, "arbitrary-seed", "npu:1", 4, True)
+    argv = command(sys.executable, "arbitrary-seed", dump=True)
     args = replay_parser().parse_args(argv[5:])
     assert args.seed == "arbitrary-seed" and args.save
     assert args.scheduling == "staged" and args.backend is None
     assert args.database is None and args.dump
-    assert args.device == "npu:1" and args.compile_threads == 4
+    assert args.device is None
+    assert "--compile-threads" not in argv
 
 
 def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):

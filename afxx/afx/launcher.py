@@ -9,7 +9,6 @@ from pathlib import Path
 from afxx import common as w
 from afxx import config
 from afxx.environment import runtime
-from afxx.afx import replay
 from afxx.afx.managed_client import selected_client, ClientError
 
 
@@ -71,13 +70,7 @@ def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=F
                 )
         env = (dict(environment_override) if environment_override is not None else runtime.environment(c)) if action in ("start", "restart") else dict(os.environ)
         env["AUTOFUSEX_HOME"] = str(home)
-        devices = c["replay"]["devices"] if initialize else None
-        if initialize and devices == "auto":
-            count = replay.visible_device_count(
-                w.capture(replay.device_command(runtime.python(c)), env=env, timeout=60)
-            )
-            devices = [f"npu:{i}" for i in range(count)]
-        request = dict(home=str(home), token_file=token, endpoint=settings.get("url"), devices=devices, action=action, timeout=timeout, daemon_only=daemon_only, inspect=inspect)
+        request = dict(home=str(home), token_file=token, endpoint=settings.get("url"), action=action, timeout=timeout, daemon_only=daemon_only, inspect=inspect)
         log_path = home / "client.log"
         try:
             with contextlib.nullcontext(sys.stderr) if action == "status" else log_path.open("ab") as log:

@@ -32,7 +32,7 @@ def test_exact_attempts_no_forced_database(cfg, tmp_path, monkeypatch, failure):
             raise common.WorkflowError('REPLAY_UPLOAD_FAILED', 'server unavailable')
         return {'receipt': {'uploaded': len(rows)}}
     monkeypatch.setattr(m, 'upload_results', upload)
-    cfg['replay'].update(devices='auto',results_dir=str(tmp_path/'results'),dump=True)
+    cfg['replay'].update(results_dir=str(tmp_path/'results'),dump=True)
     common.write(job/'config.yaml',cfg)
     common.write(job/'request.json',{'seeds':['short-seed']})
     monkeypatch.setattr(common,'capture',lambda *a:'[["123",1]]')
@@ -42,6 +42,7 @@ def test_exact_attempts_no_forced_database(cfg, tmp_path, monkeypatch, failure):
     def invoke(argv,timeout,log):
         assert '--database' not in argv and '--data-dir' not in argv and '--device' not in argv
         assert '--dump' in argv and '--save' in argv
+        assert '--compile-threads' not in argv
         if failure=='timeout':raise subprocess.TimeoutExpired(argv,timeout)
         return (1 if failure=='exit' else 0), [{'attempts':[{'attempt_id':a['id']} for a in attempts]}]
     monkeypatch.setattr(m,'invoke',invoke)

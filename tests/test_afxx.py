@@ -46,9 +46,6 @@ def cfg(tmp_path):
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": str(tmp_path / "results"),
-            "devices": ["npu:0"],
-            "workers": 2,
-            "compile_threads": 2,
             "batch_timeout_seconds": 300,
             "dump": False,
         },
@@ -729,7 +726,7 @@ def test_minimal_config_resolves_paths_without_cwd(cfg, tmp_path, monkeypatch):
     assert c["remote"]["source_dir"] == "/fixture/workspace/graph-autofusion-workflow"
     assert c["remote"]["state_dir"] == "/fixture/workspace/workflow-state"
     assert c["replay"]["results_dir"] == "/fixture/workspace/workflow-results"
-    assert c["replay"]["devices"] == c["replay"]["workers"] == "auto"
+    assert "devices" not in c["replay"] and "workers" not in c["replay"]
     assert c["build"]["jobs"] == 8
     assert "debugger_module" not in c["runtime"]
     assert "state_dir" not in raw["local"]
@@ -1109,3 +1106,10 @@ def test_sync_replaces_remote_symlink_parent(cfg, tmp_path):
     assert not (source / "nested").is_symlink()
     assert (source / "nested/source.cpp").read_text() == "source"
     assert (outside / "source.cpp").read_text() == "untouched"
+
+
+def test_config_rejects_replay_compile_threads(cfg):
+    raw = minimal_config(cfg)
+    raw["replay"] = {"compile_threads": 4}
+    with pytest.raises(ValueError, match="unknown configuration"):
+        workflow_config.normalize_config(raw)

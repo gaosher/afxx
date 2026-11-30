@@ -11,7 +11,6 @@ def launch_env(platform_cfg, monkeypatch):
     monkeypatch.setattr(l, "selected_client", lambda: None)
     c = platform_cfg
     c["platform"]["client_token_file"] = "/tokens/client.token"
-    c["replay"]["devices"] = ["npu:0", "npu:1"]
     monkeypatch.setattr(l.runtime, "environment", lambda c: {"VIRTUAL_ENV": c["runtime"]["venv_dir"]})
     monkeypatch.setattr(l, "process_identity", lambda pid: "100" if pid == 123 else None)
     monkeypatch.setattr(l, "client_home", lambda c: Path(c["remote"]["state_dir"]).parent / "afx-client")
@@ -30,7 +29,7 @@ def test_managed_start_uses_selected_environment(launch_env):
     assert argv[:2] == [l.runtime.python(c), "-c"]
     request = json.loads(argv[-1])
     assert request["token_file"] == "/tokens/client.token"
-    assert request["devices"] == ["npu:0", "npu:1"]
+    assert "devices" not in request
     assert opts["env"]["VIRTUAL_ENV"] == c["runtime"]["venv_dir"]
     assert result["status"]["runs"][0]["state"] == "running"
     assert not (Path(result["home"]) / "launch.json").exists()
@@ -84,7 +83,7 @@ def test_existing_live_home_wins_and_needs_no_platform_config(launch_env, monkey
     assert result['home'] == str(home)
     request = json.loads(calls[0][0][-1])
     assert request['home'] == str(home)
-    assert request['token_file'] is None and request['devices'] is None
+    assert request['token_file'] is None and "devices" not in request
 
 
 def test_no_live_restart_does_not_resolve_or_create_home(launch_env, monkeypatch):

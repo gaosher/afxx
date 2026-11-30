@@ -95,25 +95,6 @@ def summarize(attempts, normalized, *, expected=None):
     return {"passed": not errors, "errors": errors, "attempts": attempts}
 
 
-def device_command(interpreter):
-    return [
-        interpreter,
-        "-c",
-        "import json,torch,torch_npu; print(json.dumps(torch.npu.device_count()))",
-    ]
-
-
-def visible_device_count(output):
-    lines = output.splitlines()
-    require(lines, "NPU device probe returned no output")
-    count = json.loads(lines[-1])
-    require(
-        type(count) is int and count > 0,
-        "no visible NPU devices; check driver and device visibility",
-    )
-    return count
-
-
 def shared_dump_roots(job):
     """Only recorded worker diagnostic directories inside the resolved client home."""
     record = job / "result.json"

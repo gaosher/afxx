@@ -28,9 +28,6 @@ FIELDS = {
     "sync": {"include_ignored_paths", "exclude_paths"},
     "replay": {
         "results_dir",
-        "devices",
-        "workers",
-        "compile_threads",
         "batch_timeout_seconds",
         "dump",
     },
@@ -191,9 +188,6 @@ def normalize_config(raw):
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": under("workflow-results"),
-            "devices": "auto",
-            "workers": "auto",
-            "compile_threads": 4,
             "batch_timeout_seconds": 300,
             "dump": False,
         },
@@ -378,12 +372,10 @@ def validate_config(c):
     )
     for section, key in [
         ("build", "jobs"),
-        ("replay", "workers"),
-        ("replay", "compile_threads"),
     ]:
         value = c[section][key]
         workflow_common.require(
-            (key == "workers" and value == "auto") or type(value) is int and value > 0,
+            type(value) is int and value > 0,
             "invalid positive integer: " + key,
         )
     t = c["replay"]["batch_timeout_seconds"]
@@ -394,15 +386,6 @@ def validate_config(c):
         workflow_common.require(
             type(c[section][key]) is bool, "invalid boolean: " + key
         )
-    devices = c["replay"]["devices"]
-    workflow_common.require(
-        devices == "auto"
-        or isinstance(devices, list)
-        and devices
-        and all(isinstance(d, str) and re.fullmatch(r"npu:[0-9]+", d) for d in devices)
-        and len(set(devices)) == len(devices),
-        "invalid devices",
-    )
     for key in FIELDS["sync"]:
         workflow_common.require(isinstance(c["sync"][key], list), "invalid sync paths")
         for value in c["sync"][key]:
