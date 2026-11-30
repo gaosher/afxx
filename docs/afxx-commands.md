@@ -552,7 +552,7 @@ verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远
 `afxx issue wait-for-verify --issue-id F001 --round-no 1 [--timeout 3600]` 默认持续等待，每 120 秒复用 verify-check 单次查询；不提交任务，不重启或续租。stderr 显示进度，stdout 仅返回最终 JSON。
 
 - event=completed：验证与关联回归通过，或已确认没有回归候选。
-- event=failure_detected：已发现 fail/invalid/cancelled/skip；terminal=false 表示整轮尚未结束。
+- event=failure_detected：已发现 fail/invalid/cancelled；skip 只记录计数，不触发提前返回；terminal=false 表示整轮尚未结束。
 - event=attention：需要检查轮次状态。
 - event=timeout：仅等待超时，不代表用例失败。
 - Ctrl+C 返回 WAIT_INTERRUPTED；平台错误原样返回，任务不取消。

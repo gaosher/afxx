@@ -175,7 +175,7 @@ afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round
 
 只启动一次 wait-for-verify，由客户端脚本每 120 秒检查验证及关联回归。CLI 持续阻塞，stderr 显示进度，stdout 退出时返回一次 JSON。MCP 调用 afxx_issue(action="wait-for-verify", issue_id=..., round_no=..., request_id=<等待操作ID>)，返回后台回执；不要在 agent 层逐次调用 verify-check。
 
-等待器只读，不续租、不重启、不重复提交。首次失败（包括 skip/invalid/cancelled）、attention 或终态返回。failure_count>0 且 terminal=false 表示平台任务仍可能执行，先检查失败，不覆盖候选包。只有 state=passed 才通过。超时、中断和网络异常不算通过；恢复后继续等待原轮次，不重新提交 verify。
+等待器只读，不续租、不重启、不重复提交。首次失败（fail/invalid/cancelled）、attention 或终态返回。运行中的 skip 只记录计数，不触发提前返回，也不计为通过。failure_count>0 且 terminal=false 表示平台任务仍可能执行，先检查失败，不覆盖候选包。只有 state=passed 才通过。超时、中断和网络异常不算通过；恢复后继续等待原轮次，不重新提交 verify。
 
 只有 reason=no_regression_candidates 才记录平台未选择回归。外层无法持续阻塞时，最多每 120 秒查询一次本地进程或 afxx_operation_status，不同时查询平台 tasks/status/verify-check。后台回执 completed 后检查 result 内的验证结果。不要逐条转述进度；正常进度最多每 5 分钟汇报一次，新失败、阻塞或最终完成及时汇报。同一 MCP 等待ID复用旧回执；等待器退出后若要重新等待，使用新的等待操作ID，保留原 issue/round。
 

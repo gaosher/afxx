@@ -93,3 +93,43 @@ def test_mcp_waiter_submits_once_with_recoverable_id(monkeypatch):
     assert result.structuredContent['ok'] and len(calls) == 1
     assert calls[0][0] == 'issue wait-for-verify' and calls[0][3] == 'wait-F152-1'
     assert '--request-id' not in calls[0][1]
+
+
+@pytest.mark.parametrize('phase', ['verification', 'regression'])
+@pytest.mark.parametrize('end_result', ['pass', 'fail', 'invalid', 'cancelled'])
+def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
+    # Exercise the real verify-check aggregator: skip must not enter failure_count.
+    from afxx.afx import platform
+    rounds = dict(verification=dict(round_no=1, finished_at=None, outcome=None,
+                                   tasks=[{'task_id':1, 'status':'done', 'result':'skip'},
+                                          {'task_id':2, 'status':'pending'}]), regression=None)
+    if phase == 'regression':
+        rounds['regression'] = dict(rounds['verification'], round_no=2)
+        rounds['verification'] = dict(round_no=1, finished_at=1, outcome='passed',
+                                      tasks=[{'task_id':3, 'status':'done', 'result':'pass'}])
+    monkeypatch.setattr(platform, 'issue_detail', lambda *a: {'status':'regressing', 'rounds':[]})
+    monkeypatch.setattr(platform, 'round_status', lambda *a, **kw: rounds)
+    original = platform.verify_check
+    observed = []
+    def check(*args):
+        result = original(*args)
+        observed.append(result)
+        if len(observed) == 1:
+            current = rounds[phase]
+            current['tasks'][1] = {'task_id':2, 'status':'done', 'result':end_result}
+            if end_result == 'pass':
+                current.update(finished_at=1, outcome='passed')
+        return result
+    monkeypatch.setattr(platform, 'verify_check', check)
+    result = w.wait_for_verify({}, 'F152', 1)
+    assert clock == [120]
+    assert observed[0]['failure_count'] == 0
+    assert observed[0][phase]['counts'] == {'skip':1, 'pending':1}
+    assert result[phase]['counts']['skip'] == 1
+    if end_result == 'pass':
+        # Retain the existing terminal policy: skip is not silently counted as pass.
+        assert result['event'] == 'attention'
+    else:
+        assert result['event'] == 'failure_detected'
+        assert result['failure_count'] == 1
+        assert all(item['result'] != 'skip' for item in result['failures'])

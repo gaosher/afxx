@@ -635,7 +635,7 @@ def verify_check_once(c, issue_id, round_no):
         for task in rnd["tasks"]:
             result = task.get("result") or task.get("status") or "unknown"
             counts[result] = counts.get(result, 0) + 1
-            if result in ("fail", "invalid", "cancelled", "skip"):
+            if result in ("fail", "invalid", "cancelled"):
                 item = {k: task[k] for k in ("task_id", "case_key", "npu_arch", "status", "result", "exec_uuid", "executions") if k in task}
                 item.update(phase=phase, round_no=rnd["round_no"], detail=str(task.get("detail") or "")[:1000])
                 failures.append(item)
