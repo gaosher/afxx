@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # Update together with AFX contract validation.
-      AFX_REVISION: 82460ac3d5cabcbcd4374e1ce80029cac6e75e69
+      # AFX 0.10.0 plus full issue verification; update with contract validation.
+      AFX_REVISION: 55008b3050c6c8d948f364a58abd4229104f0067
     steps:
       - uses: actions/checkout@v4
 
