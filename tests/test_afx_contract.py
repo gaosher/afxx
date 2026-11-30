@@ -327,3 +327,22 @@ def test_selected_upload_preserves_content_and_excludes_history(afx, tmp_path, p
         assert fuzz_replay.upload_results(platform_cfg,[selected])['attempt_ids']==[ids[0]]
     assert not destinations[0].exists()
     assert len(repo.list()['items'])==2
+
+
+def test_busy_daemon_error_contract(afx, tmp_path, monkeypatch):
+    from autofusex.client import cli as afx_cli
+    from autofusex.client.daemon import Manager
+    from afxx.afx.managed_client import public_command, ClientError
+    from types import SimpleNamespace
+    def request(home, payload):
+        assert payload == {'action': 'shutdown'}
+        try:
+            Manager.dispatch(SimpleNamespace(active=True, processes={}), payload)
+        except Exception as exc:
+            # Match daemon Handler's envelope and IPC request's ValueError wrapper.
+            raise ValueError(type(exc).__name__ + ': ' + str(exc)) from None
+    monkeypatch.setattr(afx_cli, 'request', request)
+    with pytest.raises(ClientError) as error:
+        public_command(['daemon', 'stop', '--data-dir', str(tmp_path)])
+    assert error.value.code == 'ValueError'
+    assert str(error.value) == 'ValueError: finish active operations and tasks before stopping daemon'

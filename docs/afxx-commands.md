@@ -564,3 +564,7 @@ MCP 的 afxx_issue(action="wait-for-verify") 要求 issue_id、round_no、reques
 `afxx deploy wait --request-id F001 [--run 2] [--timeout 3600]` 固定启动时选中的部署轮次，每 60 秒读取简短状态，不下载完整报告。默认持续等待，stderr 刷新阶段，stdout 返回统一 JSON。event 为 completed、failed、attention 或 timeout；只有 state=success 且 passed=true 才继续，不能仅凭编包完成或安装完成判断通过。success 但 client_coordination 尚未 restored/unchanged 时返回 attention。dry-run 不可等待，unknown/not_found 返回 attention，连接错误保留错误码和已选轮次。Ctrl+C 返回 WAIT_INTERRUPTED，不取消远端任务。
 
 MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeout=3600) 的 request_id 是部署分组，operation_id 是本机等待回执键，重复调用复用同一等待操作。默认 run 在后台启动时选择并固定；建议带提交返回的 run。只查询 afxx_operation_status，检查其 result.data.passed；回执 completed 不等于部署成功。使用通用 afxx_run 时工具级 request_id 是等待回执键，CLI arguments 中的 --request-id 是部署分组。等待器退出后重启等待需使用新的 operation_id，不重新 deploy。
+
+### Client 停止错误与退出确认
+
+`client stop` 保留 AFX 返回的错误码和消息。停止期间查询遇到连接断开时，会继续确认 daemon 和 supervisor 已退出；进程仍存活则限时等待，不将连接断开直接当作停止成功。权限、配置等其他错误直接返回，超时不强杀进程。AFX 0.10.0 的 daemon 忙错误仍使用 `ValueError`；AFXX 仅对精确的忙消息（包括 IPC 添加的 `ValueError: ` 前缀）限时重试，不重试其他 `ValueError`。

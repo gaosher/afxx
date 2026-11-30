@@ -8,6 +8,9 @@ import sys
 import time
 
 
+DISCONNECT_CODES = ('FileNotFoundError', 'ConnectionRefusedError', 'ConnectionResetError', 'BrokenPipeError', 'EOFError', 'JSONDecodeError')
+
+
 class ClientError(Exception):
     def __init__(self, code, message):
         self.code = code
@@ -99,13 +102,25 @@ def execute(settings, run, legacy):
     if selected and Path(selected['home']).resolve() != home.resolve():
         raise ClientError('PLATFORM_CLIENT_CONFLICT', 'live client changed during lifecycle operation; query status again')
     conflicts = []
+    stopping = False
+    daemon_pid = selected['pid'] if selected else None
+    supervisor_pid = None
 
     def status():
-        try:
-            # The daemon endpoint does not collect/import AF or require CANN setup.
-            return legacy(['daemon', 'status', '--data-dir', str(home)])
-        except (FileNotFoundError, ConnectionRefusedError):
-            return None
+        while True:
+            try:
+                # The daemon endpoint does not collect/import AF or require CANN setup.
+                return legacy(['daemon', 'status', '--data-dir', str(home)])
+            except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError, EOFError, ClientError) as error:
+                code = error.code if isinstance(error, ClientError) else type(error).__name__
+                if code not in DISCONNECT_CODES:
+                    raise
+                resident = selected_client()
+                if not resident and not (daemon_pid and alive(daemon_pid)) and not (supervisor_pid and alive(supervisor_pid)):
+                    return None
+                if not stopping:
+                    raise
+                wait()
 
     def wait():
         if time.monotonic() >= deadline:
@@ -160,7 +175,12 @@ def execute(settings, run, legacy):
                 supervisor_pid = int(parent)
         except OSError:
             pass
-        run(prefix + ['stop'])
+        stopping = True
+        try:
+            run(prefix + ['stop'])
+        except ClientError as error:
+            if error.code not in DISCONNECT_CODES or status() is not None:
+                raise
         while True:
             current = status()
             if current is None:
@@ -170,9 +190,16 @@ def execute(settings, run, legacy):
                 try:
                     legacy(['daemon','stop','--data-dir',str(home)])
                     break
-                except ValueError:
-                    # AFX may have observed worker completion before releasing process ownership.
-                    pass
+                except ClientError as error:
+                    # Retry only AFX's explicit draining race; preserve other failures.
+                    if error.code == 'ValueError' and str(error) in (
+                            'finish active operations and tasks before stopping daemon',
+                            'ValueError: finish active operations and tasks before stopping daemon'):
+                        pass
+                    elif error.code in DISCONNECT_CODES and status() is None:
+                        break
+                    else:
+                        raise
             wait()
         while status() is not None or (daemon_pid and alive(daemon_pid)) or (supervisor_pid and alive(supervisor_pid)):
             wait()
@@ -209,12 +236,11 @@ def public_command(argv):
     try:
         body = json.loads(output.getvalue())
     except ValueError:
-        raise ClientError('AFX_PROTOCOL_ERROR', 'AFX returned an invalid response') from None
+        raise ClientError('AFX_PROTOCOL_ERROR', 'AFX returned an invalid JSON response') from None
     if not body.get('ok'):
         error = body.get('error') or {}
-        if error.get('code') in ('FileNotFoundError', 'ConnectionRefusedError'):
-            raise FileNotFoundError()
-        raise ValueError('AFX command failed: ' + str(error.get('code', code)))
+        raise ClientError(error.get('code') or 'PLATFORM_CLIENT_CONTROL_FAILED',
+                          error.get('message') or 'AFX command failed (exit code ' + str(code) + ')')
     return body['data']
 
 
@@ -226,8 +252,8 @@ def main():
     except ClientError as error:
         result = {'error': error.code, 'message': str(error)}
     except Exception as error:
-        print('AFX client failed: ' + type(error).__name__, file=sys.stderr)
-        result = {'error': 'PLATFORM_CLIENT_CONTROL_FAILED', 'message': 'AFX lifecycle operation failed; inspect client.log'}
+        print('AFX client failed: ' + type(error).__name__ + ': ' + str(error), file=sys.stderr)
+        result = {'error': 'PLATFORM_CLIENT_CONTROL_FAILED', 'message': type(error).__name__ + ': ' + str(error)}
     print(json.dumps(result))
 
 

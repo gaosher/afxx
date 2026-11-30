@@ -276,3 +276,92 @@ def test_launcher_restart_environment_source(cfg, tmp_path, monkeypatch, rollbac
     result = launcher.control(cfg, 'start', home=home, daemon_only=True,
                               environment_override=previous if rollback else None)
     assert result['state'] == 'idle'
+
+
+@pytest.mark.parametrize('code', ['ConnectionResetError', 'EOFError', 'JSONDecodeError', 'ConnectionRefusedError'])
+def test_stop_status_disconnect_waits_for_process_exit(client, monkeypatch, code):
+    d = Daemon('running')
+    original = d.legacy
+    stopping = False
+    probes = iter([True, False, False])
+    def legacy(argv):
+        nonlocal stopping
+        if argv[1] == 'stop':
+            stopping = True
+            return {'stopping': True}
+        if stopping:
+            raise m.ClientError(code, 'socket closed')
+        return original(argv)
+    monkeypatch.setattr(m, 'alive', lambda pid: next(probes, False) if stopping else True)
+    sleeps = []
+    monkeypatch.setattr(m.time, 'sleep', sleeps.append)
+    assert m.execute(dict(client, action='stop'), d.run, legacy)['state'] == 'stopped'
+    assert sleeps
+
+
+def test_stop_preserves_non_transport_status_error(client):
+    d = Daemon('running')
+    original = d.legacy
+    def legacy(argv):
+        if 'stop' in d.calls:
+            raise m.ClientError('PermissionError', 'access denied')
+        return original(argv)
+    with pytest.raises(m.ClientError, match='access denied') as error:
+        m.execute(dict(client, action='stop'), d.run, legacy)
+    assert error.value.code == 'PermissionError'
+
+
+def test_public_command_preserves_error_code_and_message(monkeypatch):
+    import sys
+    import types
+    def main(argv):
+        print(json.dumps({'ok':False,'error':{'code':'PermissionError','message':'access denied'}}))
+        return 2
+    monkeypatch.setitem(sys.modules, 'autofusex', types.ModuleType('autofusex'))
+    module = types.ModuleType('autofusex.cli')
+    module.main = main
+    monkeypatch.setitem(sys.modules, 'autofusex.cli', module)
+    with pytest.raises(m.ClientError, match='access denied') as error:
+        m.public_command(['daemon','stop'])
+    assert error.value.code == 'PermissionError'
+
+
+def test_stop_does_not_hide_daemon_stop_error(client):
+    d = Daemon('running')
+    original = d.legacy
+    def legacy(argv):
+        if argv[1] == 'stop':
+            raise m.ClientError('ValueError', 'invalid configuration')
+        return original(argv)
+    with pytest.raises(m.ClientError, match='invalid configuration'):
+        m.execute(dict(client, action='stop'), d.run, legacy)
+
+
+def test_stop_disconnect_with_live_process_times_out(client, monkeypatch):
+    d = Daemon('running')
+    original = d.legacy
+    def legacy(argv):
+        if 'stop' in d.calls:
+            raise m.ClientError('EOFError', 'socket closed')
+        return original(argv)
+    monkeypatch.setattr(m, 'alive', lambda pid: True)
+    ticks = iter([0, 10])
+    monkeypatch.setattr(m.time, 'monotonic', lambda: next(ticks))
+    with pytest.raises(m.ClientError) as error:
+        m.execute(dict(client, action='stop', timeout=1), d.run, legacy)
+    assert error.value.code == 'PLATFORM_CLIENT_TIMEOUT'
+
+
+@pytest.mark.parametrize("prefix", ["", "ValueError: "])
+def test_stop_retries_explicit_busy_daemon(client, prefix):
+    d = Daemon('running')
+    original = d.legacy
+    attempts = []
+    def legacy(argv):
+        if argv[1] == 'stop':
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise m.ClientError('ValueError', prefix + 'finish active operations and tasks before stopping daemon')
+        return original(argv)
+    assert m.execute(dict(client, action='stop'), d.run, legacy)['state'] == 'stopped'
+    assert len(attempts) == 2
