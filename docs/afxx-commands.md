@@ -617,3 +617,7 @@ section 与 full 互斥；offset/limit 必须与 section 一起使用。分页�
 ### config init 交互与参数
 
 终端运行 config init 自动询问缺失的必需项；脚本或 MCP 不弹提示。支持 --source、--environment、--workflow-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 强制禁用询问。关闭 MLIR 后工具链路径不再必填，实际 deploy 同步关闭 MLIR 构建。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。
+
+### Issue 编号
+
+CLI 与 MCP 共用编号格式校验，接受 1–8 位大写字母加 1–9 位数字（如 F152、MF2768）；编号原样用于平台请求和本地租约记录，不删除或转换前缀。校验仅限制安全的编号形式，是否存在和是否支持该编号由平台决定；旧版平台详情接口可能仍限制单字母前缀，应报告服务端错误而不是改写编号。

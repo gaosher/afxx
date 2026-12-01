@@ -76,13 +76,13 @@ def call(c, method, path, body=None, *, remote=False):
     return value["data"]
 
 
-NUMBERED_ISSUE = re.compile(r"[FAP][0-9]{1,9}")
+NUMBERED_ISSUE = re.compile(workflow_common.ISSUE_ID_PATTERN)
 
 
 def validate_issue_id(value):
     workflow_common.require(
         isinstance(value, str) and NUMBERED_ISSUE.fullmatch(value),
-        "issue ID must be an F, A or P followed by 1 to 9 digits",
+        "issue ID must contain 1 to 8 uppercase letters followed by 1 to 9 digits (for example MF2768)",
     )
     return value
 

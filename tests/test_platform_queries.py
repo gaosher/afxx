@@ -366,3 +366,29 @@ def test_release_cli_default_key(platform_cfg, monkeypatch, capsys):
     monkeypatch.setattr(p, "call", api)
     assert cli.cli() == 0
     assert json.loads(capsys.readouterr().out)["ok"]
+
+
+@pytest.mark.parametrize('identity', ['F2768', 'A123', 'P123', 'MF2768', 'MA123'])
+def test_issue_id_keeps_platform_prefix(identity):
+    assert p.validate_issue_id(identity) == identity
+
+
+@pytest.mark.parametrize('identity', ['../MF2768', 'MF2768/renew', 'mf2768', 'MF', '2768', 'MF2768\n', ' MF2768', 'MF1234567890'])
+def test_issue_id_rejects_invalid_path_tokens(identity):
+    with pytest.raises(ValueError):
+        p.validate_issue_id(identity)
+
+
+def test_cli_claim_multiletter_id_is_sent_and_saved_unchanged(platform_cfg, monkeypatch, capsys):
+    monkeypatch.setattr(config, 'config', lambda _: platform_cfg)
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'claim', '--issue-id', 'MF2768', '--request-id', 'claim-mf'])
+    def api(c, method, path, body=None, **kwargs):
+        assert method == 'POST' and path == '/api/issues/claim'
+        assert body['issue_id'] == 'MF2768'
+        return {'issue_id': 'MF2768', 'lease_id': 'lease-mf', 'lease_expires_at': 2000000000000,
+                'repro': {'cases': []}, 'status': 'claimed'}
+    monkeypatch.setattr(p, 'call', api)
+    assert cli.cli() == 0
+    assert json.loads(capsys.readouterr().out)['data']['issue_id'] == 'MF2768'
+    assert p.record_path(platform_cfg, 'MF2768').name == 'MF2768.json'
+    assert common.read(p.record_path(platform_cfg, 'MF2768'))['id'] == 'MF2768'

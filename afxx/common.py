@@ -14,6 +14,7 @@ import uuid
 
 
 # Safe single directory component; exclude shared state namespaces.
+ISSUE_ID_PATTERN = r"^[A-Z]{1,8}[0-9]{1,9}$"
 JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!(?:requests|issues|verification|deploy-groups|replay-groups|mcp-operations)$)[A-Za-z0-9_.-]{1,128}$"
 
 

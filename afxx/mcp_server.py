@@ -13,7 +13,7 @@ import re
 from pydantic import Field
 
 from afxx import mcp_operations
-from afxx.common import JOB_ID_PATTERN
+from afxx.common import JOB_ID_PATTERN, ISSUE_ID_PATTERN
 from afxx.config import default_config_path
 
 from mcp.server.fastmcp import FastMCP
@@ -334,7 +334,7 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_issue(action: Literal["claim", "preview", "verify", "release", "verify-check", "wait-for-verify"],
-                         issue_id: Annotated[str, Field(pattern=r"^[FAP][0-9]{1,9}$")],
+                         issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                          request_id: RequestId | None = None, deploy_job_id: JobId | None = None,
                          request_key: RequestId | None = None,
                          round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
@@ -382,7 +382,7 @@ def create_server(default_config=None):
         return await dispatch(command, args, config)
 
     @server.tool()
-    async def afxx_issue_status(issue_id: Annotated[str, Field(pattern=r"^[FAP][0-9]{1,9}$")],
+    async def afxx_issue_status(issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                                 round_no: Annotated[int, Field(ge=1, le=999999)],
                                 include_tasks: bool = False, full: bool = False, config: str | None = None) -> CallToolResult:
         """Read verify/regression summary; optionally include tasks for both associated rounds.

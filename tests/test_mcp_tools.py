@@ -542,3 +542,18 @@ def test_operation_tool_full_option(monkeypatch):
     call(server,'afxx_operation_status',{'request_id':'op'})
     call(server,'afxx_operation_status',{'request_id':'op','full':True})
     assert seen==[('op',False),('op',True)]
+
+
+@pytest.mark.parametrize('tool,args', [
+    ('afxx_issue', {'action':'claim', 'issue_id':'MF2768', 'request_id':'claim-mf'}),
+    ('afxx_issue_status', {'issue_id':'MF2768', 'round_no':1}),
+])
+def test_mcp_accepts_multiletter_issue_ids(monkeypatch, tool, args):
+    seen=[]
+    async def invoke(argv):
+        seen.append(argv)
+        return 0,json.dumps({'ok':True,'data':{'issue_id':'MF2768'},'error':None})
+    monkeypatch.setattr(m,'invoke',invoke)
+    result=call(m.create_server('/config'),tool,args)
+    assert not result.isError
+    assert seen[0][seen[0].index('--issue-id')+1] == 'MF2768'
