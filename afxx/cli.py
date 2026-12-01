@@ -239,6 +239,12 @@ def parse_arguments():
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
         if name == "issue-tasks":
             cmd.add_argument("--round-no", type=int, required=True, help="verify or regression round number")
+            cmd.add_argument("--offset", type=int, default=0)
+            cmd.add_argument("--limit", type=int, default=20, help="任务页大小，1..100，默认 20")
+            cmd.add_argument("--full", action="store_true", help="仅展开当前页任务的完整字段")
+            cmd.add_argument("--task-id", type=int, help="只查询指定任务")
+            for option in ("status", "result", "function-status", "fail-stage"):
+                cmd.add_argument("--" + option, help="按平台字段精确筛选")
         if name in ("case-spec", "case-history"):
             cmd.add_argument("--case-key", required=True)
         if name == "case-list":
@@ -475,7 +481,10 @@ def main():
         if args.command == "issue-detail":
             return platform.issue_detail(c, args.issue_id)
         if args.command == "issue-tasks":
-            return platform.issue_tasks(c, args.issue_id, args.round_no)
+            query_views.validate_tasks_query(args.offset, args.limit, args.task_id)
+            return query_views.issue_tasks(platform.issue_tasks(c, args.issue_id, args.round_no),
+                offset=args.offset, limit=args.limit, full=args.full, task_id=args.task_id,
+                **{key: getattr(args, key) for key in ("status", "result", "function_status", "fail_stage")})
         if args.command == "issue-regression-preview":
             return platform.regression_preview(c, args.issue_id)
         if args.command == "issue-renew":

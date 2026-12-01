@@ -29,7 +29,7 @@
 | `POST /api/issues/claim` | Claim | 已封装 | `issue claim` | `afxx_issue(action="claim")` + `afxx_run` | CLI 与结构化 MCP 均必填 issue_id，保存本地租约。 |
 | `GET /api/issues/{issue_id}` | Issue Detail | 已封装 | `issue detail` | 仅通过 `afxx_run` | 实时详情；另被 status/wait 聚合使用。 |
 | `GET /api/issues/{issue_id}/cases` | Issue Cases | 已封装 | `issue cases` | 仅通过 `afxx_run` | affected/regression、整数游标；不提供 limit；preview 也会内部调用。 |
-| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `issue tasks` | `afxx_issue_status(include_tasks=True)` + `afxx_run` | MCP 经 issue status 聚合验证及关联回归任务；CLI issue tasks 可单独查询指定轮次。 |
+| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `issue tasks` | `afxx_issue_status(include_tasks=True)` + `afxx_run` | MCP 经 issue status 聚合验证及关联回归任务；CLI issue tasks 返回计数及分页摘要，默认 20 条；支持筛选，--full 仅展开当前页。平台仍返回整轮列表，由 AFXX 分页。 |
 | `POST /api/issues/{issue_id}/renew` | Renew | 已封装 | `issue renew` | 仅通过 `afxx_run` | 显式续租；deploy 不参与租约管理。 |
 | `POST /api/issues/{issue_id}/release` | Release | 已封装 | `issue release` | `afxx_issue(action="release")` + `afxx_run` | 幂等释放并停用本地租约；不取消执行任务。 |
 | `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `issue verify` | `afxx_issue(action="verify")` + `afxx_run` | 引用 deploy job 提交候选包验证；不自动 restart client。 |

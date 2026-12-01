@@ -72,7 +72,7 @@ afxx env init --config /path/config.yaml
 | `renew` | 续租已领取的问题 | 平台写操作 |
 | `preview` | 查看受影响用例、失败摘要和 seed | 只读 |
 | `detail` | 查看生命周期、租约和历史轮次 | 只读 |
-| `tasks` | 查询一轮验证 / 回归任务 | 只读 |
+| `tasks` | 查询一轮任务计数及默认 20 条摘要；支持筛选、分页，--full 仅展开当前页 | 只读 |
 | `regression-preview` | 查看平台回归候选集 | 只读 |
 | `verify` | 提交已部署 AF 的修复身份 | 连接 NPU 采集包身份，本机提交平台请求 |
 | `status` | 查询验证和关联回归结果 | 查询 |
@@ -271,7 +271,7 @@ afxx env init --config /path/config.yaml
 | --- | --- | --- |
 | `issue preview` | `--issue-id ID` | 查看受影响用例、失败摘要和 seed。`--full`：返回完整领取复现信息和相关知识。**这不是回归候选集** |
 | `issue detail` | `--issue-id ID` | 查看生命周期、租约和历史轮次 |
-| `issue tasks` | `--issue-id ID`、`--round-no N` | 查询一轮验证 / 回归任务 |
+| `issue tasks` | `--issue-id ID`、`--round-no N` | 查询一轮任务计数及默认 20 条摘要；支持筛选、分页，--full 仅展开当前页 |
 | `issue regression-preview` | `--issue-id ID` | 查看平台回归候选集；只读，不触发回归 |
 | `case execution` | `--exec-uuid UUID` | 默认返回执行摘要及最多 50 个 Shape；--full 返回完整平台响应（含 IR 和日志） |
 
@@ -621,3 +621,20 @@ section 与 full 互斥；offset/limit 必须与 section 一起使用。分页�
 ### Issue 编号
 
 CLI 与 MCP 共用编号格式校验，接受 1–8 位大写字母加 1–9 位数字（如 F152、MF2768）；编号原样用于平台请求和本地租约记录，不删除或转换前缀。校验仅限制安全的编号形式，是否存在和是否支持该编号由平台决定；旧版平台详情接口可能仍限制单字母前缀，应报告服务端错误而不是改写编号。
+
+### issue tasks 分页与筛选
+
+默认返回整轮 task_count、task_counts、task_joint_counts 和最多 20 条任务摘要。每条 detail/invalid_reason 最多 400 字符，截断以对应 *_truncated 标记；嵌套诊断不默认展开。matched_count 是筛选后的数量，returned_count 是本页条数，next_offset 为下一页位置，null 表示结束。
+
+```bash
+# 只看失败任务，默认最多 20 条
+afxx issue tasks --issue-id MF2768 --round-no 1 --result fail
+# 按返回的 next_offset 翻页，保持同样的筛选条件
+afxx issue tasks --issue-id MF2768 --round-no 1 --result fail --offset 20
+# 只展开目标任务的完整字段
+afxx issue tasks --issue-id MF2768 --round-no 1 --task-id 123 --full
+```
+
+支持 --status、--result、--function-status、--fail-stage 精确筛选，多项同时生效。--offset 默认 0；--limit 默认 20、最大 100。--full 保留筛选与分页，不返回整轮全部任务。任务状态变化时，筛选后的分页位置也可能变化；稳定遍历建议在轮次终态后进行。
+
+这是 AFXX 展示层分页：当前平台接口仍返回整轮列表，因此减少的是 agent 收到的内容，而不是平台 HTTP 响应大小。verify-check/wait-for-verify 的内部完整任务判断不变。MCP 的 afxx_run(command="issue tasks", arguments=[...]) 使用相同规则。

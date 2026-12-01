@@ -401,13 +401,15 @@ afxx issue verify-check --issue-id F001 --round-no <round_no> --wait --timeout 3
 
 ```bash
 # 查看对应轮次的任务，从失败任务中取得 exec_uuid
-afxx issue tasks --issue-id F001 --round-no <round_no>
+afxx issue tasks --issue-id F001 --round-no <round_no> --result fail
 
 # 获取具体执行结果和日志
 afxx case execution --exec-uuid <exec_uuid>
 ```
 
 验证或关联回归失败时，使用对应的轮次查询失败任务，再回到定位和修复阶段。
+
+任务明细默认最多 20 条，按 `next_offset` 继续翻页；用 `--task-id ID --full` 展开单个任务。详见[任务分页](docs/afxx-commands.md#issue-tasks-分页与筛选)。
 
 #### 6. 修复总结
 

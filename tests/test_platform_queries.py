@@ -1,7 +1,7 @@
 import json
 import sys
 import pytest
-from afxx import cli, config, jobs, common
+from afxx import cli, config, jobs, common, query_views
 from afxx.afx import platform as p
 
 
@@ -27,7 +27,7 @@ def test_queries_are_local_read_only_without_claim(platform_cfg, monkeypatch, ca
     assert cli.cli() == 0
     result = json.loads(capsys.readouterr().out)
     assert result["command"] == " ".join(args[:2])
-    assert result["data"] == (dict(issue_id="F152", round_no=2, tasks=data) if args[1] == "tasks" else data)
+    assert result["data"] == (query_views.issue_tasks(dict(issue_id="F152", round_no=2, tasks=data)) if args[1] == "tasks" else data)
 
 
 @pytest.mark.parametrize("args", [
