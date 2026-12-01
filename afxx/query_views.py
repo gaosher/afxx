@@ -159,6 +159,11 @@ def issue_status(value, full=False):
         tasks = rnd["tasks"]
         out[name] = {k: v for k, v in rnd.items() if k != "tasks"}
         out[name].update(task_summary(tasks))
+        out[name]["non_pass_seeds"] = sorted({
+            task["case_key"] for task in tasks if task.get("case_key")
+            and ((task.get("result") and task["result"] != "pass")
+                 or (not task.get("result") and task.get("status") in ("invalid", "cancelled")))
+        })
         out[name]["tasks_omitted"] = True
     return out
 

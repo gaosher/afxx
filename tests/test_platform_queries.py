@@ -92,7 +92,9 @@ def test_issue_control_commands_route_and_return_public_response(platform_cfg, m
     lease = {"id": "F152", "lease_id": "lease"}
     monkeypatch.setattr(p, "claimed", lambda c, issue: lease)
     calls = []
-    def handle(*args):
+    def handle(*args, **kwargs):
+        if action == "status":
+            assert kwargs == {"include_tasks": True}
         calls.append(args)
         return {"issue_id": "F152"}
     monkeypatch.setattr(p, method, handle)

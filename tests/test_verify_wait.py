@@ -107,7 +107,8 @@ def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
         rounds['regression'] = dict(rounds['verification'], round_no=2)
         rounds['verification'] = dict(round_no=1, finished_at=1, outcome='passed',
                                       tasks=[{'task_id':3, 'status':'done', 'result':'pass'}])
-    monkeypatch.setattr(platform, 'issue_detail', lambda *a: {'status':'regressing', 'rounds':[]})
+    detail = {'status': 'regressing', 'rounds': []}
+    monkeypatch.setattr(platform, 'issue_detail', lambda *a: detail)
     monkeypatch.setattr(platform, 'round_status', lambda *a, **kw: rounds)
     original = platform.verify_check
     observed = []
@@ -119,6 +120,7 @@ def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
             current['tasks'][1] = {'task_id':2, 'status':'done', 'result':end_result}
             if end_result == 'pass':
                 current.update(finished_at=1, outcome='passed')
+                detail['status'] = 'summarizing'
         return result
     monkeypatch.setattr(platform, 'verify_check', check)
     result = w.wait_for_verify({}, 'F152', 1)
@@ -127,9 +129,19 @@ def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
     assert observed[0][phase]['counts'] == {'skip':1, 'pending':1}
     assert result[phase]['counts']['skip'] == 1
     if end_result == 'pass':
-        # Retain the existing terminal policy: skip is not silently counted as pass.
-        assert result['event'] == 'attention'
+        # Preserve the platform outcome even when individual tasks are skipped.
+        assert result['event'] == 'completed'
     else:
         assert result['event'] == 'failure_detected'
         assert result['failure_count'] == 1
         assert all(item['result'] != 'skip' for item in result['failures'])
+
+
+def test_wait_does_not_stop_between_verify_and_regression(monkeypatch, clock):
+    first = dict(snapshot('passed'), awaiting_regression=True)
+    last = dict(snapshot('passed'), awaiting_regression=False)
+    values = iter([first, last])
+    monkeypatch.setattr(w.platform, 'verify_check', lambda *a: next(values))
+    result = w.wait_for_verify({}, 'F152', 1)
+    assert clock == [120]
+    assert result['event'] == 'completed'

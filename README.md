@@ -714,3 +714,5 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 部署与复跑分别使用 `deploy status` 和 `replay status`，传入 --request-id 和可选 --run；省略 run 查询最新轮次，--full 展开完整记录。replay status 不下载文件，dump 通过 evidence list/read 读取。
 
 查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `issue tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
+
+issue status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 issue tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。

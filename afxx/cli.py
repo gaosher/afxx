@@ -504,7 +504,7 @@ def main():
                     "invalid timeout",
                 )
                 return platform.wait(c, args.issue_id, args.round_no, args.timeout)
-            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True) if args.include_tasks else platform.poll(c, args.issue_id, args.round_no), full=args.full)
+            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full)
         workflow_jobs.local_preflight("status")
         if args.request_id:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")

@@ -487,7 +487,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 ### MCP 查询收敛
 
 - `afxx_case(action="spec|history", case_key, ...)` 统一 case 查询。history 支持 after/limit（默认 50）；spec 拒绝分页参数。原 case_spec/history 独立工具已移除。
-- `afxx_issue_status(issue_id, round_no, include_tasks=false)` 默认只返回验证/关联回归摘要；true 时分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），full=true 才展开 tasks，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 同步支持 `issue status --include-tasks`，加 `--full` 展开任务。原独立 issue_tasks 工具已移除，CLI issue tasks 仍可查询任意轮次。
+- `afxx_issue_status(issue_id, round_no, include_tasks=false)` 默认分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），full=true 才展开 tasks，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 默认已包含任务统计与 non_pass_seeds；--include-tasks 保留为兼容参数，加 `--full` 展开任务。原独立 issue_tasks 工具已移除，CLI issue tasks 仍可查询任意轮次。
 - `afxx_job_status` 支持 attempt 和 fields（字段名数组），转发 CLI --attempt/--fields；fields 需要 attempt，attempt 与 wait 互斥，since/timeout 仅在 wait=true 时有效（默认 30 秒）。不接受无关参数或空字段列表。
 - 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 issue verify；原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、issue verify）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
@@ -500,7 +500,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 
 只读查询平台详情、验证与关联回归任务，核对包版本/哈希；不读取本地领取记录、不续租、不重启、不提交任务。返回 state、phase、verification/regression（含任务数及分类 counts）、failures、next_action、timed_out。最多展示 20 条失败/异常摘要、每条 detail 最多 1000 字符，同时返回完整数量和截断标记。轮次接口当前不提供 execution UUID；仅在响应中实际存在时保留，不猜测关联。
 
-state=running 表示继续等待；passed 表示任务全部明确通过，且回归已通过或当前最新轮次的 issue 已进入 summarizing/resolved 且无回归候选。没有回归但仍在 verifying/regressing 时继续等待；旧轮次不能借用新轮次的生命周期断言无回归。failed/invalid 保留平台结论；skip、取消、空任务或无法确认生命周期返回 attention，不视为通过。未关联回归时 reason=no_regression_candidates，不宣称回归用例全部通过。
+state=running 表示所选轮次未结束；结束时 state 直接采用平台 outcome，不因 skip、取消或空任务集合改判。存在关联回归时展示回归状态，否则展示验证状态。验证 passed 但当前 issue 仍在 verifying/regressing、回归尚未生成时，awaiting_regression=true，等待器继续等待；这不改变验证轮次的 passed 结论。
 
 超时直接返回当前进度、timed_out=true、next_action=wait，查询成功仍为 ok=true；平台任务失败也通过 data.state 表达，HTTP/协议错误才返回 ok=false。多个查询不是平台原子快照，遇到不一致应复查；失败列表不读取完整日志。旧 issue status/tasks/detail/wait 保留，旧 wait 仍有自动续租行为，修复 skill 改用只读 verify-check。
 
@@ -648,3 +648,5 @@ afxx issue tasks --issue-id MF2768 --round-no 1 --task-id 123 --full
 ### deploy status
 
 `afxx deploy status --request-id ID [--run N]` 查询紧凑部署状态；省略 run 时选最新轮次，响应返回实际 run。默认包含部署摘要，不下载报告或日志。状态字段按阶段出现，包括 state、phase、exit_code、error_code/error、log、available_details、client_coordination、installation_state 和依赖检查摘要。需要部署报告和环境详情时使用 deploy status --full；持续等待使用 deploy wait。
+
+issue status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 issue tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。

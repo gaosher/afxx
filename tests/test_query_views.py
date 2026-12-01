@@ -172,3 +172,35 @@ def test_section_cli_validates_before_platform_request(platform_cfg, monkeypatch
     assert cli.cli() == 0
     data = json.loads(capsys.readouterr().out)['data']
     assert data['content'] == 'cde' and data['next_offset'] == 5
+
+
+def test_issue_status_non_pass_seeds_are_complete_and_deduplicated():
+    tasks = [
+        {'case_key': 'A', 'status': 'done', 'result': 'fail'},
+        {'case_key': 'A', 'status': 'done', 'result': 'skip'},
+        {'case_key': 'B', 'status': 'done', 'result': 'invalid'},
+        {'case_key': 'C', 'status': 'invalid'},
+        {'case_key': 'D', 'status': 'cancelled'},
+        {'case_key': 'P', 'status': 'done', 'result': 'pass'},
+        {'case_key': 'Q', 'status': 'pending'},
+        {'case_key': 'R', 'status': 'leased'},
+    ]
+    raw = {'outcome': 'passed', 'terminal': True,
+           'verification': {'outcome': 'passed', 'tasks': tasks}}
+    result = v.issue_status(raw)
+    assert result['outcome'] == 'passed'
+    assert result['verification']['non_pass_seeds'] == ['A', 'B', 'C', 'D']
+    assert result['verification']['task_count'] == 8
+    assert result['verification']['task_counts']['result']['fail'] == 1
+    assert 'tasks' not in result['verification']
+
+
+def test_issue_status_fetches_tasks_by_default(platform_cfg, monkeypatch, capsys):
+    monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
+    def poll(*args, **kwargs):
+        assert kwargs == {'include_tasks': True}
+        return {'verification': {'tasks': [{'case_key': 'S', 'status': 'done', 'result': 'skip'}]}}
+    monkeypatch.setattr(platform, 'poll', poll)
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'status', '--issue-id', 'F001', '--round-no', '1'])
+    assert cli.cli() == 0
+    assert json.loads(capsys.readouterr().out)['data']['verification']['non_pass_seeds'] == ['S']

@@ -20,15 +20,15 @@ def setup(monkeypatch, status='verifying', outcome=None, regression=False, resul
     return detail
 
 
-@pytest.mark.parametrize('status,newer,state', [('verifying',False,'running'),('regressing',False,'running'),('summarizing',False,'passed'),('resolved',False,'passed'),('summarizing',True,'attention'),('open',False,'attention')])
-def test_no_regression_requires_current_lifecycle(platform_cfg,monkeypatch,status,newer,state):
+@pytest.mark.parametrize('status,newer', [('verifying',False),('regressing',False),('summarizing',False),('resolved',False),('summarizing',True),('open',False)])
+def test_round_outcome_is_not_reinterpreted(platform_cfg,monkeypatch,status,newer):
     setup(monkeypatch,status,'passed',result='pass',newer=newer)
     r=p.verify_check(platform_cfg,'F152',1)
-    assert r['state']==state
-    assert r['reason']==('no_regression_candidates' if state=='passed' else None if state=='running' else 'cannot_confirm_regression_selection')
+    assert r['state']=='passed'
+    assert r['reason'] is None
 
 
-@pytest.mark.parametrize('outcome,result,state', [('failed','fail','failed'),('invalid','invalid','invalid'),('passed','skip','attention'),('passed','cancelled','attention'),(None,'pending','running')])
+@pytest.mark.parametrize('outcome,result,state', [('failed','fail','failed'),('invalid','invalid','invalid'),('passed','skip','passed'),('passed','cancelled','passed'),(None,'pending','running')])
 def test_results_not_misclassified(platform_cfg,monkeypatch,outcome,result,state):
     setup(monkeypatch,'verifying',outcome,result=result)
     r=p.verify_check(platform_cfg,'F152',1)
@@ -80,4 +80,4 @@ def test_regression_passes_and_empty_tasks_attention(platform_cfg,monkeypatch):
     r=p.verify_check(platform_cfg,'F152',1)
     assert r['state']=='passed' and r['phase']=='regression'
     monkeypatch.setattr(p,'issue_tasks',lambda *a: {'tasks':[]})
-    assert p.verify_check(platform_cfg,'F152',1)['state']=='attention'
+    assert p.verify_check(platform_cfg,'F152',1)['state']=='passed'

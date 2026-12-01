@@ -641,37 +641,25 @@ def verify_check_once(c, issue_id, round_no):
                 failures.append(item)
         summaries[phase] = {k: v for k, v in rnd.items() if k != "tasks"}
         summaries[phase].update(task_count=len(rnd["tasks"]), counts=counts)
+        summaries[phase]["non_pass_seeds"] = sorted({
+            task["case_key"] for task in rnd["tasks"] if task.get("case_key")
+            and ((task.get("result") and task["result"] != "pass")
+                 or (not task.get("result") and task.get("status") in ("invalid", "cancelled")))
+        })
+
     state, phase, reason = "running", "verification", None
-    def completed_state(rnd, summary):
-        if rnd["finished_at"] is None:
-            return "running"
-        if rnd.get("outcome") == "failed":
-            return "failed"
-        if rnd.get("outcome") == "invalid":
-            return "invalid"
-        counts = summary["counts"]
-        if rnd.get("outcome") == "passed" and summary["task_count"] > 0 and set(counts) == {"pass"}:
-            return "passed"
-        return "attention"
-    state = completed_state(verification, summaries["verification"])
-    if state == "passed":
-        if regression is not None:
-            phase = "regression"
-            state = completed_state(regression, summaries["regression"])
-        else:
-            newer = any(r["round_no"] > round_no for r in detail["rounds"])
-            phase = "regression_selection"
-            if not newer and detail["status"] in ("summarizing", "resolved"):
-                reason = "no_regression_candidates"
-            elif newer or detail["status"] not in ("verifying", "regressing"):
-                state, reason = "attention", "cannot_confirm_regression_selection"
-            else:
-                state = "running"
+    phase = "regression" if regression is not None else "verification"
+    current = regression if regression is not None else verification
+    state = current.get("outcome") if current["finished_at"] is not None else "running"
+    awaiting_regression = (regression is None and state == "passed"
+                           and detail["status"] in ("verifying", "regressing")
+                           and not any(r["round_no"] > round_no for r in detail["rounds"]))
+
     return dict(issue_id=issue_id, round_no=round_no, issue_status=detail["status"],
-                state=state, phase=phase, reason=reason, verification=summaries["verification"],
+                state=state, phase=phase, reason=reason, awaiting_regression=awaiting_regression, verification=summaries["verification"],
                 regression=summaries["regression"], failures=failures[:20], failure_count=len(failures),
                 failures_truncated=len(failures) > 20, timed_out=False,
-                next_action="wait" if state == "running" else "review_summary" if state == "passed" else "inspect")
+                next_action="wait" if state == "running" or awaiting_regression else "review_summary" if state == "passed" else "inspect")
 
 
 def verify_check(c, issue_id, round_no, *, wait=False, timeout=None):
@@ -683,7 +671,7 @@ def verify_check(c, issue_id, round_no, *, wait=False, timeout=None):
     deadline = time.monotonic() + (timeout if timeout is not None else 30)
     while True:
         result = verify_check_once(c, issue_id, round_no)
-        if not wait or result["state"] != "running":
+        if not wait or (result["state"] != "running" and not result.get("awaiting_regression")):
             return result
         remaining = deadline - time.monotonic()
         if remaining <= 0:

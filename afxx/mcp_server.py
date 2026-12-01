@@ -386,8 +386,8 @@ def create_server(default_config=None):
     async def afxx_issue_status(issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                                 round_no: Annotated[int, Field(ge=1, le=999999)],
                                 include_tasks: bool = False, full: bool = False, config: str | None = None) -> CallToolResult:
-        """Read verify/regression summary; optionally include tasks for both associated rounds.
-        round_no identifies the verify round. Pending is not failure. With include_tasks,
+        """Read platform verify/regression outcomes, task counts and all non_pass_seeds.
+        round_no identifies the verify round. Pending is not failure; include_tasks is retained for compatibility.
         task_count is the full round total; task_counts and task_joint_counts summarize all tasks.
         This replaces the old tasks detail default. Use issue tasks for individual records; full=True is only a troubleshooting fallback. No lease needed.
         """
