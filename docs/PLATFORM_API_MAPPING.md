@@ -101,7 +101,7 @@
 | `env init/update/check`、`doctor` | 仅通过 `afxx_run` | 环境初始化、更新和检查 |
 | `evidence list` | `afxx_evidence_list` + `afxx_run` | 按 request_id/run 选择复跑，按文件游标列出远端产物与失败关联 |
 | `evidence read` | `afxx_evidence_read` + `afxx_run` | 按 request_id/run 选择复跑，按字节偏移/长度读取远端证据；可传 sha256 拒绝变化内容 |
-| `config init` | 仅通过 `afxx_run` | 本地 AFXX 配置，不是 /api/config/me |
+| `config init` | 仅 CLI，不提供 MCP 执行入口 | 本地 AFXX 配置，不是 /api/config/me |
 | `skills install` | 无 | 本地安装随包发布的 skills |
 | 无 | `afxx_operation_status` | 查询本地持久化 MCP 调用回执，不等价于远端任务完成 |
 

@@ -30,7 +30,6 @@ def test_config_precedence_and_same_path_dedup(tmp_path):
     args,path=m.prepare('status',['--config='+p,'--config',p],p,'/default')
     assert args==['--config',p] and path==p
     assert m.prepare('status',[],None,'/default')[1]=='/default'
-    assert m.prepare('config init',[],None,'/default')==([],None)
 
 
 def test_typed_preview_uses_cli_tokens(monkeypatch):
@@ -134,14 +133,16 @@ def test_configuration_change_before_launch(tmp_path):
 
 def test_real_cli_result_retained(tmp_path,monkeypatch):
     monkeypatch.setattr(op,'root',lambda:tmp_path/'receipts')
-    args=['config','init','--source',str(tmp_path),'--output',str(tmp_path/'config.yaml')]
-    op.submit('config init',args,None,'success')
+    monkeypatch.setenv('HOME',str(tmp_path))
+    args=['skills','install','--agent','codex']
+    op.submit('skills install',args,None,'success')
     for _ in range(100):
-        result=op.status('success')
+        result=op.status('success', full=True)
         if result['data']['state']=='completed': break
         time.sleep(.05)
     assert result['data']['result']['ok'] is True
-    assert result['data']['result']['data']['config']==str(tmp_path/'config.yaml')
+    assert result['data']['result']['data']['agent']=='codex'
+    assert len(result['data']['result']['data']['skills'])==2
     assert op.status('absent')['error']['code']=='OPERATION_NOT_FOUND'
 
 
@@ -572,3 +573,24 @@ def test_issue_removed_deploy_reference_rejected(monkeypatch, action):
     monkeypatch.setattr(m, "invoke", forbidden)
     with pytest.raises(ToolError):
         call(server, "afxx_issue", {"action": action, "issue_id": "MF2768", "request_id": "repair", "deploy_job_id": "old-deploy"})
+
+
+@pytest.mark.parametrize("arguments", [[], ["--non-interactive", "--source", "/tmp"]])
+def test_config_init_not_executable_through_mcp(monkeypatch, arguments):
+    from mcp.server.fastmcp.exceptions import ToolError
+    server = m.create_server()
+    schema = next(t.inputSchema for t in asyncio.run(server.list_tools()) if t.name == "afxx_run")
+    assert "config init" not in schema["properties"]["command"]["enum"]
+    async def forbidden(*a): pytest.fail("must not invoke CLI")
+    monkeypatch.setattr(m, "invoke", forbidden)
+    monkeypatch.setattr(op, "submit", lambda *a: pytest.fail("must not submit"))
+    with pytest.raises(ToolError):
+        call(server, "afxx_run", {"command": "config init", "arguments": arguments})
+
+
+def test_config_init_help_remains_readonly(monkeypatch):
+    async def invoke(arguments):
+        assert arguments == ["config", "init", "--help"]
+        return 0, "configuration help"
+    monkeypatch.setattr(m, "invoke", invoke)
+    assert call(m.create_server(), "afxx_help", {"command": "config init"}) == "configuration help"

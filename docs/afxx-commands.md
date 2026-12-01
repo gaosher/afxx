@@ -329,7 +329,7 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 ### 配置冲突
 
-工具 config 和 arguments 中的 `--config PATH` / `--config=PATH` 同时出现时，展开为绝对路径后必须一致；不同则返回 CONFIG_CONFLICT，不执行 CLI。同一路径会去重。显式配置覆盖 MCP 服务 `--config`，服务配置仅作为默认值；都未设置时使用 `~/.config/afxx/config.yaml`。`config init` 使用 --output，拒绝工具 config/--config，不注入服务默认配置。
+工具 config 和 arguments 中的 `--config PATH` / `--config=PATH` 同时出现时，展开为绝对路径后必须一致；不同则返回 CONFIG_CONFLICT，不执行 CLI。同一路径会去重。显式配置覆盖 MCP 服务 `--config`，服务配置仅作为默认值；都未设置时使用 `~/.config/afxx/config.yaml`。`config init` 仅通过 CLI 执行，不在 `afxx_run` 允许命令中；`afxx_help(command="config init")` 仍可查看帮助。
 
 ### 长调用和查询
 
@@ -491,7 +491,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 - 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 issue verify；原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、issue verify）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
-当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），afxx_run 支持 42 条 CLI 命令。
+当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），afxx_run 支持 41 条 CLI 命令。
 
 ### issue verify-check
 
@@ -618,7 +618,7 @@ section 与 full 互斥；offset/limit 必须与 section 一起使用。分页�
 
 ### config init 交互与参数
 
-终端运行 config init 自动询问缺失的必需项；脚本或 MCP 不弹提示。支持 --source、--environment、--workflow-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 强制禁用询问。关闭 MLIR 后工具链路径不再必填，实际 deploy 同步关闭 MLIR 构建。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。
+终端运行 config init 自动询问缺失的必需项；非交互 CLI 不弹提示，MCP 不提供此命令。支持 --source、--environment、--workflow-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 强制禁用询问。关闭 MLIR 后工具链路径不再必填，实际 deploy 同步关闭 MLIR 构建。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。
 
 ### Issue 编号
 

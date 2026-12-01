@@ -61,7 +61,6 @@ Command = Literal[
     "case execution",
     "evidence list",
     "evidence read",
-    "config init",
 ]
 
 
@@ -132,10 +131,6 @@ def prepare(command, arguments, config, default_config):
     paths = [str(Path(p).expanduser().resolve()) for p in paths]
     if len(set(paths)) > 1:
         raise ValueError("conflicting explicit config paths")
-    if command == "config init":
-        if paths:
-            raise ValueError("config init uses --output, not config/--config")
-        return clean, None
     path = paths[0] if paths else str(Path(default_config or default_config_path()).expanduser().resolve())
     if command in ("env init", "env update", "deploy") and "--detach" not in clean:
         clean.append("--detach")
@@ -204,7 +199,7 @@ def create_server(default_config=None):
         return tool_result(payload,code)
 
     @server.tool()
-    async def afxx_help(command: Command | Literal["issue", "config", "evidence", "client", "case", "platform", "retest"] | None = None) -> str:
+    async def afxx_help(command: Command | Literal["config init", "issue", "config", "evidence", "client", "case", "platform", "retest"] | None = None) -> str:
         """Read CLI help without loading config or contacting the NPU."""
         _, output = await invoke((command.split() if command else []) + ["--help"])
         return output
@@ -214,6 +209,7 @@ def create_server(default_config=None):
                        config: str | None = None, request_id: RequestId | None = None,
                        request_key: RequestId | None = None) -> CallToolResult:
         """Fallback for commands without a dedicated typed tool; use afxx_help for arguments.
+        config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never request_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
         Long commands: env init/update, deploy, client start/stop/restart, issue verify.

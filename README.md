@@ -48,7 +48,7 @@ afxx doctor
 
 完整字段说明见[配置说明](docs/CONFIGURATION.md)，默认值见[YAML 模板](afxx/resources/config.example.yaml)。
 
-> `config init` 不覆盖已有文件。
+> `config init` 不覆盖已有文件，仅在终端通过 CLI 执行，不通过 MCP 调用。
 
 终端中会依次询问源码目录、NPU 环境名、workflow_root 和是否启用 MLIR；启用后再填写远端 LLVM/LLD 路径。已有参数不会重复询问，提示走 stderr，结果 JSON 走 stdout。关闭 MLIR 时 deploy 不传 --enable-mlir。非交互参数和默认模板行为见[配置说明](docs/CONFIGURATION.md#交互式创建配置)。
 
