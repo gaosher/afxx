@@ -478,7 +478,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | --- | --- | --- | --- |
 | claim | request_id | 无 | 直接返回领取结果 |
 | preview | 无 | full | 直接返回失败摘要与 seed |
-| verify | request_id | deploy_job_id（旧入口） | 调用回执；先查 operation_status，再查 issue_status |
+| verify | request_id | — | 调用回执；先查 operation_status，再查 issue_status |
 | release | 无 | request_key | 直接返回释放结果 |
 
 均支持 config。缺少必填参数或传入无关参数直接报错（例如 claim 传 full=false 也不接受）。原四个独立 MCP 入口已移除；issue_status 保留，include_tasks 可附带任务。CLI 与 afxx_run 的原有参数规则不变。verify 不自动 restart client；request_id 用于本地调用回执，平台幂等仍由 CLI 管理。
@@ -507,7 +507,7 @@ deploy 和 replay 使用 request_id 分组，各自从 run=1 计数，每次调�
 
 `afxx deploy list --request-id repair-F001` 列出部署记录；`afxx deploy show --request-id repair-F001 [--run N]` 查询最新或指定部署。历史记录不选择运行包。verify 使用 `--request-id repair-F001 --issue-id F001` 读取当前安装身份；同组/租约/包的重试复用冻结请求和回执，包变化后生成新验证。
 
-MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；使用返回的回执 ID 查询 operation_status，CLI 结果中的 request_id/run 用于分组查询。旧 verify --job-id/deploy_job_id 入口保留为记录兼容入口，也不要求当前包等于历史部署包；新流程使用 request_id。
+MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；使用返回的回执 ID 查询 operation_status，CLI 结果中的 request_id/run 用于分组查询。结构化 `afxx_issue` 不再接受 `deploy_job_id`，传入会报参数错误；verify 使用修复组 request_id，采集当前安装的包。CLI 的旧 `--job-id` 兼容入口不属于此结构化接口。
 
 ### deploy 客户端协调
 

@@ -338,7 +338,7 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_issue(action: Literal["claim", "preview", "verify", "release", "verify-check", "wait-for-verify"],
                          issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
-                         request_id: RequestId | None = None, deploy_job_id: JobId | None = None,
+                         request_id: RequestId | None = None,
                          request_key: RequestId | None = None,
                          round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
                          wait: bool | None = None, timeout: Annotated[float, Field(gt=0, le=50)] | None = None,
@@ -353,13 +353,13 @@ def create_server(default_config=None):
         verify requires the repair request_id, probes the currently installed package and
         returns an invocation receipt: query afxx_operation_status, then afxx_issue_status.
         Restart the client separately before verification; this tool never restarts it.
-        For verify request_id identifies the repair group. deploy_job_id is a legacy record reference; omit it.
+        For verify request_id identifies the repair group; verification uses the currently installed package.
         Parameters irrelevant to the action are rejected, even full=false outside preview.
         """
         command = "issue " + action
-        supplied = {key for key, value in {"request_key": request_key, "request_id": request_id, "deploy_job_id": deploy_job_id, "full": full, "round_no": round_no, "wait": wait, "timeout": timeout}.items() if value is not None}
+        supplied = {key for key, value in {"request_key": request_key, "request_id": request_id, "full": full, "round_no": round_no, "wait": wait, "timeout": timeout}.items() if value is not None}
         allowed = {"claim": {"request_id"}, "preview": {"full"},
-                   "verify": {"request_id", "deploy_job_id"}, "release": {"request_key"}, "wait-for-verify": {"round_no", "request_id"}, "verify-check": {"round_no", "wait", "timeout"}}[action]
+                   "verify": {"request_id"}, "release": {"request_key"}, "wait-for-verify": {"round_no", "request_id"}, "verify-check": {"round_no", "wait", "timeout"}}[action]
         required = {"round_no", "request_id"} if action == "wait-for-verify" else {"request_id"} if action == "verify" else {"round_no"} if action == "verify-check" else set() if action in ("preview", "release") else allowed
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
@@ -375,7 +375,7 @@ def create_server(default_config=None):
             if timeout is not None: args += ["--timeout", str(timeout)]
             return await dispatch(command, args, config)
         if action == "verify":
-            return await dispatch(command, args + (["--job-id", deploy_job_id] if deploy_job_id else ["--request-id", request_id]), config, request_id)
+            return await dispatch(command, args + ["--request-id", request_id], config, request_id)
         if action == "release":
             return await dispatch(command, args, config, request_key=request_key)
         if action == "claim":
@@ -467,6 +467,12 @@ def create_server(default_config=None):
             if after is not None: args += ["--after", str(after)]
         return await dispatch(command, args, config)
 
+    # Reject removed/unknown issue parameters instead of silently ignoring them.
+    issue_tool = server._tool_manager.get_tool("afxx_issue")
+    issue_model = issue_tool.fn_metadata.arg_model
+    issue_model.model_config["extra"] = "forbid"
+    issue_model.model_rebuild(force=True)
+    issue_tool.parameters = issue_model.model_json_schema()
     return server
 
 

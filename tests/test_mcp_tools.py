@@ -313,11 +313,11 @@ def test_issue_requires_explicit_identity(monkeypatch,action):
 
 @pytest.mark.parametrize('args', [
     {'action':'claim'},
-    {'action':'verify','deploy_job_id':'a'*32},
-    {'action':'preview','request_id':'r'}, {'action':'preview','deploy_job_id':'a'*32},
+    {'action':'verify'},
+    {'action':'preview','request_id':'r'},
     {'action':'claim','request_id':'r','full':False},
-    {'action':'release','request_id':'r','deploy_job_id':'a'*32},
-    {'action':'verify','request_id':'r','deploy_job_id':'a'*32,'full':False},
+    {'action':'release','request_id':'r'},
+    {'action':'verify','request_id':'r','full':False},
 ])
 def test_issue_action_parameter_contract(monkeypatch,args):
     async def forbidden(*a): pytest.fail('must not execute')
@@ -336,8 +336,9 @@ def test_issue_claim_explicit_and_verify_async(monkeypatch):
     assert not call(server,'afxx_issue',{'action':'claim','issue_id':'F152','request_id':'r'}).isError
     seen=[]
     monkeypatch.setattr(op,'submit',lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
-    call(server,'afxx_issue',{'action':'verify','issue_id':'F152','deploy_job_id':'a'*32,'request_id':'v'})
-    assert seen[0]==('issue verify',['issue','verify','--config','/config','--issue-id','F152','--job-id','a'*32],'/config','v')
+    call(server,'afxx_issue',{'action':'verify','issue_id':'F152','request_id':'v'})
+    assert seen[0][:3]==('issue verify',['issue','verify','--config','/config','--issue-id','F152','--request-id','v'],'/config')
+    assert seen[0][3] != 'v'
     names={t.name for t in asyncio.run(server.list_tools())}
     assert 'afxx_issue' in names
     assert not names.intersection({'afxx_issue_'+a for a in ('claim','preview','verify','release')})
@@ -557,3 +558,17 @@ def test_mcp_accepts_multiletter_issue_ids(monkeypatch, tool, args):
     result=call(m.create_server('/config'),tool,args)
     assert not result.isError
     assert seen[0][seen[0].index('--issue-id')+1] == 'MF2768'
+
+
+@pytest.mark.parametrize("action", ["verify", "preview", "claim"])
+def test_issue_removed_deploy_reference_rejected(monkeypatch, action):
+    from mcp.server.fastmcp.exceptions import ToolError
+    server = m.create_server()
+    schema = next(t.inputSchema for t in asyncio.run(server.list_tools()) if t.name == "afxx_issue")
+    assert "deploy_job_id" not in schema["properties"]
+    assert schema["additionalProperties"] is False
+    monkeypatch.setattr(op, "submit", lambda *a: pytest.fail("must not submit"))
+    async def forbidden(*a): pytest.fail("must not invoke CLI")
+    monkeypatch.setattr(m, "invoke", forbidden)
+    with pytest.raises(ToolError):
+        call(server, "afxx_issue", {"action": action, "issue_id": "MF2768", "request_id": "repair", "deploy_job_id": "old-deploy"})
