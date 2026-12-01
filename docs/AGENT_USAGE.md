@@ -16,7 +16,7 @@ MCP 优先使用结构化工具。长操作先选定 request_id，再提交并�
 | check | 提交远端依赖检查 | 任务 success、依赖检查通过 |
 | status | 查询远端 job | 查询成功后继续检查返回的任务 state |
 | issue claim / issue preview / issue renew | 本地直接调用平台 HTTPS | 保存领取响应、预览或续租到期时间 |
-| issue detail / issue tasks / issue regression-preview / case execution | 本地只读查询平台，不要求租约或 NPU 连接 | ok=true 后读取 data；空 tasks/cases 不代表通过 |
+| issue detail / verify tasks / issue regression-preview / case execution | 本地只读查询平台，不要求租约或 NPU 连接 | ok=true 后读取 data；空 tasks/cases 不代表通过 |
 | issue submit-summary | 本地显式发布已检视总结；不创建远端 job | 返回 status=resolved 和 knowledge_id |
 | issue verify | 远端采集包身份，本机提交平台请求 | 返回 state=submitted，保存 round_no |
 | issue status | 本地查询平台指定验证轮次 | 检查 terminal 和 outcome |
@@ -146,11 +146,11 @@ deploy/replay/check 保留提交配置，并将现场采集的 Python 包版本�
 ## 平台只读证据查询
 
 - `issue detail --issue-id F152`：返回完整 issue 详情，包含 status、租约、rounds 和 events。
-- `issue tasks --issue-id F152 --round-no 2`：返回 `{issue_id, round_no, tasks}`；round_no 为实际 verify 或 regress 轮次，范围 1–999999。不要总用 verify 的轮次查询回归失败。
+- `verify tasks --issue-id F152 --round-no 2`：返回 `{issue_id, round_no, tasks}`；round_no 为实际 verify 或 regress 轮次，范围 1–999999。不要总用 verify 的轮次查询回归失败。
 - `issue regression-preview --issue-id F152`：平台当前预测的回归集合，实际执行集以轮次 tasks 为准。
 - `case execution --exec-uuid exec-0001`：默认读取执行摘要、环境、Shape；日志、ASCIR 和诊断按 available_sections 使用 --section 分页读取。AFX 的执行 UUID 是 8–64 位字母、数字、下划线或连字符；不是数据库数值 exec_id，也不要求标准 UUID 格式。
 
-四个命令均复用本地 platform.token_file 和统一 JSON/错误码，不创建远端 job，不改变 issue 状态。MCP 使用相同命令路径，例如 `afxx_run({"command":"issue tasks","arguments":["--issue-id","F152","--round-no","2"]})`。404 返回 PLATFORM_NOT_FOUND；异常成功响应返回 PLATFORM_RESPONSE_INVALID。
+四个命令均复用本地 platform.token_file 和统一 JSON/错误码，不创建远端 job，不改变 issue 状态。MCP 使用相同命令路径，例如 `afxx_run({"command":"verify tasks","arguments":["--issue-id","F152","--round-no","2"]})`。404 返回 PLATFORM_NOT_FOUND；异常成功响应返回 PLATFORM_RESPONSE_INVALID。
 
 保留平台日志的 log_truncated/log_missing 标记；缺失日志不合成为空日志。任务接口不保证包含 exec_uuid，未拿到可核验执行 ID 时，使用已有 claim 复现信息、任务 detail、客户端日志或平台界面继续定位，不猜测 ID。
 
@@ -227,7 +227,7 @@ status 的公开参数和输出使用 request_id；replay 查询使用 request_i
 
 用户明确要求退出已领取的 issue 时，使用 `issue release --issue-id <id> --request-key <稳定请求键>`；失败重试沿用该键，成功后本地租约不可再用，重新领取使用新的请求键。释放不等于取消已提交的执行。对应 MCP：`afxx_issue(action="release")`、`afxx_case(action="spec")`、`afxx_case(action="history")`、`afxx_run(command="retest list")`，参数与 CLI 对齐，均支持可选 `config`。
 
-定位时先用 `afxx_issue_status(issue_id, round_no, include_tasks=True)` 读取整轮独立计数和联合分类；该选项不再默认返回 tasks。逐条记录用 `issue tasks --issue-id ID --round-no N`（MCP 走 afxx_run），再用 `afxx_case_execution(exec_uuid)` 读取摘要，section="logs"/"ascir"/"diagnostics" 按需分页读取证据。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
+定位时先用 `afxx_issue_status(issue_id, round_no, include_tasks=True)` 读取整轮独立计数和联合分类；该选项不再默认返回 tasks。逐条记录用 `verify tasks --issue-id ID --round-no N`（MCP 走 afxx_run），再用 `afxx_case_execution(exec_uuid)` 读取摘要，section="logs"/"ascir"/"diagnostics" 按需分页读取证据。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
 
 验证闭环优先使用 issue verify-check，MCP 为 afxx_issue(action="verify-check", issue_id=..., round_no=..., wait=true, timeout=30)。直接返回聚合结果，无 operation 回执；timed_out 不代表任务失败，继续查询原轮次。该命令不续租、不重启、不提交，不将 skip/invalid 算通过。claim 现在 CLI/MCP 均必须指定 issue_id。
 

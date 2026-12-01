@@ -54,7 +54,7 @@ Command = Literal[
     "case history",
     "retest list",
     "issue detail",
-    "issue tasks",
+    "verify tasks",
     "issue regression-preview",
     "issue submit-summary",
     "case execution",
@@ -389,7 +389,7 @@ def create_server(default_config=None):
         """Read platform verify/regression outcomes, task counts and all non_pass_seeds.
         round_no identifies the verify round. Pending is not failure; include_tasks is retained for compatibility.
         task_count is the full round total; task_counts and task_joint_counts summarize all tasks.
-        This replaces the old tasks detail default. Use issue tasks for individual records; full=True is only a troubleshooting fallback. No lease needed.
+        This replaces the old tasks detail default. Use verify tasks for individual records; full=True is only a troubleshooting fallback. No lease needed.
         """
         args = ["--issue-id", issue_id, "--round-no", str(round_no)]
         if include_tasks: args += ["--include-tasks"]

@@ -77,7 +77,7 @@ def response(command, data=None, error=None):
     return {
         "schema_version": 1,
         "ok": error is None,
-        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-")) else command,
+        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-")) else command,
         "data": data,
         "error": None if error is None else {"code": error.code, "message": str(error)},
     }
@@ -113,7 +113,7 @@ def parse_arguments():
         "issue-renew",
         "issue-release",
         "issue-detail",
-        "issue-tasks",
+        "verify-tasks",
         "issue-regression-preview",
         "issue-submit-summary",
     )
@@ -145,7 +145,7 @@ def parse_arguments():
         "issue-verify": "问题验证：针对已部署的 AF 提交验证",
         "issue-renew": "问题验证：续期已领取问题的租约",
         "issue-detail": "问题查询：查看生命周期、租约和历史轮次",
-        "issue-tasks": "问题查询：查看指定轮次的任务与失败信息",
+        "verify-tasks": "问题查询：查看指定轮次的任务与失败信息",
         "issue-regression-preview": "问题查询：预览平台回归候选集",
         "issue-submit-summary": "问题归档：提交已检视的本地修复总结",
         "case-execution": "执行查询：查看执行详情、Shape 和日志",
@@ -156,7 +156,7 @@ def parse_arguments():
     for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-read", "status", "doctor"):
         parent = commands
         leaf = name
-        if name in env_jobs or name.startswith(("issue-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-")):
+        if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-")):
             group = "env" if name in env_jobs else name.split("-", 1)[0]
             leaf = name if group == "env" else name.split("-", 1)[1]
             if group not in groups:
@@ -167,6 +167,7 @@ def parse_arguments():
                     "client": "查询、启动、停止和重启远端 AFX client",
                     "env": "管理远端 Python、CANN 和依赖环境",
                     "issue": "领取问题、提交验证及查询回归结果",
+                    "verify": "查询平台验证任务",
                     "evidence": "读取远端 replay 定位证据",
                 }[group]
                 group_parser = commands.add_parser(
@@ -236,10 +237,10 @@ def parse_arguments():
         if name in ("issue-status", "case-execution"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "issue-status":
-            cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；明细用 issue tasks 或追加 --full")
+            cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；明细用 verify tasks 或追加 --full")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
-        if name == "issue-tasks":
+        if name == "verify-tasks":
             cmd.add_argument("--round-no", type=int, required=True, help="verify or regression round number")
             cmd.add_argument("--offset", type=int, default=0)
             cmd.add_argument("--limit", type=int, default=20, help="任务页大小，1..100，默认 20")
@@ -403,7 +404,7 @@ def main():
     try:
         scope = "full"
         if (args.command.startswith(("case-", "platform-")) or args.command == "retest-list"
-                or args.command.startswith("issue-") and args.command != "issue-verify"):
+                or args.command.startswith(("issue-", "verify-")) and args.command != "issue-verify"):
             scope = "platform"
         elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
             scope = "history"
@@ -463,7 +464,7 @@ def main():
         query_views.validate_execution_query(args.full, args.section, args.offset, args.limit)
         return query_views.execution(platform.execution_detail(c, args.exec_uuid), full=args.full,
                                     section=args.section, offset=args.offset, limit=args.limit)
-    if args.command.startswith("issue-"):
+    if args.command.startswith(("issue-", "verify-")):
         workflow_config.platform_settings(c, remote=args.command == "issue-verify")
         if args.command == "issue-list":
             return platform.issue_list(c, **{key: getattr(args, key) for key in ("dimension", "backend", "status", "q", "after", "limit")})
@@ -485,7 +486,7 @@ def main():
             return platform.summarize(c, args.issue_id, args.summary_file, args.request_key)
         if args.command == "issue-detail":
             return platform.issue_detail(c, args.issue_id)
-        if args.command == "issue-tasks":
+        if args.command == "verify-tasks":
             query_views.validate_tasks_query(args.offset, args.limit, args.task_id)
             return query_views.issue_tasks(platform.issue_tasks(c, args.issue_id, args.round_no),
                 offset=args.offset, limit=args.limit, full=args.full, task_id=args.task_id,
@@ -683,7 +684,7 @@ def cli():
         mcp_main(sys.argv[2:])
         return 0
     command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
+    if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
     if command in ("_worker", "_python_check"):
         return main()

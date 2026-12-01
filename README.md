@@ -409,7 +409,7 @@ afxx issue verify-check --issue-id F001 --round-no <round_no> --wait --timeout 3
 
 ```bash
 # 查看对应轮次的任务，从失败任务中取得 exec_uuid
-afxx issue tasks --issue-id F001 --round-no <round_no> --result fail
+afxx verify tasks --issue-id F001 --round-no <round_no> --result fail
 
 # 获取具体执行结果和日志
 afxx case execution --exec-uuid <exec_uuid>
@@ -417,7 +417,7 @@ afxx case execution --exec-uuid <exec_uuid>
 
 验证或关联回归失败时，使用对应的轮次查询失败任务，再回到定位和修复阶段。
 
-任务明细默认最多 20 条，按 `next_offset` 继续翻页；用 `--task-id ID --full` 展开单个任务。详见[任务分页](docs/afxx-commands.md#issue-tasks-分页与筛选)。
+任务明细默认最多 20 条，按 `next_offset` 继续翻页；用 `--task-id ID --full` 展开单个任务。详见[任务分页](docs/afxx-commands.md#verify-tasks-分页与筛选)。
 
 #### 6. 修复总结
 
@@ -713,6 +713,6 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 
 部署与复跑分别使用 `deploy status` 和 `replay status`，传入 --request-id 和可选 --run；省略 run 查询最新轮次，--full 展开完整记录。replay status 不下载文件，dump 通过 evidence list/read 读取。
 
-查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `issue tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
+查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `verify tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
 
-issue status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 issue tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
+issue status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 verify tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。

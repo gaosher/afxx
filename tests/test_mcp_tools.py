@@ -625,3 +625,20 @@ def test_deploy_status_full_and_removed_show(monkeypatch):
     assert not call(server, "afxx_run", {"command": "deploy status", "request_id": "repair", "arguments": ["--full"]}).isError
     with pytest.raises(ToolError):
         call(server, "afxx_run", {"command": "deploy show", "request_id": "repair"})
+
+
+def test_verify_tasks_mcp_migration(monkeypatch):
+    calls = []
+    async def invoke(args):
+        calls.append(args)
+        return 0, '{"ok":true,"command":"verify tasks","data":{"tasks":[]},"error":null}'
+    monkeypatch.setattr(m, 'invoke', invoke)
+    server = m.create_server('/config')
+    args = ['--issue-id', 'F001', '--round-no', '1', '--result', 'skip']
+    result = call(server, 'afxx_run', {'command': 'verify tasks', 'arguments': args})
+    assert not result.isError
+    assert calls == [['verify', 'tasks', '--config', '/config', *args]]
+    from mcp.server.fastmcp.exceptions import ToolError
+    with pytest.raises(ToolError):
+        call(server, 'afxx_run', {'command': 'issue tasks', 'arguments': args})
+    assert len(calls) == 1

@@ -193,7 +193,7 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
     assert pending["terminal"] is False and pending["verification"]["kind"] == "verify"
 
     assert cli("issue detail")["issue_id"] == number
-    tasks = cli("issue tasks", "--round-no", "1")
+    tasks = cli("verify tasks", "--round-no", "1")
     assert len(tasks["tasks"]) == 1 and tasks["tasks"][0]["case_key"] == "E" + "0" * 25 + "1"
     preview = cli("issue regression-preview")
     assert preview["issue_id"] == number and "cases" in preview

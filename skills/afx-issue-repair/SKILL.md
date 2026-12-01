@@ -31,7 +31,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 - 使用 MCP 时优先调用结构化工具。deploy、client start/stop/restart 和 issue verify 等长操作先选定工具级 request_id，提交后用 afxx_operation_status 查询返回的回执 ID（deploy/verify 自动分配，区别于修复分组）；data.state=completed 只表示 CLI 调用结束；必须检查 data.result.ok/error 和 data.result.data.state/passed，后者才是远端或业务状态。从 data.result.data 取得 request_id/run 或 issue_id/round_no 继续追踪；具体诊断转到对应任务或执行查询。MCP 断开后继续查询原 request_id；unknown 时先核对远端，不换键盲目重试。restart 的调用记录成功后才进入 verify，不因收到 pending 回执就继续。
 - 部署断线后先查询 deploy list/status，不盲目重复提交；源码/配置改变后继续使用同一修复 request-id，每次 deploy 自动新增 run。同组、同租约、同包的 verify 重试取回原回执，包变化后生成新验证。
 
-首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务用 issue tasks，操作回执只用于获取状态、错误及后续查询标识。
+首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务用 verify tasks，操作回执只用于获取状态、错误及后续查询标识。
 
 ## 1. 领取 issue
 

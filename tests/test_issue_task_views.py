@@ -44,7 +44,7 @@ def test_cli_routes_filters_to_bounded_view(monkeypatch):
     monkeypatch.setattr(config,"config",lambda *a:{})
     monkeypatch.setattr(config,"platform_settings",lambda *a,**kw:{})
     monkeypatch.setattr(platform,"issue_tasks",lambda *a:response(5))
-    monkeypatch.setattr(sys,"argv",["afxx","issue","tasks","--issue-id","MF2768","--round-no","1",
+    monkeypatch.setattr(sys,"argv",["afxx","verify","tasks","--issue-id","MF2768","--round-no","1",
                                   "--result","fail","--limit","1","--offset","1"])
     result=cli.main()
     assert result["tasks"][0]["task_id"] == 4 and result["returned_count"] == 1
@@ -55,5 +55,5 @@ def test_invalid_page_does_not_fetch_tasks(monkeypatch,options):
     monkeypatch.setattr(config,"config",lambda *a:{})
     monkeypatch.setattr(config,"platform_settings",lambda *a,**kw:{})
     monkeypatch.setattr(platform,"issue_tasks",lambda *a:pytest.fail("invalid pagination must not fetch"))
-    monkeypatch.setattr(sys,"argv",["afxx","issue","tasks","--issue-id","MF2768","--round-no","1",*options])
+    monkeypatch.setattr(sys,"argv",["afxx","verify","tasks","--issue-id","MF2768","--round-no","1",*options])
     with pytest.raises(ValueError):cli.main()
