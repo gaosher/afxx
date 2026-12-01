@@ -24,7 +24,7 @@ FIELDS = {
     "local": {"source_dir", "state_dir"},
     "remote": {"source_dir", "state_dir"},
     "runtime": {"install_root", "venv_dir"},
-    "build": {"llvm_build_dir", "lld_bin", "jobs"},
+    "build": {"llvm_build_dir", "lld_bin"},
     "sync": {"include_ignored_paths", "exclude_paths"},
     "replay": {
         "results_dir",
@@ -184,7 +184,7 @@ def normalize_config(raw):
             "install_root": under("Ascend") if root else None,
             "venv_dir": under("venv") if root else None,
         },
-        "build": {"llvm_build_dir": None, "lld_bin": None, "jobs": 8},
+        "build": {"llvm_build_dir": None, "lld_bin": None},
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": under("workflow-results"),
@@ -370,14 +370,6 @@ def validate_config(c):
         and re.fullmatch(r"[A-Za-z0-9_.-]+", c["connection"]["environment"]),
         "invalid environment",
     )
-    for section, key in [
-        ("build", "jobs"),
-    ]:
-        value = c[section][key]
-        workflow_common.require(
-            type(value) is int and value > 0,
-            "invalid positive integer: " + key,
-        )
     t = c["replay"]["batch_timeout_seconds"]
     workflow_common.require(
         type(t) in (int, float) and math.isfinite(t) and t > 0, "invalid timeout"

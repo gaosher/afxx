@@ -13,6 +13,7 @@ from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx.environment import runtime as workflow_runtime
 from afxx import source as workflow_source
+from afxx import build_resources
 
 
 def deploy(c, job):
@@ -38,6 +39,9 @@ def deploy(c, job):
         (build_dir / ".workflow-environment.json").unlink(missing_ok=True)
         output = job / "packages"
         output.mkdir()
+        resources = build_resources.detect()
+        workflow_common.phase(job, "build", build_resources=resources)
+        print("[build] " + json.dumps(resources, ensure_ascii=False), flush=True)
         workflow_common.run(
             [
                 "bash",
@@ -45,7 +49,7 @@ def deploy(c, job):
                 "--pkg",
                 "--enable-mlir",
                 "-j",
-                str(c["build"]["jobs"]),
+                str(resources["jobs"]),
                 "--output_path=" + str(output),
             ],
             cwd=source,
@@ -110,6 +114,7 @@ def deploy(c, job):
                             "snapshot_sha256": manifest["sha256"],
                             "base_commit": manifest["base_commit"],
                         },
+                        "build_resources": resources,
                         "package": str(package),
                         "package_sha256": package_hash,
                         "runtime": evidence,

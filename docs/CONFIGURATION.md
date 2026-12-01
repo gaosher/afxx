@@ -40,7 +40,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | `remote.state_dir` | `<workflow_root>/workflow-state` |
 | `python_env.state_dir` | `<workflow_root>/workflow-env-state` |
 | `replay.results_dir` | `<workflow_root>/workflow-results` |
-| `build.jobs` | 8 |
+| 编译并行度 | 远端按 CPU、容器配额和可用内存自动计算，不再配置 `build.jobs` |
 | `replay.batch_timeout_seconds` / `dump` | 300 / false |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
@@ -197,3 +197,9 @@ AFX 仅接受 `python_env.afx.version`（默认 `latest`），不再接受 wheel
 AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这些探测仍在适配层调用新版 execution/workloads 模块。client 操作与结果查询使用公开 CLI。
 
 源码同步将 `*.egg-info/` 视为 Python 打包产物：不纳入本地快照，远端已有内容保留且不触发未管理文件冲突。其他未管理源码仍会阻止同步。
+
+### 自动编译并行度
+
+deploy 在远端启动 build.sh 前计算 -j：CPU 上限取在线 CPU、进程 affinity 和 cgroup CPU 配额的最小值；内存取 MemAvailable 与 cgroup 剩余内存的最小值，预留 20%，按每个编译进程 4 GiB 估算。支持 cgroup v1/v2 及可见父层限制。探测正常时，并行度不超过 CPU 和内存预算，至少为 1。内存不可探测或预算异常时固定回退到 -j 8，并记录警告；已确认的低内存不是探测异常，仍按资源预算降低并行度。
+
+实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；这是保守估算，其他进程的内存波动和大规模链接仍可能造成 OOM。旧配置中的 build.jobs 需要删除。

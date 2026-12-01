@@ -8,7 +8,7 @@ workflow_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 # build 位于 graph-autofusion/build/，沿用 build.sh 的目录约定。
 build:
   llvm_build_dir: null  # LLVM/MLIR 根目录
-  lld_bin: null         # ld.lld 绝对路径；编译默认 -j 8
+  lld_bin: null         # ld.lld 绝对路径；编译并行度由远端 CPU/内存自动决定
 
 # 日常 Python 环境初始化与更新；稳定依赖由脚本提供。
 python_env:

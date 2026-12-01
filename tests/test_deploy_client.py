@@ -137,8 +137,10 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
             if restore_fails:raise ValueError('restore failed')
         return state
     monkeypatch.setattr(d.launcher,'control',control)
+    monkeypatch.setattr(execution.build_resources, 'detect', lambda: {'jobs': 3})
     def run(argv,**kwargs):
         if 'build.sh' in argv:
+            assert argv[argv.index('-j') + 1] == '3'
             events.append('build')
             (job/'packages/cann-graph-autofusion_test.run').write_text('package')
             for key in ('pyautofuse','adapter','codegen'):
@@ -156,6 +158,7 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     assert common.read(tmp_path/'registry.json')==d.runtime.deployment_reference(job/'result.json')
     report=common.read(job/'result.json')
     assert report['state']=='success'
+    assert report['build_resources'] == {'jobs': 3}
     assert report['client_coordination']['state']==('restore_failed' if restore_fails else 'restored')
     if restore_fails:
         with pytest.raises(common.WorkflowError,match='coordination did not complete'):
