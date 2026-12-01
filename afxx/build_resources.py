@@ -1,10 +1,10 @@
-"""Choose build parallelism from the executing host and its cgroup limits."""
+"""Choose build parallelism from effective CPUs, capped at 32."""
 import os
 from pathlib import Path
 import re
 
-GIB = 1024 ** 3
-MEMORY_PER_JOB = 4 * GIB
+MAX_JOBS = 32
+FALLBACK_JOBS = 8
 
 
 def read(path):
@@ -30,7 +30,7 @@ def cgroups(proc):
         kind = tail[0]
         if kind not in ("cgroup", "cgroup2"):
             continue
-        controllers = [""] if kind == "cgroup2" else [c for c in ("cpu", "memory") if c in tail[2].split(",")]
+        controllers = [""] if kind == "cgroup2" else [c for c in ("cpu",) if c in tail[2].split(",")]
         unescape = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), s)
         mount, mount_root = Path(unescape(fields[4])), Path(unescape(fields[3]))
         for controller in controllers:
@@ -54,46 +54,39 @@ def cgroups(proc):
 def detect(proc=Path("/proc")):
     proc = Path(proc)
     warnings = []
-    cpu = os.cpu_count() or 1
+    cpu = os.cpu_count()
+    if not isinstance(cpu, int) or cpu < 1:
+        warnings.append("CPU count unavailable")
+        cpu = None
     try:
-        cpu = min(cpu, len(os.sched_getaffinity(0)))
-    except (AttributeError, OSError):
-        pass
-    cpu = max(1, cpu)
-    available = None
-    for line in read(proc / "meminfo").splitlines():
-        if line.startswith("MemAvailable:"):
-            try:
-                available = max(0, int(line.split()[1]) * 1024)
-            except (ValueError, IndexError):
-                warnings.append("invalid MemAvailable")
-    quota_limits, memory_limits = [], []
+        affinity = len(os.sched_getaffinity(0))
+        if affinity < 1:
+            raise ValueError("empty CPU affinity")
+        cpu = min(cpu, affinity) if cpu is not None else affinity
+    except AttributeError:
+        pass  # Not available on every host; use the host count and quota.
+    except (OSError, ValueError) as error:
+        warnings.append("CPU affinity unavailable: " + str(error))
+    quota_limits = []
     for kind, controller, path in cgroups(proc):
         try:
             if kind == "cgroup2":
                 quota = read(path / "cpu.max").split()
-                if quota and quota[0] != "max":
-                    quota_limits.append(max(1, int(quota[0]) // int(quota[1])))
-                limit, usage = read(path / "memory.max"), read(path / "memory.current")
-            elif controller == "cpu":
-                quota = read(path / "cpu.cfs_quota_us")
-                if quota and int(quota) > 0:
-                    quota_limits.append(max(1, int(quota) // int(read(path / "cpu.cfs_period_us"))))
-                continue
+                if not quota or quota[0] == "max":
+                    continue
+                limit, period = map(int, quota)
             else:
-                limit, usage = read(path / "memory.limit_in_bytes"), read(path / "memory.usage_in_bytes")
-            if limit and limit != "max":
-                memory_limits.append(max(0, int(limit) - int(usage)))
-        except (ValueError, IndexError, ZeroDivisionError):
-            warnings.append("unreadable cgroup budget: " + str(path))
+                quota = read(path / "cpu.cfs_quota_us")
+                if not quota or int(quota) == -1:
+                    continue
+                limit = int(quota)
+                period = int(read(path / "cpu.cfs_period_us"))
+            if limit <= 0 or period <= 0:
+                raise ValueError("invalid CPU quota")
+            quota_limits.append(max(1, limit // period))
+        except (ValueError, IndexError):
+            warnings.append("unreadable CPU quota: " + str(path))
     if quota_limits:
-        cpu = min(cpu, *quota_limits)
-    if memory_limits:
-        available = min([available] + memory_limits) if available is not None else min(memory_limits)
-    if available is None:
-        warnings.append("available memory unknown; use 8 build jobs")
-    memory_jobs = max(1, available * 4 // 5 // MEMORY_PER_JOB) if available is not None else 1
-    jobs = 8 if warnings else min(cpu, memory_jobs)
-    return {"jobs": jobs, "cpu_limit": cpu, "available_memory_bytes": available,
-            "memory_per_job_bytes": MEMORY_PER_JOB, "memory_budget_percent": 80,
-            "warnings": warnings}
+        cpu = min([cpu] + quota_limits) if cpu is not None else min(quota_limits)
+    jobs = FALLBACK_JOBS if warnings else min(cpu, MAX_JOBS)
+    return {"jobs": jobs, "cpu_limit": cpu, "warnings": warnings}

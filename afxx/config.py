@@ -24,7 +24,7 @@ FIELDS = {
     "local": {"source_dir", "state_dir"},
     "remote": {"source_dir", "state_dir"},
     "runtime": {"install_root", "venv_dir"},
-    "build": {"enable_mlir", "llvm_build_dir", "lld_bin"},
+    "build": {"enable_mlir", "llvm_build_dir", "lld_bin", "jobs"},
     "sync": {"include_ignored_paths", "exclude_paths"},
     "replay": {
         "results_dir",
@@ -184,7 +184,7 @@ def normalize_config(raw):
             "install_root": under("Ascend") if root else None,
             "venv_dir": under("venv") if root else None,
         },
-        "build": {"enable_mlir": True, "llvm_build_dir": None, "lld_bin": None},
+        "build": {"enable_mlir": True, "llvm_build_dir": None, "lld_bin": None, "jobs": None},
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": under("workflow-results"),
@@ -388,6 +388,9 @@ def validate_config(c):
             "invalid fields: " + section,
         )
     workflow_common.require(type(c["build"]["enable_mlir"]) is bool, "build.enable_mlir must be boolean")
+    jobs = c["build"]["jobs"]
+    workflow_common.require(jobs is None or (type(jobs) is int and jobs > 0),
+                            "build.jobs must be a positive integer or null")
     for section, keys in FIELDS.items():
         for key in keys:
             if key.endswith(("_dir", "_root", "_bin", "_path")):

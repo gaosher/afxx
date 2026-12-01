@@ -47,7 +47,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | `remote.state_dir` | `<workflow_root>/workflow-state` |
 | `python_env.state_dir` | `<workflow_root>/workflow-env-state` |
 | `replay.results_dir` | `<workflow_root>/workflow-results` |
-| 编译并行度 | 远端按 CPU、容器配额和可用内存自动计算，不再配置 `build.jobs` |
+| 编译并行度 | `build.jobs` 配置正整数时直接使用；留空或省略时按远端有效 CPU 核数自动计算，最多 32，失败回退到 8 |
 | `replay.batch_timeout_seconds` / `dump` | 300 / false |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
@@ -207,9 +207,9 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 ### 自动编译并行度
 
-deploy 在远端启动 build.sh 前计算 -j：CPU 上限取在线 CPU、进程 affinity 和 cgroup CPU 配额的最小值；内存取 MemAvailable 与 cgroup 剩余内存的最小值，预留 20%，按每个编译进程 4 GiB 估算。支持 cgroup v1/v2 及可见父层限制。探测正常时，并行度不超过 CPU 和内存预算，至少为 1。内存不可探测或预算异常时固定回退到 -j 8，并记录警告；已确认的低内存不是探测异常，仍按资源预算降低并行度。
+`build.jobs` 配置为正整数时，deploy 直接使用指定的 -j，不进行资源探测，也不应用自适应的 32 上限；原有配置可继续使用。留空（null）或省略时，deploy 在远端启动 build.sh 前计算 -j：有效 CPU 核数取主机逻辑 CPU 数、进程 affinity 和 cgroup CPU 配额的最小值，最终并行度为 min(有效 CPU 核数, 32)，至少为 1。支持 cgroup v1/v2 及可见父层限制。CPU 探测异常时固定回退到 -j 8，并记录警告。不再读取内存预算或按每个进程 4 GiB 限制并行度。
 
-实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；这是保守估算，其他进程的内存波动和大规模链接仍可能造成 OOM。旧配置中的 build.jobs 需要删除。
+实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；并行度不受内存限制。显式配置时 build_resources.source 为 config；0、负数、布尔值、字符串和小数会被拒绝。
 
 ### 交互式创建配置
 

@@ -40,6 +40,7 @@ def cfg(tmp_path):
         },
         "build": {
             "enable_mlir": True,
+            "jobs": None,
             "llvm_build_dir": str(tmp_path / "llvm"),
             "lld_bin": str(tmp_path / "llvm/bin/ld.lld"),
         },
@@ -83,6 +84,7 @@ def test_config_rejects_unknown_null_overlap_and_bad_budget(cfg, tmp_path):
         ("build", "jobs", -1),
         ("build", "jobs", True),
         ("build", "jobs", 1.5),
+        ("build", "jobs", "32"),
         ("build", "lld_bin", None),
         ("local", "state_dir", cfg["local"]["source_dir"]),
         ("replay", "devices", ["npu:0", "npu:0"]),
@@ -98,13 +100,15 @@ def test_config_rejects_unknown_null_overlap_and_bad_budget(cfg, tmp_path):
         workflow_config.config(p)
 
 
-@pytest.mark.parametrize("jobs", [1, 40])
-def test_config_rejects_removed_build_parallelism(cfg, tmp_path, jobs):
+@pytest.mark.parametrize("jobs", [None, 1, 32, 40])
+def test_config_accepts_optional_build_parallelism(cfg, tmp_path, jobs):
     cfg["build"]["jobs"] = jobs
     p = tmp_path / "config.yaml"
     workflow_common.write(p, cfg)
-    with pytest.raises(ValueError, match="jobs"):
-        workflow_config.config(p)
+    assert workflow_config.config(p)["build"]["jobs"] == jobs
+    del cfg["build"]["jobs"]
+    workflow_common.write(p, cfg)
+    assert workflow_config.config(p)["build"]["jobs"] is None
 
 
 def test_snapshot_includes_dirty_new_and_deletion_excludes_private(cfg, tmp_path):
@@ -728,7 +732,7 @@ def test_minimal_config_resolves_paths_without_cwd(cfg, tmp_path, monkeypatch):
     assert c["remote"]["state_dir"] == "/fixture/workspace/workflow-state"
     assert c["replay"]["results_dir"] == "/fixture/workspace/workflow-results"
     assert "devices" not in c["replay"] and "workers" not in c["replay"]
-    assert "jobs" not in c["build"]
+    assert c["build"]["jobs"] is None
     assert "debugger_module" not in c["runtime"]
     assert "state_dir" not in raw["local"]
 

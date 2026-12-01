@@ -106,9 +106,10 @@ def test_disabled_does_not_touch_client(cfg,setup,monkeypatch):
     with d.coordinate(cfg,job) as coordination: assert coordination is None
 
 
+@pytest.mark.parametrize('configured_jobs', [None, 48])
 @pytest.mark.parametrize('mlir', [False, True])
 @pytest.mark.parametrize('restore_fails', [False, True])
-def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails, mlir):
+def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails, mlir, configured_jobs):
     from afxx import execution
     job=tmp_path/'job'
     job.mkdir()
@@ -139,10 +140,14 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
         return state
     monkeypatch.setattr(d.launcher,'control',control)
     cfg['build']['enable_mlir'] = mlir
-    monkeypatch.setattr(execution.build_resources, 'detect', lambda: {'jobs': 3})
+    cfg['build']['jobs'] = configured_jobs
+    def detect():
+        assert configured_jobs is None, 'explicit jobs must bypass detection'
+        return {'jobs': 3}
+    monkeypatch.setattr(execution.build_resources, 'detect', detect)
     def run(argv,**kwargs):
         if 'build.sh' in argv:
-            assert argv[argv.index('-j') + 1] == '3'
+            assert argv[argv.index('-j') + 1] == str(configured_jobs or 3)
             assert ('--enable-mlir' in argv) is mlir
             events.append('build')
             (job/'packages/cann-graph-autofusion_test.run').write_text('package')
@@ -161,7 +166,9 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     assert common.read(tmp_path/'registry.json')==d.runtime.deployment_reference(job/'result.json')
     report=common.read(job/'result.json')
     assert report['state']=='success'
-    assert report['build_resources'] == {'jobs': 3}
+    assert report['build_resources']['jobs'] == (configured_jobs or 3)
+    if configured_jobs is not None:
+        assert report['build_resources']['source'] == 'config'
     assert report['client_coordination']['state']==('restore_failed' if restore_fails else 'restored')
     if restore_fails:
         with pytest.raises(common.WorkflowError,match='coordination did not complete'):

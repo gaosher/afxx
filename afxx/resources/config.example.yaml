@@ -9,7 +9,8 @@ workflow_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 build:
   enable_mlir: true    # false 时不要求 LLVM/LLD，deploy 不启用 MLIR
   llvm_build_dir: null  # LLVM/MLIR 根目录
-  lld_bin: null         # ld.lld 绝对路径；编译并行度由远端 CPU/内存自动决定
+  lld_bin: null         # ld.lld 绝对路径
+  jobs: null           # 正整数：使用指定并行度；留空或省略：远端自适应
 
 # 日常 Python 环境初始化与更新；稳定依赖由脚本提供。
 python_env:

@@ -39,7 +39,9 @@ def deploy(c, job):
         (build_dir / ".workflow-environment.json").unlink(missing_ok=True)
         output = job / "packages"
         output.mkdir()
-        resources = build_resources.detect()
+        configured_jobs = c["build"].get("jobs")
+        resources = (build_resources.detect() if configured_jobs is None else
+                     {"jobs": configured_jobs, "source": "config", "warnings": []})
         workflow_common.phase(job, "build", build_resources=resources)
         print("[build] " + json.dumps(resources, ensure_ascii=False), flush=True)
         workflow_common.run(

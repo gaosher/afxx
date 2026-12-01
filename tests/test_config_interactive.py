@@ -66,7 +66,7 @@ def test_existing_config_checked_before_prompt_and_no_mlir_conflict(tmp_path, mo
 
 
 def test_disabled_mlir_clears_inherited_toolchain(cfg, monkeypatch):
-    cfg['build'] = {'enable_mlir': False, 'llvm_build_dir': None, 'lld_bin': None}
+    cfg['build'] = {'enable_mlir': False, 'llvm_build_dir': None, 'lld_bin': None, 'jobs': None}
     config.validate_config(cfg)
     monkeypatch.setattr(common, 'capture', lambda *a, **k: json.dumps({
         'LLVM_BUILD_DIR': '/old/llvm', 'LLD_BIN': '/old/lld'}))
