@@ -227,3 +227,7 @@ afxx config init --non-interactive --source /absolute/path/graph-autofusion \
 ```
 
 `--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；参数填齐并通过配置校验后返回 ready=true。ready 仅表示本地配置完整，不代表远端依赖或平台凭据已就绪。
+
+### 部署源码覆盖
+
+`local.source_dir` 保留为默认源码目录。`afxx deploy --source /absolute/path/to/worktree` 优先使用指定目录，仅覆盖本次部署并记录进冻结配置，不回写用户配置。MCP 对应 `afxx_deploy(source=...)`；worktree 无需复制配置文件。

@@ -323,9 +323,12 @@ def normalize_config(raw):
     return c
 
 
-def config(path, scope="full"):
+def config(path, scope="full", source=None):
     if scope == "full":
-        return validate_config(normalize_config(read_config(path)))
+        raw = read_config(path)
+        if source is not None:
+            raw.setdefault("local", {})["source_dir"] = _source(source)
+        return validate_config(normalize_config(raw))
     # History needs only the local index, even if the current config was removed.
     raw = read_config(path) if Path(path).exists() or scope != "history" else {}
     workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")

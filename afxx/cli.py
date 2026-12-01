@@ -179,6 +179,8 @@ def parse_arguments():
             parent = groups[group]
         cmd = parent.add_parser(leaf, help=descriptions[name], description=descriptions[name], allow_abbrev=False)
         cmd.set_defaults(command=name)
+        if name == "deploy":
+            cmd.add_argument("--source", help="本次部署的源码目录，默认 local.source_dir；不回写配置")
         cmd.add_argument(
             "--config",
             default=workflow_config.default_config_path(),
@@ -397,7 +399,10 @@ def main():
             scope = "platform"
         elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
             scope = "history"
-        c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
+        if args.command == "deploy" and args.source is not None:
+            c = workflow_config.config(args.config, "full", args.source)
+        else:
+            c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
     except workflow_common.WorkflowError:
         raise
     except FileNotFoundError as error:

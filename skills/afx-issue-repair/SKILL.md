@@ -13,7 +13,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 - AFXX 在本地调用，NPU 作为执行资源。使用已配置的 `afxx`，或对应的结构化 MCP 工具；只有缺少对应工具时才用 `afxx_run`，不熟悉参数先查 `afxx_help`；不要重写同步、编包、安装或客户端复测循环。
 - 开始时查 `afxx help` 及本次需要的子命令帮助，以已安装版本为准。环境命令可能分组为 `env init/update/check`；所有命令默认读取 `~/.config/afxx/config.yaml`，用户指定配置时使用该路径；不能因复现需要就擅自替换既有环境。
-- 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、workflow_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。领取阶段示例使用默认配置；用户指定其他配置时追加 `--config <绝对路径>`。创建 worktree 任务配置后，按第 2 步切换，后续示例显式携带该配置（MCP 传 `config`）。
+- 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、workflow_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。示例使用默认配置。worktree 只通过 deploy 的 `--source` 选择源码，不复制配置；用户指定非默认环境配置时，CLI 追加 `--config <绝对路径>`，MCP 传 `config`。
 - 从配置定位 `local.source_dir`，在目标源码仓库读取 AGENTS.md，遵循其开发、测试、构建和提交要求。先记录原有修改，不覆盖或提交用户无关改动。
 ### 授权与凭据
 
@@ -53,17 +53,17 @@ afxx issue preview --issue-id <issue-id>
 
 原始基线优先使用 graph-autofusion 的 `upstream/master`。确认 upstream 指向目标上游仓库，获取最新 master 并记录解析后的确切 commit SHA；本轮复现和修复固定使用这个 SHA，不随上游移动而改变基线。
 
-在该 SHA 上建立干净的独立 worktree，任务配置的 local.source_dir 指向它；首次复现前执行下面的“deploy 主线基线 → 等待成功 → replay 复现”。修复分支从同一基线继续；已有基线部署只有满足下述全部条件才可复用。
+在该 SHA 上建立干净的独立 worktree，部署时用 `--source` 指向它；首次复现前执行下面的“deploy 主线基线 → 等待成功 → replay 复现”。修复分支从同一基线继续；已有基线部署只有满足下述全部条件才可复用。
 
 创建 worktree 前记录原本地工作区的绝对路径、分支和 HEAD，作为第 7 步交付目标；不要把临时 worktree 当作原工作区。保留原工作区及配置，不通过 reset、清理或切分支覆盖用户已有修改。若用户指定其他修复分支，单独记录其与基线的差异，不把它冒充上游原始基线。upstream/master 不存在或获取失败时明确报告，不能静默替换为 origin/master、缓存引用或当前工作区。
 
-使用 worktree 时，复制配置并仅将 `local.source_dir` 改为 worktree 绝对路径，不覆盖默认配置。从此步开始，所有后续操作（包括 status、issue 查询和 verify）必须带 `--config "$TASK_CONFIG"`，MCP 显式传同一路径；仅 cd 到 worktree 不会切换配置。deploy 前核对源码路径，无需 env update。
+使用 worktree 时，每轮 deploy 都显式传 `--source "$WORKTREE"`；MCP 使用 `afxx_deploy(source=<worktree绝对路径>, ...)`。省略时使用配置中的 `local.source_dir`。覆盖仅对本次部署生效并写入冻结配置，不改默认配置，无需 env update；仅 cd 到 worktree 不会切换部署源码。
 
 ```bash
-TASK_CONFIG="/absolute/path/to/task-config.yaml"
+WORKTREE="/absolute/path/to/repair-worktree"
 ```
 
-以下示例按 worktree 任务配置编写；未创建任务配置且使用默认配置时，省略 `--config "$TASK_CONFIG"`。
+以下示例使用默认环境配置。用户指定非默认配置时，继续传该配置，不为 worktree 另建副本。status、show、wait 和 evidence 从本地索引及冻结配置定位已有任务；自定义 local.state_dir 时仍需提供包含该路径的配置。replay、verify、client 使用选定的当前环境配置，不传源码位置。
 
 基线和候选复现均使用 `replay --dump`，通过 `afx fuzz replay` 复用现有队列。复跑结果统一上传。读取 [复现证据清单](references/replay-evidence.md)，仅把明确路径关联的 dump 当作本轮证据；不自动重启 client 开启全局 dump。
 
@@ -72,7 +72,7 @@ TASK_CONFIG="/absolute/path/to/task-config.yaml"
 修改源码前，先部署上述主线 worktree。deploy 会同步未提交修改，提交前必须确认 worktree 干净，不包含会被同步的额外源码文件。基线与每轮候选 deploy 前均执行[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)，确认允许协调目标客户端；由 deploy 在包准备好之后停止并恢复，不能只在候选部署时处理。
 
 ```bash
-afxx deploy --config "$TASK_CONFIG" --coordinate-client --detach --request-id <修复流程ID>
+afxx deploy --source "$WORKTREE" --coordinate-client --detach --request-id <修复流程ID>
 ```
 
 记录返回的 `request_id/run` 为基线部署记录，并保存对应的主线 SHA。按第 4 步使用 deploy wait 等待该轮成功后再复跑。这个步骤仅部署，不提交平台 verify。
@@ -88,7 +88,7 @@ afxx deploy --config "$TASK_CONFIG" --coordinate-client --detach --request-id <�
 ### 2.2 等待基线部署成功
 
 ```bash
-afxx deploy show --config "$TASK_CONFIG" --request-id <修复流程ID> --run <基线run>
+afxx deploy show --request-id <修复流程ID> --run <基线run>
 ```
 
 只有 `state=success` 才进入复现，并按部署前记录恢复需要的客户端会话、核对实际 worker 使用的 AF 身份。queued/running 或提交响应的 ok=true 不代表部署完成；failed/unknown 时按客户端协调说明处理恢复，不继续 replay，也不能宣称已复现。
@@ -98,8 +98,8 @@ afxx deploy show --config "$TASK_CONFIG" --request-id <修复流程ID> --run <�
 对 nnsmith seed，使用本次修复的流程 request_id。replay 复用现有队列；先确认需要的基线已安装，不能以提交进程的环境替代 worker 身份：
 
 ```bash
-afxx replay --config "$TASK_CONFIG" --dump --seed <原始seed> --request-id <流程request-id>
-afxx replay show --config "$TASK_CONFIG" --request-id <流程request-id> --run <run>
+afxx replay --dump --seed <原始seed> --request-id <流程request-id>
+afxx replay show --request-id <流程request-id> --run <run>
 ```
 
 记录 replay 返回的 request_id/run，所有修复轮次复用同一流程 request_id；每次调用都会执行，不需要 --new-run。用 replay list 查看历史、replay show --run N 查看指定一次、replay compare --runs N M 对比。
@@ -111,8 +111,8 @@ MCP 的 afxx_replay 直接返回 request_id/run，通过 afxx_run 调用上述�
 用 replay show 查询指定 run 直到终态并取得 evidence_path，再按 [复现证据清单](references/replay-evidence.md) 读取本地报告及日志；dump 使用下面的 evidence 命令按需读取远端文件。缺失证据注明原因；保持原 seed、输入和精度语义。
 
 ```bash
-afxx evidence list --config "$TASK_CONFIG" --request-id <流程request-id> --run <run>
-afxx evidence read --config "$TASK_CONFIG" --request-id <流程request-id> --run <run> \
+afxx evidence list --request-id <流程request-id> --run <run>
+afxx evidence read --request-id <流程request-id> --run <run> \
   --path <list返回的远端文件路径> --offset 0 --limit 8192
 ```
 
@@ -122,7 +122,7 @@ afxx evidence read --config "$TASK_CONFIG" --request-id <流程request-id> --run
 
 ## 3. 实施修改
 
-代码修改仅限本次 graph-autofusion 仓库或其修复 worktree，包括必要测试和文档。不得为完成该 issue 修改 AFXX、AFX、torch_npu、CANN/已安装 site-packages 或其他仓库源码；问题落在仓外时记录证据和遗留问题，不越界修复。正常的任务配置、构建、安装、复跑及证据/总结输出仍按已有授权执行。
+代码修改仅限本次 graph-autofusion 仓库或其修复 worktree，包括必要测试和文档。不得为完成该 issue 修改 AFXX、AFX、torch_npu、CANN/已安装 site-packages 或其他仓库源码；问题落在仓外时记录证据和遗留问题，不越界修复。正常的环境配置、构建、安装、复跑及证据/总结输出仍按已有授权执行。
 
 ### 本次修复的停止条件
 
@@ -139,8 +139,8 @@ afxx evidence read --config "$TASK_CONFIG" --request-id <流程request-id> --run
 每轮部署使用 `--coordinate-client`，执行前阅读[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)。由远端 worker 在编包完成后停止客户端、安装并恢复；agent 不再拆开执行 stop/deploy/start。
 
 ```bash
-afxx deploy --config "$TASK_CONFIG" --coordinate-client --detach --request-id <修复流程ID>
-afxx deploy wait --config "$TASK_CONFIG" --request-id <修复流程ID> --run <候选run>
+afxx deploy --source "$WORKTREE" --coordinate-client --detach --request-id <修复流程ID>
+afxx deploy wait --request-id <修复流程ID> --run <候选run>
 ```
 
 部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy show，保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay show 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
@@ -154,7 +154,7 @@ afxx deploy wait --config "$TASK_CONFIG" --request-id <修复流程ID> --run <�
 恢复为 idle 或原本 stopped 时，不把它当作测试已启动；按本次测试授权启动。否则，存在唯一存活 client 时重启其实际 home；没有存活 client 时使用 client start，多个存活 client 报错时停止流程，不自行挑选或强杀：
 
 ```bash
-afxx client restart --config "$TASK_CONFIG" --timeout 300
+afxx client restart --timeout 300
 ```
 
 复用已核验且仍 running 的部署恢复结果，或本次 restart/start 返回 `ok=true` 且 `data.daemon_running=true` 后，才提交下面的 verify。start/restart 默认只启动 daemon，idle 不代表失败，不得为满足 running 状态额外启动 fuzz。失败或超时时先用 `client status` 检查并处理，不继续提交，不手工 kill 或新建 client。
@@ -164,7 +164,7 @@ afxx client restart --config "$TASK_CONFIG" --timeout 300
 同一候选的 verify 已提交或响应丢失时，先查询已有轮次或按原请求幂等重试，不为等待、轮询或提交重试再次重启，避免打断在途复测。
 
 ```bash
-afxx issue verify --config "$TASK_CONFIG" --issue-id <issue-id> --request-id <修复流程ID>
+afxx issue verify --issue-id <issue-id> --request-id <修复流程ID>
 ```
 
 verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保环境中唯一的 AFX client 启动，再向平台提交；已有 client 沿用 AFX 保存的凭据，首次创建时才使用 `platform.client_token_file`。
@@ -172,7 +172,7 @@ verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保
 保存返回的 verify round_no，`submitted` 只表示提交成功，daemon 在线也不证明平台已派发或本机已领取。平台复测派发问题当前待平台侧定位；排队、领取和执行结果分别取证，不通过启动额外 client、重复提交 verify 或修改 AFX 领取逻辑绕过。
 
 ```bash
-afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round-no <verify-round-no>
+afxx issue wait-for-verify --issue-id <issue-id> --round-no <verify-round-no>
 ```
 
 只启动一次 wait-for-verify，由客户端脚本每 120 秒检查验证及关联回归。CLI 持续阻塞，stderr 显示进度，stdout 退出时返回一次 JSON。MCP 调用 afxx_issue(action="wait-for-verify", issue_id=..., round_no=..., request_id=<等待操作ID>)，返回后台回执；不要在 agent 层逐次调用 verify-check。
@@ -206,7 +206,7 @@ afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round
 
 1. 核对将提交的源码与已验证部署一致；影响产物的代码若再次变化，重新部署验证。
 2. 遵循目标仓库规范，只提交 graph-autofusion 仓内本次修复和必要测试/文档，记录完整 SHA。按文件显式暂存，不使用 `git add .` 把总结或其他修改带入提交；summary.yaml 不暂存、不 commit。用户要求仅出补丁或不提交时遵循该要求。
-3. 读取并使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 生成可提交的 summary.yaml。交接 issue、源码仓库、基线与修复 commit、已有 IR/日志/测试证据位置、平台 verify/回归轮次、任务配置及输出路径 `<local.state_dir>/issues/<issue-id>/summary.yaml`。直接沿用已有任务上下文，不另建交接文件；本地路径用于取证，不进入总结正文。
+3. 读取并使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 生成可提交的 summary.yaml。交接 issue、源码仓库、基线与修复 commit、已有 IR/日志/测试证据位置、平台 verify/回归轮次、环境配置、worktree 路径及输出路径 `<local.state_dir>/issues/<issue-id>/summary.yaml`。直接沿用已有任务上下文，不另建交接文件；本地路径用于取证，不进入总结正文。
 4. 将修复交付到第 2 步记录的原本地工作区：
    - 核对原工作区与修复 worktree 属于同一 Git 仓库。共享提交对象，无需复制源码或 cherry-pick；从已验证的最终修复 SHA 创建新的交付分支，默认 `codex/<issue-id>-repair`，名称已占用时使用新名称，不覆盖已有分支。
    - 原工作区干净时，在原工作区执行 `git switch -c <新分支> <修复SHA>`。这使修复代码直接出现在原工作区，并保持已验证 SHA 不变；不向原分支 merge，也不重写修复提交。

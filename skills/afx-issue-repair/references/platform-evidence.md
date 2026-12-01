@@ -41,7 +41,7 @@ AFXX 的 verify 使用配置 venv/CANN 调用 AFX managed 接口，client 目录
 
 ## 部署期间的客户端协调
 
-主线基线和每轮候选部署都使用 `afxx deploy --coordinate-client`（带同一任务配置）。此参数授权协调目标安装的唯一 AFX 客户端；若仍有本轮平台 verify/回归未结束，先等待终态。其他共享任务不在本次协调范围内时，不直接使用该选项停止它们。
+主线基线和每轮候选部署都使用 `afxx deploy --source <worktree绝对路径> --coordinate-client`（沿用选定的环境配置）。此参数授权协调目标安装的唯一 AFX 客户端；若仍有本轮平台 verify/回归未结束，先等待终态。其他共享任务不在本次协调范围内时，不直接使用该选项停止它们。
 
 远端 worker 先同步、编包并校验包，再记录客户端状态、核对注册的 Python 属于 AFXX 配置的 venv、停止并等待退出，检查本次待替换 AF 库的占用，然后安装和验证。安装成功后恢复原 running/idle 状态；原 stopped 保持停止。
 
@@ -69,6 +69,6 @@ YAML 直接包含 kind、title、symptom、root_cause、solution，可用 fix_re
 
 需要本地领取记录、有效租约、knowledge 权限及平台 summarizing 状态。网络重试复用原文件和 request-key；内容或租约改变不能复用旧键。只有返回 status=resolved 和 knowledge_id 才报告平台归档完成。此命令会发布知识，而非保存待审草稿。
 
-生命周期统一调用 `afxx client status/start/stop/restart`（带同一任务配置），不自行拼 SSH。status 只查询，stop 排空并退出 daemon，restart 在停止完成后启动；PLATFORM_CLIENT_TIMEOUT 不代表已停止，PLATFORM_CLIENT_CONFLICT 表示存在其他 client，PLATFORM_CLIENT_MIGRATION_REQUIRED 表示旧身份迁移尚未明确。
+生命周期统一调用 `afxx client status/start/stop/restart`（沿用选定的环境配置），不自行拼 SSH。status 只查询，stop 排空并退出 daemon，restart 在停止完成后启动；PLATFORM_CLIENT_TIMEOUT 不代表已停止，PLATFORM_CLIENT_CONFLICT 表示存在其他 client，PLATFORM_CLIENT_MIGRATION_REQUIRED 表示旧身份迁移尚未明确。
 
 start/stop/restart 返回成功只证明生命周期操作完成，retest_readiness=not_checked；平台复测派发仍待定位。
