@@ -268,7 +268,7 @@ def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
         return {"runs": [{"id": "r", "state": "running"}]}
     monkeypatch.setattr(modern_cli, "run", run)
     monkeypatch.setattr(modern_cli, "_legacy", lambda argv: {"runs": [{"id": "r", "state": "running"}]})
-    request = dict(home=str(home), token_file=str(token), endpoint="https://example.test", devices=["npu:0"])
+    request = dict(home=str(home), token_file=str(token), endpoint="https://example.test", devices=["npu:0"], daemon_only=False)
     monkeypatch.setattr(sys, "argv", ["adapter", json.dumps(request)])
     for _ in range(2):
         exec(compile(MANAGED_START, "managed_adapter", "exec"), {"__name__": "__main__"})
@@ -351,3 +351,31 @@ def test_busy_daemon_error_contract(afx, tmp_path, monkeypatch):
         public_command(['daemon', 'stop', '--data-dir', str(tmp_path)])
     assert error.value.code == 'ValueError'
     assert str(error.value) == 'ValueError: finish active operations and tasks before stopping daemon'
+
+
+def test_default_client_start_uses_public_daemon_route(afx, tmp_path, monkeypatch, capsys):
+    import json
+    from autofusex.client import modern_cli, cli as management_cli
+    from afxx.afx import managed_client
+    home = tmp_path / "client"
+    token = tmp_path / "token"; token.write_text("test-token")
+    home.mkdir()
+    monkeypatch.setattr(managed_client, 'selected_client', lambda: None)
+    original = modern_cli.run
+    calls = []
+    def run(argv):
+        calls.append(argv)
+        assert argv[2] == 'init', 'default startup must not start a session'
+        return original(argv)
+    monkeypatch.setattr(modern_cli, 'run', run)
+    daemon_calls = []
+    def daemon(argv, **kwargs):
+        daemon_calls.append(argv)
+        print(json.dumps({'ok': True, 'data': {'pid': 123, 'runs': []}}))
+        return 0
+    monkeypatch.setattr(management_cli, 'main', daemon)
+    settings = dict(home=str(home), token_file=str(token), endpoint='https://example.test')
+    result = managed_client.execute(settings, modern_cli.run, managed_client.public_command)
+    assert result['daemon_running'] and result['state'] == 'idle'
+    assert any(argv[:2] == ['daemon', 'start'] for argv in daemon_calls)
+    assert json.loads((home/'client.json').read_text())['platform']['retest'] is True

@@ -204,11 +204,11 @@ def execute(settings, run, legacy):
     if action == 'stop':
         return view(None)
 
-    if settings.get('daemon_only'):
+    if settings.get('daemon_only', True):
         legacy(['daemon', 'start', '--data-dir', str(home)])
         result = view(status())
-        if result['state'] != 'idle':
-            raise ClientError('PLATFORM_CLIENT_START_FAILED', 'expected an idle daemon without an execution session')
+        if not result['daemon_running']:
+            raise ClientError('PLATFORM_CLIENT_START_FAILED', 'AFX daemon did not become available')
         return result
 
     session = run(prefix + ['start'])

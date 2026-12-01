@@ -41,6 +41,9 @@ class Daemon:
 
     def legacy(self, argv):
         self.calls.append('daemon-' + argv[1])
+        if argv[1] == 'start':
+            self.state = self.state or 'idle'
+            return {'started': True}
         if argv[1] == 'stop':
             assert self.state == 'idle'
             self.state = None
@@ -77,8 +80,9 @@ def test_stop_drains_then_stops_daemon_and_is_idempotent(client):
 def test_restart_drains_before_start_and_preserves_identity(client):
     d = Daemon('running')
     result = m.execute(dict(client, action='restart'), d.run, d.legacy)
-    assert d.calls.index('daemon-stop') < d.calls.index('start')
-    assert result['state'] == 'running' and result['machine_id'] == 'stable-identity'
+    assert d.calls.index('daemon-stop') < d.calls.index('daemon-start')
+    assert 'start' not in d.calls
+    assert result['state'] == 'idle' and result['machine_id'] == 'stable-identity'
 
 
 def test_restart_reuses_afx_configuration(client):
@@ -86,7 +90,7 @@ def test_restart_reuses_afx_configuration(client):
     before = (Path(client['home'])/'client.json').read_text()
     result = m.execute(dict(client, action='restart', devices=['npu:1'],
                             endpoint='https://different.test', token_file='/missing/token'), d.run, d.legacy)
-    assert result['state'] == 'running'
+    assert result['state'] == 'idle'
     assert (Path(client['home'])/'client.json').read_text() == before
     assert 'init' not in d.calls
 
@@ -365,3 +369,19 @@ def test_stop_retries_explicit_busy_daemon(client, prefix):
         return original(argv)
     assert m.execute(dict(client, action='stop'), d.run, legacy)['state'] == 'stopped'
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize('initial', [None, 'idle', 'running'])
+def test_default_start_does_not_submit_fuzz(client, initial):
+    d = Daemon(initial)
+    result = m.execute(dict(client, action='start'), d.run, d.legacy)
+    assert result['daemon_running']
+    assert result['state'] == ('running' if initial == 'running' else 'idle')
+    assert 'start' not in d.calls and 'stop' not in d.calls
+
+
+def test_explicit_session_restore_preserves_previous_behavior(client):
+    d = Daemon()
+    result = m.execute(dict(client, action='start', daemon_only=False), d.run, d.legacy)
+    assert result['state'] == 'running'
+    assert 'start' in d.calls

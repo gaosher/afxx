@@ -381,7 +381,7 @@ afxx client restart --config "$TASK_CONFIG" --timeout 300
 
 没有存活 client 时：status/stop 返回 stopped、daemon_running=false、home=null；restart 返回 PLATFORM_CLIENT_NOT_RUNNING。只有 start 使用 AFX 当前 data_home（AUTOFUSEX_HOME → active-home.json → 系统默认目录）启动。已有目录沿用 AFX 保存的身份、平台地址、设备和凭据，不与 workflow 配置比较。首次创建才使用 platform.client_token_file 等配置。
 
-status 不启动 daemon、不加载 CANN、不读取平台 token；运行会话不等于可以领取复测，retest_readiness 当前固定为 not_checked。stop 等待在途任务退出后关闭 daemon；restart 完成停止后使用当前配置的 Python/CANN 环境启动同一个 home。start 可能开启 fuzz；不删除身份、历史和平台记录。超时返回 PLATFORM_CLIENT_TIMEOUT，先查询状态，不强杀 worker。进程扫描不替代 AFX 的并发启动互斥管理。
+status 不启动 daemon、不加载 CANN、不读取平台 token；运行会话不等于可以领取复测，retest_readiness 当前固定为 not_checked。stop 等待在途任务退出后关闭 daemon；restart 完成停止后使用当前配置的 Python/CANN 环境启动同一个 home。start/restart 默认只启动 daemon，不主动开启 fuzz；不删除身份、历史和平台记录。超时返回 PLATFORM_CLIENT_TIMEOUT，先查询状态，不强杀 worker。进程扫描不替代 AFX 的并发启动互斥管理。
 
 --timeout 范围为 (0,3600] 秒，默认 300，控制等待期限；SSH、准备和单次 AFX 请求另有开销。中断本地命令不意味着远端已取消，先查询 status。MCP 使用同名 `client status/start/stop/restart`，参数与 CLI 一致。
 

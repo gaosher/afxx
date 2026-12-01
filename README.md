@@ -230,7 +230,7 @@ afxx client start
 
 有存活 client 时复用其实际 home；没有时由 AFX 解析当前 home（`AUTOFUSEX_HOME`、active-home 或默认目录）。已有目录沿用 AFX 保存的身份和配置，首次初始化才使用 AFXX 的平台凭据及设备配置。启动进程使用 AFXX 配置的 Python/CANN 环境。
 
-start 可能同时开启随机 fuzz，并非只启动复测监听。
+start/restart 默认只启动 AFX daemon，不主动创建 fuzz 会话。复测由 AFX 独立管理，是否启用遵循已有 AFX 配置及平台控制；daemon 在线不等于已确认可领取复测。已有 fuzz 会话不会因 start 被停止，restart 会停止原会话并仅重启 daemon。
 
 #### 3. 停止客户端：stop
 

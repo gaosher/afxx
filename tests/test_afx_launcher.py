@@ -29,6 +29,7 @@ def test_managed_start_uses_selected_environment(launch_env):
     assert argv[:2] == [l.runtime.python(c), "-c"]
     request = json.loads(argv[-1])
     assert request["token_file"] == "/tokens/client.token"
+    assert request["daemon_only"] is True
     assert "devices" not in request
     assert opts["env"]["VIRTUAL_ENV"] == c["runtime"]["venv_dir"]
     assert result["status"]["runs"][0]["state"] == "running"

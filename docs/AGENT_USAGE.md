@@ -107,7 +107,7 @@ verify 与 deploy 分离，在远端采集当前 AF 身份后提交 `/api/issues
 
 status/wait 以 verify 返回的 round_no 定位验证，跟踪同一候选包的下一轮 regress。只有相关轮次全部通过才返回 outcome=passed。wait 遇到失败和 invalid 均返回 PLATFORM_VERIFICATION_FAILED；等待超时可继续查同一轮次。查询保留历史轮次身份，不使用其他修复的结果。
 
-AFX >= 0.4.1 managed client 在 NPU 常驻。verify 前由官方 init/start/status 初始化、启动并确认执行会话运行，需配置 platform.client_token_file。start 会读取平台配置，可能开始 fuzz。AFXX 不自动 stop/restart；环境变化需要刷新进程时使用同一环境、同一 data-dir 的 afx restart。replay 不指定数据库，由 AFX 接入现有队列。部署、更新仍执行环境占用检查。
+AFX >= 0.4.1 managed client 在 NPU 常驻。首次初始化需配置 platform.client_token_file。AFXX client start/restart 默认调用官方 daemon start，不以启动 fuzz 会话作为复测前提；复测启用状态遵循 AFX 配置及平台控制。AFXX 不自动 stop/restart；环境变化需要刷新进程时使用同一环境、同一 data-dir 的 afx restart。replay 不指定数据库，由 AFX 接入现有队列。部署、更新仍执行环境占用检查。
 
 ## 错误处理
 

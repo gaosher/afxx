@@ -157,7 +157,7 @@ afxx deploy wait --config "$TASK_CONFIG" --request-id <修复流程ID> --run <�
 afxx client restart --config "$TASK_CONFIG" --timeout 300
 ```
 
-复用已核验且仍 running 的部署恢复结果，或本次 restart/start 返回 `ok=true` 且 `data.state=running` 后，才提交下面的 verify。失败或超时时先用 `client status` 检查并处理，不继续提交，不手工 kill 或新建 client。
+复用已核验且仍 running 的部署恢复结果，或本次 restart/start 返回 `ok=true` 且 `data.daemon_running=true` 后，才提交下面的 verify。start/restart 默认只启动 daemon，idle 不代表失败，不得为满足 running 状态额外启动 fuzz。失败或超时时先用 `client status` 检查并处理，不继续提交，不手工 kill 或新建 client。
 
 此重启是本修复流程的必要步骤，包含等待在途任务结束；已有完整修复流程授权时无需重复确认。重启可能按平台配置恢复 fuzz，但不代表复测领取或平台派发已经正常。
 
@@ -169,7 +169,7 @@ afxx issue verify --config "$TASK_CONFIG" --issue-id <issue-id> --request-id <�
 
 verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保环境中唯一的 AFX client 启动，再向平台提交；已有 client 沿用 AFX 保存的凭据，首次创建时才使用 `platform.client_token_file`。
 
-保存返回的 verify round_no，`submitted` 只表示提交成功，client/session running 也不证明平台已派发或本机已领取。平台复测派发问题当前待平台侧定位；排队、领取和执行结果分别取证，不通过启动额外 client、重复提交 verify 或修改 AFX 领取逻辑绕过。
+保存返回的 verify round_no，`submitted` 只表示提交成功，daemon 在线也不证明平台已派发或本机已领取。平台复测派发问题当前待平台侧定位；排队、领取和执行结果分别取证，不通过启动额外 client、重复提交 verify 或修改 AFX 领取逻辑绕过。
 
 ```bash
 afxx issue wait-for-verify --config "$TASK_CONFIG" --issue-id <issue-id> --round-no <verify-round-no>

@@ -322,7 +322,7 @@ def create_server(default_config=None):
         status returns directly (default timeout 30s), does not prove retest readiness,
         and rejects request_id. start/stop/restart require request_id and return a durable
         invocation receipt; query afxx_operation_status (default timeout 300s).
-        Start may start fuzz. Stop/restart drain work; timeout does not force-kill.
+        Start/restart launch only the daemon, not a new fuzz session. Stop/restart drain work; timeout does not force-kill.
         Restart reuses the same client and does not submit verify.
         """
         command = "client " + action

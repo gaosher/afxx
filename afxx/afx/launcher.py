@@ -35,7 +35,7 @@ def client_home(c):
         raise w.WorkflowError("PLATFORM_CLIENT_CONTROL_FAILED", "cannot resolve AFX client home using configured Python") from error
 
 
-def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=False, inspect=False, environment_override=None):
+def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=True, inspect=False, environment_override=None):
     """Control the one selected AFX home without replacing its identity."""
     w.require_code(action in ("status", "start", "stop", "restart"), "INVALID_ARGUMENT", "invalid client action")
     try:
