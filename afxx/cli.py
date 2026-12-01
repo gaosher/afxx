@@ -312,7 +312,14 @@ def parse_arguments():
     )
     template = config_commands.add_parser("init", help="生成带注释的配置模板", allow_abbrev=False)
     template.set_defaults(command="config-init")
-    template.add_argument("--source", required=True, help="local graph-autofusion repository")
+    template.add_argument("--source", help="local graph-autofusion repository")
+    template.add_argument("--environment", help="npussh NPU 环境名或 ID")
+    template.add_argument("--workflow-root", help="远端工作目录")
+    template.add_argument("--mlir", action=argparse.BooleanOptionalAction, default=None,
+                          help="启用 MLIR；--no-mlir 不要求 LLVM/LLD")
+    template.add_argument("--llvm-build-dir", help="远端 LLVM/MLIR 根目录")
+    template.add_argument("--lld-bin", help="远端 ld.lld 路径")
+    template.add_argument("--non-interactive", action="store_true", help="仅用参数生成配置，不询问缺失项")
     template.add_argument("--output", default=workflow_config.default_config_path(),
                           help="输出路径（默认 ~/.config/afxx/config.yaml；不覆盖已有文件）")
     skills_parser = commands.add_parser("skills", help="安装本地 agent skills", allow_abbrev=False)
@@ -369,7 +376,10 @@ def main():
         from afxx.integration import upgrade_mcp
         return upgrade_mcp()
     if args.command == "config-init":
-        return workflow_config.write_template(args.source, args.output)
+        return workflow_config.write_template(args.source, args.output,
+            environment=args.environment, workflow_root=args.workflow_root, mlir=args.mlir,
+            llvm_build_dir=args.llvm_build_dir, lld_bin=args.lld_bin,
+            interactive=sys.stdin.isatty() and not args.non_interactive)
     if args.issue_id is not None:
         platform.validate_issue_id(args.issue_id)
     if args.job is not None:

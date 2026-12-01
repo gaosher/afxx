@@ -24,7 +24,7 @@ FIELDS = {
     "local": {"source_dir", "state_dir"},
     "remote": {"source_dir", "state_dir"},
     "runtime": {"install_root", "venv_dir"},
-    "build": {"llvm_build_dir", "lld_bin"},
+    "build": {"enable_mlir", "llvm_build_dir", "lld_bin"},
     "sync": {"include_ignored_paths", "exclude_paths"},
     "replay": {
         "results_dir",
@@ -184,7 +184,7 @@ def normalize_config(raw):
             "install_root": under("Ascend") if root else None,
             "venv_dir": under("venv") if root else None,
         },
-        "build": {"llvm_build_dir": None, "lld_bin": None},
+        "build": {"enable_mlir": True, "llvm_build_dir": None, "lld_bin": None},
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": under("workflow-results"),
@@ -345,10 +345,13 @@ def validate_config(c):
             isinstance(c[section], dict) and set(c[section]) == keys,
             "invalid fields: " + section,
         )
+    workflow_common.require(type(c["build"]["enable_mlir"]) is bool, "build.enable_mlir must be boolean")
     for section, keys in FIELDS.items():
         for key in keys:
             if key.endswith(("_dir", "_root", "_bin", "_path")):
                 value = c[section][key]
+                if section == "build" and not c["build"]["enable_mlir"] and value is None:
+                    continue
                 workflow_common.require(
                     isinstance(value, str)
                     and value.startswith("/")
@@ -403,6 +406,8 @@ def validate_config(c):
             "remote paths overlap source: " + value,
         )
     for key in ("llvm_build_dir", "lld_bin"):
+        if c["build"][key] is None:
+            continue
         workflow_common.require(
             not workflow_common.inside(Path(c["build"][key]), source),
             "toolchain lies within synchronized source",
@@ -449,18 +454,101 @@ def default_config_path():
 
 
 
-def write_template(source, output):
-    """Create an annotated template without overwriting existing settings."""
-    from importlib.resources import files
-    import json
+def _prompt(label, default=None, validate=None):
+    while True:
+        suffix = f" [{default}]" if default is not None else ""
+        print(label + suffix + ": ", end="", file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise ValueError("配置输入已结束，未写入文件")
+        value = line.strip() or default
+        try:
+            if value is None:
+                raise ValueError("此项必填")
+            return validate(value) if validate else value
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
 
-    source = Path(source).expanduser().resolve()
+
+def _source(value):
+    source = Path(value).expanduser().resolve()
     if not source.is_dir():
         raise ValueError(f"source directory does not exist: {source}")
-    text = files("afxx").joinpath("resources/config.example.yaml").read_text(encoding="utf-8")
-    text = text.replace("source_dir: null", "source_dir: " + json.dumps(str(source), ensure_ascii=False), 1)
+    return str(source)
+
+
+def _remote_path(value):
+    if not re.fullmatch(r"/[A-Za-z0-9_./+\-]+", value) or ".." in Path(value).parts or len(Path(value).parts) <= 2:
+        raise ValueError("请填写远端绝对路径，不含空格或 ..")
+    return value
+
+
+def _environment(value):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+        raise ValueError("环境名仅支持字母、数字、下划线、点和连字符")
+    return value
+
+
+def _yes_no(value):
+    if value.lower() in ("y", "yes"):
+        return True
+    if value.lower() in ("n", "no"):
+        return False
+    raise ValueError("请输入 y 或 n")
+
+
+def write_template(source, output, *, environment=None, workflow_root=None,
+                   mlir=None, llvm_build_dir=None, lld_bin=None, interactive=False):
+    """Create an annotated configuration; terminal callers may fill required fields."""
+    from importlib.resources import files
+
     output = Path(output).expanduser().resolve()
+    if output.exists():
+        raise FileExistsError(f"配置已存在，不覆盖：{output}")
+    if source is None:
+        if not interactive:
+            raise ValueError("非交互模式需要 --source；在终端运行 afxx config init 可逐项填写")
+        source = _prompt("本地 graph-autofusion 源码目录", validate=_source)
+    source = _source(source)
+    if interactive:
+        if environment is None:
+            environment = _prompt("NPU 环境名或 ID（npussh list）", validate=_environment)
+        if workflow_root is None:
+            workflow_root = _prompt("远端 workflow_root", "/mnt/workspace/afxx-workspace", _remote_path)
+        if mlir is None:
+            mlir = _prompt("是否启用 MLIR 构建并添加 LLVM/LLD 配置？(y/n)", "y", _yes_no)
+        if mlir:
+            if llvm_build_dir is None:
+                llvm_build_dir = _prompt("远端 LLVM/MLIR 根目录", validate=_remote_path)
+            if lld_bin is None:
+                lld_bin = _prompt("远端 ld.lld 绝对路径", validate=_remote_path)
+    mlir = True if mlir is None else mlir
+    if not mlir and (llvm_build_dir is not None or lld_bin is not None):
+        raise ValueError("--no-mlir 不能同时指定 LLVM/LLD 路径")
+    if environment is not None:
+        environment = _environment(environment)
+    for value in (workflow_root, llvm_build_dir, lld_bin):
+        if value is not None:
+            _remote_path(value)
+    text = files("afxx").joinpath("resources/config.example.yaml").read_text(encoding="utf-8")
+    text = text.replace("source_dir: null", "source_dir: " + json.dumps(source, ensure_ascii=False), 1)
+    if environment is not None:
+        text = text.replace('environment: "DevEnv_**"', "environment: " + json.dumps(environment), 1)
+    if workflow_root is not None:
+        text = text.replace('workflow_root: "/path/to/afxx"', "workflow_root: " + json.dumps(workflow_root), 1)
+    if mlir:
+        for key, value in (("llvm_build_dir", llvm_build_dir), ("lld_bin", lld_bin)):
+            if value is not None:
+                text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
+    else:
+        text = text.replace("enable_mlir: true", "enable_mlir: false", 1)
+        text = "".join(line for line in text.splitlines(keepends=True)
+                       if not line.lstrip().startswith(("llvm_build_dir:", "lld_bin:")))
+    ready = environment is not None and workflow_root is not None and (not mlir or (llvm_build_dir is not None and lld_bin is not None))
+    if ready:
+        import yaml
+        validate_config(normalize_config(yaml.safe_load(text)))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         stream.write(text)
-    return {"config": str(output), "source_dir": str(source)}
+    return {"config": str(output), "source_dir": source, "ready": ready}

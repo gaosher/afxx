@@ -31,7 +31,7 @@ npussh login
 npussh list
 
 # 创建配置文件，默认位置 ~/.config/afxx/config.yaml
-afxx config init --source /absolute/path/graph-autofusion
+afxx config init
 
 # doctor 检查配置、本地依赖和登录状态
 afxx doctor
@@ -39,7 +39,7 @@ afxx doctor
 
 编辑 `~/.config/afxx/config.yaml`，确认以下配置：
 
-- **远端环境**：NPU 环境名称、工作目录 `workflow_root`，以及编译使用的 LLVM/LLD 路径。
+- **远端环境**：NPU 环境名称、工作目录 `workflow_root`，以及启用 MLIR 时使用的 LLVM/LLD 路径。
 - **软件版本**：确认 Python、torch、torch_npu、AFX 和 CANN 的配置；其余字段通常保留默认值。远端目录默认放在 `workflow_root` 下，也可指定已有 CANN 目录。
 
 如需领取 issue、上传结果或提交验证，还需配置 **AFX 平台地址和 token**。交互执行 `env init` 时会引导准备 token；非交互式运行需先准备好本地 token 文件。
@@ -47,6 +47,8 @@ afxx doctor
 完整字段说明见[配置说明](docs/CONFIGURATION.md)，默认值见[YAML 模板](afxx/resources/config.example.yaml)。
 
 > `config init` 不覆盖已有文件。
+
+终端中会依次询问源码目录、NPU 环境名、workflow_root 和是否启用 MLIR；启用后再填写远端 LLVM/LLD 路径。已有参数不会重复询问，提示走 stderr，结果 JSON 走 stdout。关闭 MLIR 时 deploy 不传 --enable-mlir。非交互参数和默认模板行为见[配置说明](docs/CONFIGURATION.md#交互式创建配置)。
 
 ### 2. 初始化环境
 

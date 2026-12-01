@@ -55,7 +55,7 @@ def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, f
     (fake / 'afx/__main__.py').write_text("import json; print(json.dumps({'data':{'environment':{'cann_version':'9.3','pyautofuse_sha256':'a'*64}}}))")
     (cann / 'set_env.sh').write_text('export PYTHONPATH=' + shlex.quote(str(fake)) + '\n')
     c = {'connection': {'environment': 'test'}, 'runtime': {'venv_dir': str(venv), 'install_root': str(cann.parent)},
-         'build': {'llvm_build_dir': '/tmp', 'lld_bin': '/usr/bin/ld'}}
+         'build': {'enable_mlir': True, 'llvm_build_dir': '/tmp', 'lld_bin': '/usr/bin/ld'}}
     popen = subprocess.Popen
     def local(argv, **kw):
         assert argv[0] == 'npussh' and len(argv[2]) < 8192

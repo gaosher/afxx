@@ -613,3 +613,7 @@ MCP afxx_case_execution 使用同名 section、offset、limit 参数。offset/li
 section 与 full 互斥；offset/limit 必须与 section 一起使用。分页在 AFXX 展示层完成，平台仍返回完整执行记录，不减少 HTTP 传输量。平台自身 log_missing/log_truncated 继续保留。
 
 进度、计数与成功确认使用摘要；逐条任务使用 issue tasks。operation status 用于状态、错误和后续查询标识，具体诊断转到相应任务或执行查询。仅跨 section 核对且分项不足时使用 --full/full=True。
+
+### config init 交互与参数
+
+终端运行 config init 自动询问缺失的必需项；脚本或 MCP 不弹提示。支持 --source、--environment、--workflow-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 强制禁用询问。关闭 MLIR 后工具链路径不再必填，实际 deploy 同步关闭 MLIR 构建。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。

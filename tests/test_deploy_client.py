@@ -106,8 +106,9 @@ def test_disabled_does_not_touch_client(cfg,setup,monkeypatch):
     with d.coordinate(cfg,job) as coordination: assert coordination is None
 
 
+@pytest.mark.parametrize('mlir', [False, True])
 @pytest.mark.parametrize('restore_fails', [False, True])
-def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails):
+def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails, mlir):
     from afxx import execution
     job=tmp_path/'job'
     job.mkdir()
@@ -137,10 +138,12 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
             if restore_fails:raise ValueError('restore failed')
         return state
     monkeypatch.setattr(d.launcher,'control',control)
+    cfg['build']['enable_mlir'] = mlir
     monkeypatch.setattr(execution.build_resources, 'detect', lambda: {'jobs': 3})
     def run(argv,**kwargs):
         if 'build.sh' in argv:
             assert argv[argv.index('-j') + 1] == '3'
+            assert ('--enable-mlir' in argv) is mlir
             events.append('build')
             (job/'packages/cann-graph-autofusion_test.run').write_text('package')
             for key in ('pyautofuse','adapter','codegen'):

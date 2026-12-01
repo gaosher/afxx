@@ -8,7 +8,7 @@
 afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afxx/config.yaml
 ```
 
-`config init` 自动填写 `local.source_dir`，保留模板注释并拒绝覆盖已有文件。填写 `connection.environment`、`workflow_root`、`build.llvm_build_dir` 和 `build.lld_bin`；根据需要修改 Python/CANN 选项。私人配置不要纳入版本控制。
+`config init` 在终端中交互填写源码目录、NPU 环境名和工作目录；选择启用 MLIR 时再填写 LLVM/LLD。保留模板注释并拒绝覆盖已有文件，根据需要修改 Python/CANN 选项。私人配置不要纳入版本控制。
 
 所有命令（包括 env init/update）默认读取 `~/.config/afxx/config.yaml`，仅显式 `--config` 覆盖。不读取 AFXX_CONFIG、XDG_CONFIG_HOME 或工作目录配置。`config init --source <源码目录>` 在默认位置生成配置；`--output` 可指定其他位置，已有文件不会覆盖。
 
@@ -203,3 +203,20 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 deploy 在远端启动 build.sh 前计算 -j：CPU 上限取在线 CPU、进程 affinity 和 cgroup CPU 配额的最小值；内存取 MemAvailable 与 cgroup 剩余内存的最小值，预留 20%，按每个编译进程 4 GiB 估算。支持 cgroup v1/v2 及可见父层限制。探测正常时，并行度不超过 CPU 和内存预算，至少为 1。内存不可探测或预算异常时固定回退到 -j 8，并记录警告；已确认的低内存不是探测异常，仍按资源预算降低并行度。
 
 实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；这是保守估算，其他进程的内存波动和大规模链接仍可能造成 OOM。旧配置中的 build.jobs 需要删除。
+
+### 交互式创建配置
+
+终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、workflow_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。旧配置未填写 enable_mlir 时默认 true。
+
+已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查，不连接 NPU。Python/CANN/平台沿用模板默认值，按需编辑；平台 token 仍由 env init 复用或隐藏输入。
+
+脚本/MCP 不交互，完整配置可直接生成：
+
+```bash
+afxx config init --non-interactive --source /absolute/path/graph-autofusion \
+  --environment DevEnv_example --workflow-root /mnt/workspace/afxx-workspace \
+  --mlir --llvm-build-dir /mnt/workspace/llvm --lld-bin /usr/bin/ld.lld-14
+# 非 MLIR 构建使用 --no-mlir，省略两个工具链参数。
+```
+
+`--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；参数填齐并通过配置校验后返回 ready=true。ready 仅表示本地配置完整，不代表远端依赖或平台凭据已就绪。

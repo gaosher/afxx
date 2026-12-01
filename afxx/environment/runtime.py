@@ -59,9 +59,11 @@ def environment(c):
     env.update(
         ASCEND_HOME_PATH=str(root),
         ASCEND_INSTALL_PATH=str(root),
-        LLVM_BUILD_DIR=c["build"]["llvm_build_dir"],
-        LLD_BIN=c["build"]["lld_bin"],
     )
+    for name, key in (("LLVM_BUILD_DIR", "llvm_build_dir"), ("LLD_BIN", "lld_bin")):
+        env.pop(name, None)
+        if c["build"]["enable_mlir"]:
+            env[name] = c["build"][key]
     env["PYTHONPATH"] = (
         str(root / "python/site-packages") + os.pathsep + env.get("PYTHONPATH", "")
     )

@@ -81,6 +81,8 @@ def worker(job):
                 "resolved remote paths overlap",
             )
         for key in ("llvm_build_dir", "lld_bin"):
+            if c["build"][key] is None:
+                continue
             workflow_common.require(
                 not workflow_common.inside(Path(c["build"][key]).resolve(), source),
                 "resolved toolchain overlaps source",

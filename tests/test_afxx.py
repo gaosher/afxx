@@ -39,6 +39,7 @@ def cfg(tmp_path):
             "venv_dir": str(tmp_path / "venv"),
         },
         "build": {
+            "enable_mlir": True,
             "llvm_build_dir": str(tmp_path / "llvm"),
             "lld_bin": str(tmp_path / "llvm/bin/ld.lld"),
         },

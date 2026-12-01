@@ -47,7 +47,7 @@ def deploy(c, job):
                 "bash",
                 "build.sh",
                 "--pkg",
-                "--enable-mlir",
+                *(["--enable-mlir"] if c["build"]["enable_mlir"] else []),
                 "-j",
                 str(resources["jobs"]),
                 "--output_path=" + str(output),
