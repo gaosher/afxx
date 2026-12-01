@@ -12,7 +12,7 @@ MCP 优先使用结构化工具。长操作先选定 request_id，再提交并�
 | init / update | 提交远端任务，默认跟随日志；支持 --detach | 远端任务 success，环境清单 ready |
 | deploy | 提交远端任务，返回 job ID | status 为 success，result.json 有效 |
 | evidence list / evidence read | 本地通过 npussh 只读远端证据 | ok=true；按 next_offset 续读，检查 sha256 和未关联标记 |
-| replay | 每次提交新 run，返回 request_id/run | replay show 的 data.state=success 且 data.passed=true |
+| replay | 每次提交新 run，返回 request_id/run | replay status 的 data.state=success 表示诊断流程完成；用例结果看 counts，修复结论通过 verify 确认 |
 | check | 提交远端依赖检查 | 任务 success、依赖检查通过 |
 | status | 查询远端 job | 查询成功后继续检查返回的任务 state |
 | issue claim / issue preview / issue renew | 本地直接调用平台 HTTPS | 保存领取响应、预览或续租到期时间 |
@@ -24,7 +24,7 @@ MCP 优先使用结构化工具。长操作先选定 request_id，再提交并�
 
 fuzz 使用固定的 `<workflow_root>/fuzz/`，一次只允许一个运行。重复启动的任务报 `FUZZ_ALREADY_RUNNING`；`FUZZ_JOB_REPLACED` 表示该目录已由新 job 接管，应使用新 job ID 控制。历史记录仍用普通 status 查询。
 
-deploy/replay 使用修复分组 request_id 和各自自动递增的 run，通过 deploy/replay list/show 查询。issue verify 使用 --request-id 和 --issue-id，验证当前包；平台查询使用 --round-no。env 独立执行通过 status 查询。各命令的 --help 列出接受的参数。
+deploy/replay 使用修复分组 request_id 和各自自动递增的 run，通过 deploy list/status、replay list/status 查询。issue verify 使用 --request-id 和 --issue-id，验证当前包；平台查询使用 --round-no。env 独立执行通过 status 查询。各命令的 --help 列出接受的参数。
 
 所有公共命令 stdout 返回一个 JSON 对象，日志走 stderr。--help 返回帮助文本。
 
@@ -77,9 +77,9 @@ AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数�
 
 `--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
-`replay --request-id repair-F152 --seed <seed>` 每次通过 afx fuzz replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/show/compare --request-id repair-F152`；show 默认最近一次，可指定 `--run 1`；compare 必须指定 `--runs 1 2`。MCP 的 afxx_replay 同样每次执行，直接返回 request_id/run；历史查询通过 afxx_run，传对应 CLI 参数，不查询 operation_status。
+`replay --request-id repair-F152 --seed <seed>` 每次通过 afx fuzz replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/status --request-id repair-F152`；status 默认最近一次，可指定 `--run 1`。MCP 的 afxx_replay 同样每次执行，直接返回 request_id/run；历史查询通过 afxx_run，传对应 CLI 参数，不查询 operation_status。
 
-每次执行冻结提交配置并从本次 attempt 保存执行环境；组索引保存在 local.state_dir/replay-groups/。提交中断后用 list/show 确认远端状态，重新 replay 会创建新 run。对比区分变化、缺失、新增和无法对齐，不将未执行判为通过。
+每次执行冻结提交配置并从本次 attempt 保存执行环境；组索引保存在 local.state_dir/replay-groups/。提交中断后用 list/status 确认远端状态，重新 replay 会创建新 run。对比区分变化、缺失、新增和无法对齐，不将未执行判为通过。
 
 ## 幂等与恢复
 
@@ -207,7 +207,7 @@ afxx status --config "$CONFIG" --request-id <内部执行目录ID> --attempt <at
 afxx status --config "$CONFIG" --request-id <job-id> --wait --since <cursor> --timeout 30
 ```
 
-新 replay 到达 success/failed 后，本地 `replay show --request-id ID --run N` 自动将本次 AFXX 报告、日志和证据清单下载到 `/tmp/afxx-evidence-<uid>/<job-id>-<环境标识>/`。返回 request_id、run、state、passed、result、environment 和 evidence_path。异步提交后仍需调用 replay show，远端不会主动推送文件。重复查询校验并复用本地文件，不重复下载。
+replay status 默认返回流程状态、AFX 原始状态计数和 dump 索引概况；--full 返回完整结果和环境。查询不下载报告或日志，dump 通过 evidence list/read 按需读取。用例的原始执行结果不会单独导致流程失败；结果缺失、等待超时、协议或上传错误仍会报错。
 
 非 replay 终态仍返回概要和 cursor；`--attempt` 与 `--wait` 互斥。完整本地文件布局、缓存和失败重试规则见 [复现证据清单](../skills/afx-issue-repair/references/replay-evidence.md#replay-自动返回的证据)。按需提取文件内容，不要整体读取到上下文。
 
@@ -215,11 +215,11 @@ attempt 默认字段为 id、seed_short、backend、status、error_stage、error
 
 wait 默认 30 秒、允许 (0,50] 秒，CLI/MCP 均返回一次 JSON。携带 since 时与上次概要比较；未传时以首次查询为基线等待下一次变化。event=changed/terminal 返回新概要和 cursor；replay 终态直接返回上述 evidence_path 和 failures，不附 event/cursor；state=unknown 返回 event=attention，需处理进程不确定状态。没有变化时只返回 request_id、event=timeout、cursor，表示等待窗口结束而非任务失败。下一次继续使用返回的 cursor；不重复提交原任务。网络请求本身的超时独立于等待窗口。
 
-status 的公开参数和输出使用 request_id；replay 查询使用 request_id/run。evidence 同样使用 request_id/run；fuzz 和 issue verify 接口仍使用 job_id。state 与 passed 含义不同；外层 ok 只表示查询成功。概要和字段投影在远端完成，避免轮询传回大图/日志。replay 终态优先读取本地证据文件；evidence list/read 保留为按需远端查询入口。
+status 的公开参数和输出使用 request_id；replay 查询使用 request_id/run。evidence 同样使用 request_id/run；fuzz 和 issue verify 接口仍使用 job_id。state 与 passed 含义不同；外层 ok 只表示查询成功。概要和字段投影在远端完成，避免轮询传回大图/日志。replay 终态使用 evidence list/read 按需读取远端证据。
 
 ### Job 记录入口
 
-通过 status 获取部署摘要；replay show 返回复跑结果、environment 及 evidence_path，可按需读取完整本地报告。result.json 按任务类型保存部署身份、replay 结果或环境更新/回滚结果；CANN 安装过程位于 result.json 的 cann 字段。Python 依赖检查位于 environment.json 的 dependencies 字段。请求、启动及状态继续独立保存，以保持不同进程的写入边界。
+通过 status 获取部署摘要；replay status --full 返回完整复跑结果和 environment。result.json 按任务类型保存部署身份、replay 结果或环境更新/回滚结果；CANN 安装过程位于 result.json 的 cann 字段。Python 依赖检查位于 environment.json 的 dependencies 字段。请求、启动及状态继续独立保存，以保持不同进程的写入边界。
 
 使用 `client status/start/stop/restart` 管理远端唯一 client，CLI/MCP 行为一致。部署前先查状态，需要暂停或刷新时在已有授权范围内调用 stop/restart；不要通过 SSH 拼接 kill 或启动第二个 client。stop 超时先查 status，不把请求已接受视为退出完成。start 可能启动 fuzz，平台派发问题仍待定位；保留操作前状态，按用户约定恢复。详见 [生命周期接口](afxx-commands.md#client-生命周期)。
 

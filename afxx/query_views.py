@@ -191,3 +191,27 @@ def operation_result(value):
         compact_error = bounded(error)
     return {"ok": value.get("ok"), "data": summary, "error": compact_error,
             "full_available": True}
+
+
+def environment_check(report, *, full=False):
+    """Keep failures and collection errors visible without listing every installed package."""
+    if full or not isinstance(report, dict):
+        return report
+    out = {key: report[key] for key in ("state", "captured_at", "connection") if key in report}
+    out["full_available"] = True
+    dependencies = report.get("dependencies")
+    if dependencies is not None:
+        checks = dependencies.get("checks", [])
+        failed = [item for item in checks if item.get("passed") is False]
+        out["dependencies"] = {
+            "passed": dependencies.get("passed"),
+            "check_count": len(checks),
+            "failed_count": len(failed),
+        }
+        if failed:
+            out["dependencies"]["failed_checks"] = failed
+    errors = report.get("errors", [])
+    out["collection_error_count"] = len(errors)
+    if errors:
+        out["errors"] = errors
+    return out

@@ -82,12 +82,12 @@ def test_env_check_waits_for_final_result(submitted, monkeypatch, capsys, state)
         return {'state': state}
     monkeypatch.setattr(jobs, 'environment_check', check)
     if state == 'success':
-        assert cli.main() == {'state': 'success'}
+        assert cli.main()['state'] == 'success'
     else:
         with pytest.raises(common.WorkflowError) as caught:
             cli.main()
         assert caught.value.code == 'ENV_CHECK_FAILED'
-        assert caught.value.data == {'state': 'failed'}
+        assert caught.value.data['state'] == 'failed'
     assert not capsys.readouterr().out
 
 

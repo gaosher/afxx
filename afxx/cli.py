@@ -199,17 +199,19 @@ def parse_arguments():
         if name == "deploy":
             cmd.add_argument("--ignore-client", action="store_true", help="跳过默认的 AFX client 停止和恢复；安装前仍检查库占用")
             history = cmd.add_subparsers(dest="deploy_action")
-            for action in ("list", "show", "wait"):
+            for action in ("list", "status", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="deploy-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
                 query.add_argument("--request-id", required=True)
-                if action in ("show", "wait"):
+                if action in ("status", "wait"):
                     query.add_argument("--run", type=int)
                 if action == "wait":
                     query.add_argument("--timeout", type=float, help="total wait seconds; default waits until completion")
-                if action == "show":
+                if action == "status":
                     query.add_argument("--full", action="store_true", help="包含完整部署报告和环境快照")
+        if name == "check":
+            cmd.add_argument("--full", action="store_true", help="返回完整环境快照和全部依赖检查")
         if name == "update":
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
@@ -287,7 +289,7 @@ def parse_arguments():
             cmd.add_argument("--sha256", help="hash from previous read; reject changed file")
         if name == "status":
             cmd.add_argument("--request-id", required=True)
-            cmd.add_argument("--type", choices=("deploy", "replay"), help="按修复分组查询部署或复跑")
+            cmd.add_argument("--type", choices=("deploy",), help="按修复分组查询部署；复跑使用 replay status")
             cmd.add_argument("--run", type=int, help="分组轮次；省略为最新轮次")
             detail = cmd.add_mutually_exclusive_group()
             detail.add_argument("--attempt", help="read one AFX attempt (compact fields by default)")
@@ -302,15 +304,14 @@ def parse_arguments():
             seeds.add_argument("--seed")
             seeds.add_argument("--seeds-file")
             history = cmd.add_subparsers(dest="replay_action")
-            for action in ("list", "show", "compare"):
+            for action in ("list", "status"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="replay-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
                 query.add_argument("--request-id", required=True)
-                if action == "show":
+                if action == "status":
                     query.add_argument("--run", type=int)
-                if action == "compare":
-                    query.add_argument("--runs", type=int, nargs=2, required=True)
+                    query.add_argument("--full", action="store_true")
     config_parser = commands.add_parser(
         "config", help="本地配置：生成和管理配置", description="本地配置：生成和管理配置",
         usage="%(prog)s <操作> [参数]", allow_abbrev=False,
@@ -425,20 +426,23 @@ def main():
             "init/update requires python_env configuration",
         )
     if args.command == "check":
-        return workflow_jobs.environment_check(c)
+        try:
+            report = workflow_jobs.environment_check(c)
+        except workflow_common.WorkflowError as error:
+            raise workflow_common.WorkflowError(error.code, str(error),
+                query_views.environment_check(error.data, full=args.full)) from error
+        return query_views.environment_check(report, full=args.full)
     if args.command.startswith("deploy-"):
         workflow_jobs.local_preflight("status")
         if args.command == "deploy-wait":
             from afxx.deploy_wait import wait_for_deploy
             return wait_for_deploy(c, args.request_id, args.run, timeout=args.timeout)
-        return deploy_runs.list_runs(c, args.request_id) if args.command == "deploy-list" else deploy_runs.show(c, args.request_id, args.run, full=args.full)
+        return deploy_runs.list_runs(c, args.request_id) if args.command == "deploy-list" else deploy_runs.status(c, args.request_id, args.run, full=args.full)
     if args.command.startswith("replay-"):
         workflow_jobs.local_preflight("status")
         if args.command == "replay-list":
             return replay_runs.list_runs(c, args.request_id)
-        if args.command == "replay-show":
-            return replay_runs.show(c, args.request_id, args.run)
-        return replay_runs.compare(c, args.request_id, *args.runs)
+        return replay_runs.status(c, args.request_id, args.run, full=args.full)
     if args.command.startswith("client-"):
         workflow_common.require_code(math.isfinite(args.timeout) and 0 < args.timeout <= 3600,
                                      "INVALID_ARGUMENT", "client timeout must be in (0, 3600]")
@@ -648,7 +652,7 @@ def main():
             workflow_common.WorkflowError,
         ) as error:
             data["follow_command"] = follow_command
-            query_hint = "deploy show" if args.command == "deploy" else "status"
+            query_hint = "deploy status" if args.command == "deploy" else "status"
             raise workflow_common.WorkflowError(
                 "REMOTE_UNAVAILABLE", "日志连接中断，请用 " + query_hint + " 查询任务。继续跟随日志：\n" + follow_command + "\n此命令不会自动退出，按 Ctrl+C 停止查看。", data
             ) from error

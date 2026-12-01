@@ -215,6 +215,7 @@ def execute(job):
     stopped = None
     targets = [(index, seed, backend) for index, seed in enumerate(request['seeds'])
                for backend in request.get('backends', [None])]
+    common.update_record(job / 'result.json', batch={'complete': False, 'total': len(targets)})
     try:
         for target_index, (index, seed, backend) in enumerate(targets):
             argv = command(sys.executable, seed, dump=dump, backend=backend)
@@ -247,7 +248,7 @@ def execute(job):
                 stage = 'wait'
                 database, identities = resolve_receipt(receipt, home, results_database(home), deadline, checkpoint)
                 if not identities:
-                    entry.update(state='skip', reason='no_autofuse_coverage')
+                    entry.update(state='collected')
                     continue
                 entry.update(database=str(database), attempt_ids=identities)
                 stage = 'read'
@@ -263,8 +264,7 @@ def execute(job):
                 expected_seed, shapes = normalized[index]
                 expected = {(expected_seed, name): shapes for name in
                             ([backend] if backend is not None else ['cpu', 'af-mlir'])}
-                summary = replay.summarize(current, [normalized[index]], expected=expected)
-                entry.update(state='pass' if summary['passed'] else 'fail', errors=summary['errors'])
+                entry['state'] = 'collected'
                 expected_seed, shapes = normalized[index]
                 if ({(a['seed'], a['backend']) for a in current} !=
                         set(expected) or
@@ -273,14 +273,14 @@ def execute(job):
                             for a in current)):
                     entry['state'] = 'result_unknown'
                 if code not in (0, None) and 'task_ids' not in receipt:
-                    entry.update(state='fail', error='AFX replay returned a nonzero exit code')
+                    entry['exit_code'] = code
             except Exception as error:
                 error_code = getattr(error, 'code', 'AFX_REPLAY_FAILED')
                 entry.update(error_code=error_code, error=str(error))
                 if stage == 'wait' and error_code == 'REPLAY_WAIT_TIMEOUT':
                     entry['state'] = 'pending'
                 elif stage == 'wait' and isinstance(error, common.WorkflowError) and error_code == 'AFX_REPLAY_FAILED':
-                    entry['state'] = 'fail'
+                    entry['state'] = 'collected'
                 elif stage == 'read' and (isinstance(error, subprocess.TimeoutExpired) or
                         error_code in ('AFX_COMMAND_FAILED', 'RESULT_NOT_FOUND', 'ATTEMPT_NOT_FOUND')):
                     entry['state'] = 'result_unknown'
@@ -294,19 +294,16 @@ def execute(job):
                     break
             finally:
                 common.update_record(job / 'result.json', references=references, attempts=attempts)
-        counts = {state: sum(e['state'] == state for e in references) for state in ('pass', 'fail', 'skip')}
         unresolved = [({'seed': e['seed'], 'backend': e['backend']} if 'backend' in e else e['seed'])
-                      for e in references if e['state'] not in counts]
+                      for e in references if e['state'] != 'collected']
         unsubmitted = ([{'seed': seed, 'backend': backend} for _, seed, backend in targets[len(references):]]
                        if request.get('backends') else request['seeds'][len(references):])
         complete = not unresolved and not unsubmitted
-        report = dict(attempts=attempts, counts=counts,
+        report = dict(attempts=attempts,
                       batch={'complete': complete, 'submitted': len(references), 'total': len(targets),
                              'unresolved': unresolved, 'unsubmitted': unsubmitted, 'stopped': stopped is not None},
-                      skipped=[{k: e[k] for k in ('seed', 'backend', 'reason') if k in e} for e in references if e['state'] == 'skip'],
                       errors=[e.get('error', '; '.join(e.get('errors', []))) for e in references
-                              if e['state'] not in ('pass', 'skip')],
-                      passed=complete and counts['pass'] == len(targets),
+                              if e['state'] != 'collected'],
                       execution_environments={a['id']: a.get('contexts', {}).get('environment', {}) for a in attempts})
         queued = any(e.get('upload_owner') == 'client' for e in references)
         common.update_record(job / 'result.json', **report, upload={
@@ -326,7 +323,7 @@ def execute(job):
                 'client_attempt_ids': client_attempt_ids, **receipt})
         if stopped:
             raise stopped
-        common.require_code(report['passed'], 'REPLAY_FAILED', 'fuzz replay failed, skipped or incomplete; see result.json')
+        common.require_code(complete, 'REPLAY_INCOMPLETE', 'replay results incomplete; see result.json')
     finally:
         if dump:
             common.update_record(job / 'result.json', dump_roots=sorted(path for path, stamp in dump_directories(home).items()

@@ -8,9 +8,9 @@ AFXX request_id/run 保存队列路径、task ID、attempt ID、结果摘要和�
 
 队列任务由 client 上传，AFXX 标记 upload.owner=client、state=delegated，不再执行整批补传；delegated 不等于服务端已确认。仅独立执行的 attempt 由 AFXX 通过临时数据库调用 `afx sync once`，结束即清理。
 
-记录原始 seed、issue_id、平台执行 UUID、request_id/run；使用 `replay show --request-id ID --run N` 查询原运行。入队或 task completed 不等于精度通过，需核对全部 backend/shape；CPU not_checked 可为正常参考状态。超时保留原回执，先查询，勿盲目重复提交。
+记录原始 seed、issue_id、平台执行 UUID、request_id/run；使用 `replay status --request-id ID --run N` 查询原运行。入队或 task completed 不等于精度通过，需核对全部 backend/shape；CPU not_checked 可为正常参考状态。超时保留原回执，先查询，勿盲目重复提交。
 
-执行环境以 attempt.contexts.environment 为准，environment.json 只是提交端快照。终态下载本次 AFXX 报告及日志，返回 evidence_path；共享数据库和 dump 留在 AFX home，按需读取。
+执行环境以 attempt.contexts.environment 为准，environment.json 只是提交端快照。使用 replay status --full 按需读取完整报告和环境；日志和 dump 使用 evidence list/read 读取，不自动下载共享目录。
 
 ## Dump
 

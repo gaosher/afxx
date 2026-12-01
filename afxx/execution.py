@@ -214,7 +214,7 @@ def replay(c, job, request):
             workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock"), shared=True),
         ):
             snapshot = record_environment(c, job)
-            workflow_common.update_record(job / "result.json", state="running", passed=False,
+            workflow_common.update_record(job / "result.json", state="running",
                 request_id=request.get("request_id"), run=request.get("run"),
                 submitter_runtime=snapshot.get("af"), execution_mode="fuzz_replay")
             completed = workflow_common.run(
@@ -222,7 +222,7 @@ def replay(c, job, request):
                 env=workflow_runtime.environment(c), cwd=job, check=False,
             )
             report = workflow_common.read(job / "result.json")
-            workflow_common.require_code(completed.returncode == 0 and report.get("passed"),
+            workflow_common.require_code(completed.returncode == 0 and report.get("batch", {}).get("complete"),
                 report.get("error_code", "AFX_REPLAY_FAILED"), report.get("error", "fuzz replay did not complete"))
             workflow_common.update_record(job / "result.json", state="success")
     except BaseException as error:

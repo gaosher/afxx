@@ -80,8 +80,8 @@ def test_mcp_stdio(tmp_path):
                     ],
                 },
             )
-            assert not result.isError
-            assert result.structuredContent["ok"]
+            assert result.isError
+            assert not (tmp_path / "afxx-config.yaml").exists()
             rejected = await session.call_tool("afxx_run", {"command": "_worker"})
             assert rejected.isError
 

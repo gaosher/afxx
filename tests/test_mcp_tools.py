@@ -419,7 +419,7 @@ def test_mcp_job_id_reserved_names(identity):
         call(m.create_server(),'afxx_job_status',{'request_id':identity})
 
 
-@pytest.mark.parametrize('command,options', [('replay list', []), ('replay show', ['--run', '2']), ('replay compare', ['--runs', '1', '2'])])
+@pytest.mark.parametrize('command,options', [('replay list', []), ('replay status', ['--run', '2'])])
 def test_replay_history_mcp_forwards_group(monkeypatch, command, options):
     async def invoke(args):
         assert args == [*command.split(), '--config', '/config', *options, '--request-id', 'repair']
@@ -429,7 +429,7 @@ def test_replay_history_mcp_forwards_group(monkeypatch, command, options):
     assert not call(m.create_server('/config'), 'afxx_run', dict(command=command, arguments=options, request_id='repair')).isError
 
 
-@pytest.mark.parametrize('command', ['replay', 'replay show', 'status'])
+@pytest.mark.parametrize('command', ['replay', 'replay status', 'status'])
 def test_replay_and_status_reject_conflicting_group(monkeypatch, command):
     async def forbidden(*a):
         pytest.fail('conflicting request must not execute')
@@ -510,9 +510,9 @@ def test_group_status_parameters(monkeypatch):
         return 0, '{"ok":true,"data":{}}'
     monkeypatch.setattr(m,'invoke',invoke)
     server=m.create_server('/config')
-    result=call(server,'afxx_job_status',{'request_id':'repair','task_type':'replay','run':2})
+    result=call(server,'afxx_job_status',{'request_id':'repair','task_type':'deploy','run':2})
     assert not result.isError
-    assert '--type' in calls[0] and 'replay' in calls[0]
+    assert '--type' in calls[0] and 'deploy' in calls[0]
     assert calls[0][calls[0].index('--run')+1]=='2'
     assert call(server,'afxx_job_status',{'request_id':'repair','run':2}).isError
 
@@ -594,3 +594,34 @@ def test_config_init_help_remains_readonly(monkeypatch):
         return 0, "configuration help"
     monkeypatch.setattr(m, "invoke", invoke)
     assert call(m.create_server(), "afxx_help", {"command": "config init"}) == "configuration help"
+
+
+def test_removed_replay_compare_not_exposed(monkeypatch):
+    from mcp.server.fastmcp.exceptions import ToolError
+    server = m.create_server()
+    schema = next(t.inputSchema for t in asyncio.run(server.list_tools()) if t.name == 'afxx_run')
+    assert 'replay compare' not in schema['properties']['command']['enum']
+    async def forbidden(*a): pytest.fail('must not execute CLI')
+    monkeypatch.setattr(m, 'invoke', forbidden)
+    with pytest.raises(ToolError):
+        call(server, 'afxx_run', {'command': 'replay compare', 'arguments': ['--request-id', 'repair', '--runs', '1', '2']})
+
+
+def test_generic_deploy_status_forwards_group(monkeypatch):
+    async def invoke(args):
+        assert args == ["deploy", "status", "--config", "/config", "--run", "2", "--request-id", "repair"]
+        return 0, json.dumps({"ok": True, "data": {"state": "running"}, "error": None})
+    monkeypatch.setattr(m, "invoke", invoke)
+    assert not call(m.create_server("/config"), "afxx_run", {"command": "deploy status", "request_id": "repair", "arguments": ["--run", "2"]}).isError
+
+
+def test_deploy_status_full_and_removed_show(monkeypatch):
+    from mcp.server.fastmcp.exceptions import ToolError
+    async def invoke(args):
+        assert args == ["deploy", "status", "--config", "/config", "--full", "--request-id", "repair"]
+        return 0, json.dumps({"ok": True, "data": {}, "error": None})
+    monkeypatch.setattr(m, "invoke", invoke)
+    server = m.create_server("/config")
+    assert not call(server, "afxx_run", {"command": "deploy status", "request_id": "repair", "arguments": ["--full"]}).isError
+    with pytest.raises(ToolError):
+        call(server, "afxx_run", {"command": "deploy show", "request_id": "repair"})

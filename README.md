@@ -140,6 +140,8 @@ afxx status --request-id <返回的ENV开头ID>
 
 `env check` 同步返回检查结果，不生成 ID、任务目录或幂等记录；断线后直接重跑。它检查虚拟环境、Python 依赖导入、AFX 接口及最低版本要求、pip 依赖冲突，并采集实际环境。
 
+`env check` 默认仅返回目标环境、采集时间、state、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断，不展开成功项和全部已安装包。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。`afxx env check --full` 返回完整原始环境记录和全部检查；MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。该参数不创建任务，也不改变检查与成功判定规则。
+
 ```bash
 afxx env check
 ```
@@ -182,6 +184,8 @@ afxx env update --afx --save-config
 
 ### 源码部署
 
+部署进度可使用 `afxx deploy status --request-id ID [--run N]` 查询部署摘要，不下载报告或日志；`--full` 展开报告和环境，`deploy wait` 持续等待指定轮次。
+
 本地修改完成后执行：
 
 ```bash
@@ -207,14 +211,14 @@ afxx deploy --dry-run
 
    - 安装前仍会检查环境占用，不会强行覆盖正在使用的库。
 
-> 默认实时跟随远端日志，完成后返回最终结果。`Ctrl+C` 只停止查看，不终止远端部署，可继续用 `deploy show` 查询。后台提交使用 `afxx deploy --detach`；MCP 自动使用后台提交。
+> 默认实时跟随远端日志，完成后返回最终结果。`Ctrl+C` 只停止查看，不终止远端部署，可继续用 `deploy status` 查询。后台提交使用 `afxx deploy --detach`；MCP 自动使用后台提交。
 
 同一修复流程手动指定相同的 `request_id`，每次 deploy 自动新增部署轮次；省略时自动创建新分组。断线后先查询，不要重复提交。
 
 ```bash
 afxx deploy list --request-id repair-F001
-afxx deploy show --request-id repair-F001          # 最新部署
-afxx deploy show --request-id repair-F001 --run 1  # 历史部署
+afxx deploy status --request-id repair-F001          # 最新部署
+afxx deploy status --request-id repair-F001 --run 1  # 历史部署
 ```
 
 部署默认暂停并恢复唯一目标 AFX 客户端；`--ignore-client` 跳过客户端协调，但仍检查目标库占用。详见[部署客户端协调](docs/afxx-commands.md#deploy-客户端协调)。原来停止的客户端保持停止，运行会话重新启动，不保证原队列续跑。 同一 Python 环境下允许切换 CANN 路径，运行会话恢复后核对目标 AF 库；idle 只恢复 daemon，执行环境待下次启动 session 后刷新。
@@ -288,15 +292,14 @@ replay 会校验当前环境中的 afx client 唯一性，多个存活 client �
 afxx replay list --request-id repair-F001
 
 # 查看最新一轮
-afxx replay show --request-id repair-F001
+afxx replay status --request-id repair-F001
 # 指定 --run 可查看历史轮次
-afxx replay show --request-id repair-F001 --run 2
-
-# 对比两轮结果
-afxx replay compare --request-id repair-F001 --runs 1 2
+afxx replay status --request-id repair-F001 --run 2
 ```
 
-复跑结果分为两部分：`batch.complete` 表示本批是否取得全部用例的终态，`counts` 分别统计 pass/fail/skip。skip 不算通过；只有批次完整且全部 pass，`passed` 才为 true。
+replay 用于复现与采集诊断。status 默认仅返回流程状态、批次进度、AFX 原始 task state / attempt status / shape correctness 的分别计数，以及 dump 概况，不列出单个用例。AFXX 不再生成 pass/fail/skip 或 passed 结论；结果缺失、超时或上传异常仍报错。--full 返回完整记录和环境；单个用例通过 case history / case execution 查询平台记录，dump 通过 evidence list/read 读取。
+
+replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：前者来自 AFX task failed、attempt fail/error/unsupported 或 shape correctness fail/error；后者仅来自 task cancelled 且 reason=no_autofuse_coverage。其他取消、运行中或缺失结果不据此归类。多后端结果不同时同一 seed 可出现在两个列表中；列表只包含 seed，不展开单例诊断。--full 保留完整记录。
 
 - 单例精度、编译、执行失败或明确取消记 fail，`no_autofuse_coverage` 记 skip，均继续后续 seed。
 - 已有任务 ID 的等待超时记 pending；单例结果查询失败记 result_unknown。继续后续 seed，保留任务/attempt ID，批次标为不完整，不自动重复提交。
@@ -704,10 +707,10 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 
 旧内容自动备份，路径显示在返回结果中。命令不会升级 AFXX 包或重启现有 MCP；完成后重连 MCP，使新版本生效。
 
-`deploy show` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy show --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy show", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
+`deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
 `evidence list` 仅返回文件元数据和关联信息，不返回内容摘录；每页最多 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
 
-部署与复跑的日常进度查询可用 `afxx status --request-id <ID> --type deploy|replay --run <N>`；省略 run 查询该类型最新轮次，可加 `--wait --timeout 30` 等待变化。此分组查询只返回状态摘要，不下载证据；详细结果仍使用对应的 show 命令。
+部署与复跑分别使用 `deploy status` 和 `replay status`，传入 --request-id 和可选 --run；省略 run 查询最新轮次，--full 展开完整记录。replay status 不下载文件，dump 通过 evidence list/read 读取。
 
 查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `issue tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。

@@ -50,16 +50,16 @@ def test_exact_attempts_no_forced_database(cfg, tmp_path, monkeypatch, failure):
         assert database==tmp_path/'shared.sqlite'
         return next(a for a in attempts if a['id']==identity)
     monkeypatch.setattr(m,'read_attempt',read)
-    if failure:
+    if failure and failure != 'exit':
         with pytest.raises(common.WorkflowError):m.execute(job)
     else:
         m.execute(job)
         report=common.read(job/'result.json')
-        assert report['passed'] and report['upload']['state']=='synced'
+        assert report['batch']['complete'] and report['upload']['state']=='synced'
         assert len(report['execution_environments'])==2
     report = common.read(job/'result.json')
     if failure == 'upload':
-        assert report['passed'] and report['batch']['complete']
+        assert report['batch']['complete'] and report['batch']['complete']
         assert report['upload']['state'] == 'failed'
     if failure in ('missing', 'shape'):
         assert not report['batch']['complete']
@@ -133,7 +133,7 @@ def test_failed_results_are_uploaded(cfg,tmp_path,monkeypatch):
         uploads.append(attempts)
         return {'receipt':{'uploaded':2}}
     monkeypatch.setattr(m,'upload_results',upload)
-    with pytest.raises(common.WorkflowError,match='fuzz replay failed'):m.execute(job)
+    m.execute(job)
     assert len(uploads) == 1
     assert common.read(job/'result.json')['upload']['enabled'] is True
 
@@ -248,19 +248,17 @@ def test_coverage_skip_continues_batch(cfg, tmp_path, monkeypatch, all_skip):
                 for backend in ('cpu', 'af-mlir')]
     monkeypatch.setattr(m, 'task_rows', rows)
     monkeypatch.setattr(m, 'read_attempt', lambda db, identity: attempt(identity))
-    with pytest.raises(common.WorkflowError) as error:
-        m.execute(job)
-    assert error.value.code == 'REPLAY_FAILED'
+    m.execute(job)
     assert submitted == ['first', 'second']
     report = common.read(job/'result.json')
-    assert not report['passed']
-    assert report['counts'] == {'pass': 0 if all_skip else 1, 'fail': 0, 'skip': 2 if all_skip else 1}
-    assert report['references'][0]['reason'] == 'no_autofuse_coverage'
+    assert 'passed' not in report
+    assert 'counts' not in report
+    assert report['references'][0]['tasks'][0]['reason'] == 'no_autofuse_coverage'
     assert report['errors'] == []
     assert report['upload']['state'] == 'delegated'
 
 
-@pytest.mark.parametrize('failure,expected,continues', [('task','fail',True), ('wait','pending',True), ('read','result_unknown',True), ('protocol','blocked',False), ('submit','submission_unknown',False), ('receipt_timeout','pending',True)])
+@pytest.mark.parametrize('failure,expected,continues', [('task','collected',True), ('wait','pending',True), ('read','result_unknown',True), ('protocol','blocked',False), ('submit','submission_unknown',False), ('receipt_timeout','pending',True)])
 def test_batch_exception_boundaries(cfg, tmp_path, monkeypatch, failure, expected, continues):
     paths = types.ModuleType('autofusex.client.paths')
     paths.data_home = lambda: tmp_path
@@ -298,15 +296,18 @@ def test_batch_exception_boundaries(cfg, tmp_path, monkeypatch, failure, expecte
             raise common.WorkflowError('AFX_COMMAND_FAILED', 'result unavailable')
         return attempt(identity)
     monkeypatch.setattr(m, 'read_attempt', read)
-    with pytest.raises(common.WorkflowError):
+    if failure == 'task':
         m.execute(job)
+    else:
+        with pytest.raises(common.WorkflowError):
+            m.execute(job)
     report = common.read(job/'result.json')
     assert submitted == (['first', 'second'] if continues else ['first'])
     assert report['references'][0]['state'] == expected
     assert report['batch']['complete'] == (failure == 'task')
     assert report['batch']['unsubmitted'] == ([] if continues else ['second'])
-    assert report['counts'] == {'pass': int(continues), 'fail': int(failure == 'task'), 'skip': 0}
-    assert not report['passed']
+    assert 'counts' not in report
+    assert 'passed' not in report
 
 
 @pytest.mark.parametrize('legacy_fails', [False, True])
@@ -337,15 +338,11 @@ def test_multiple_backends_keep_results_and_continue(cfg, tmp_path, monkeypatch,
     monkeypatch.setattr(m, 'invoke', invoke)
     monkeypatch.setattr(m, 'read_attempt', read)
     monkeypatch.setattr(m, 'upload_results', lambda c, rows: {'uploaded': len(rows)})
-    if legacy_fails:
-        with pytest.raises(common.WorkflowError, match='fuzz replay failed'):
-            m.execute(job)
-    else:
-        m.execute(job)
+    m.execute(job)
     report = common.read(job / 'result.json')
     assert seen == ['af-legacy', 'af-mlir']
     assert report['batch']['complete'] and report['batch']['total'] == 2
-    assert report['counts'] == {'pass': 1 if legacy_fails else 2, 'fail': int(legacy_fails), 'skip': 0}
+    assert 'counts' not in report
     assert [e['backend'] for e in report['references']] == seen
     assert len(report['attempts']) == 2
 

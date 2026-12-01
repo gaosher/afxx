@@ -25,12 +25,11 @@ Command = Literal[
     "env check",
     "deploy",
     "deploy list",
-    "deploy show",
+    "deploy status",
     "deploy wait",
     "replay",
     "replay list",
-    "replay show",
-    "replay compare",
+    "replay status",
     "client status",
     "client start",
     "client stop",
@@ -142,7 +141,7 @@ def create_server(default_config=None):
         "Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION and --cann DATE|latest [--ops]; no selectors only reports installed versions. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
         "invocation receipt: query afxx_operation_status with the returned request_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply request_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_job_status or "
-        "afxx_issue_status next. Replay returns request_id/run directly; query replay show, not operation_status. Disconnecting does not cancel a submitted invocation. "
+        "afxx_issue_status next. Replay returns request_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
         "Restart and verify remain separate explicit actions."))
 
     async def dispatch(command, arguments=None, config=None, request_id=None, request_key=None):
@@ -171,8 +170,8 @@ def create_server(default_config=None):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "long MCP commands require request_id for recovery"))
         grouped_verify = command == "issue verify" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in args)
-        forwarded = {"deploy", "deploy list", "deploy show",
-                     "replay", "replay list", "replay show", "replay compare", "status"}
+        forwarded = {"deploy", "deploy list", "deploy status",
+                     "replay", "replay list", "replay status", "status"}
         if (command in forwarded or grouped_verify) and request_id is not None:
             keys = [args[i + 1] if i + 1 < len(args) else "" for i, arg in enumerate(args) if arg == "--request-id"]
             keys += [arg.split("=", 1)[1] for arg in args if arg.startswith("--request-id=")]
@@ -232,11 +231,11 @@ def create_server(default_config=None):
     async def afxx_deploy(request_id: RequestId, source: str | None = None,
                           config: str | None = None, dry_run: bool = False, ignore_client: bool = False) -> CallToolResult:
         """Create a new deploy run in request_id on every call. Return a local invocation receipt.
-        Query operation_status with its ID, then deploy list/show with the group request_id.
+        Query operation_status with its ID, then deploy list/status with the group request_id.
         source overrides local.source_dir for this deploy only (for example a worktree).
+        Deployment records do not select the package used by replay or verify.
         By default stop and restore the unique compatible client around installation.
         ignore_client skips lifecycle coordination, but never bypasses library occupancy checks.
-        Deployment records do not select the package used by replay or verify.
         """
         args = ["--dry-run"] if dry_run else []
         if source is not None:
@@ -272,7 +271,7 @@ def create_server(default_config=None):
         Every call starts a new AFXX run in request_id, without a deployment reference.
         backends selects one or more targets; omitted defaults to CPU + AF-MLIR.
         Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results are always uploaded.
-        Query with afxx_run replay list/show/compare and --request-id, optionally --run/--runs.
+        Query with afxx_run replay list/status and --request-id, optionally --run.
         Returns request_id, run and submission state; not an MCP operation receipt.
         """
         if (seed is None) == (seeds_file is None):
@@ -290,11 +289,12 @@ def create_server(default_config=None):
                               wait: bool = False, since: str | None = None,
                               timeout: Annotated[float, Field(gt=0, le=50)] | None = None,
                               attempt: str | None = None, fields: list[str] | None = None,
-                              task_type: Literal["deploy", "replay"] | None = None,
+                              task_type: Literal["deploy"] | None = None,
                               run: Annotated[int, Field(ge=1)] | None = None) -> CallToolResult:
         """Query job summary, one attempt (optional fields), or wait for changes.
         attempt and wait are exclusive; fields requires attempt; since/timeout require wait.
-        task_type selects a request group; run defaults to latest and requires task_type.
+        task_type selects a deployment group; run defaults to latest and requires task_type.
+        For replay use afxx_run command="replay status", with --request-id/--run and optional --full.
         Group queries return compact status without downloading evidence.
         Fields are nonempty dotted field names. Ungrouped terminal replay may download evidence.
         """

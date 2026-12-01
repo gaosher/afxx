@@ -84,7 +84,8 @@ def test_group_query_keeps_original_target_and_submission_conflicts(cfg, monkeyp
     seen=[]
     monkeypatch.setattr(jobs, 'query_job', lambda c,*a: seen.append(c) or {'state':'running'})
     module = deploy_runs if kind == 'deploy' else replay_runs
-    assert module.show(cfg, 'F001')['state'] == 'running'
+    query = module.status
+    assert query(cfg, 'F001')['state'] == 'running'
     assert seen[0]['connection'] == old['connection']
     assert seen[0]['remote']['state_dir'] == old['remote']['state_dir']
     with pytest.raises(common.WorkflowError) as caught:

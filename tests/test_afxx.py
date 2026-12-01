@@ -418,7 +418,7 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
         assert kwargs["env"] == {"EXISTING_HOME": "retained"}
         if failure == "launch":
             raise OSError("launch failed")
-        workflow_common.update_record(job / "result.json", passed=failure is None,
+        workflow_common.update_record(job / "result.json", batch={"complete": failure is None},
                                      error_code="AFX_TEST_ERROR", error="replay failed")
         return subprocess.CompletedProcess(argv, 2 if failure else 0)
     monkeypatch.setattr(workflow_common, "run", run)

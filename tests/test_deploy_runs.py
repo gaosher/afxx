@@ -30,13 +30,13 @@ def test_uncertain_submission_keeps_round_and_can_query(cfg, monkeypatch):
         deploy_runs.submit(cfg, {"command": "deploy"}, "repair")
     assert error.value.data == {"request_id": "repair", "run": 1, "state": "submission_unknown"}
     monkeypatch.setattr(jobs, "query_job", lambda *a: {"state": "success", "result.json": {"runtime": {"hash": "A"}}})
-    shown = deploy_runs.show(cfg, "repair", 1, full=True)
+    shown = deploy_runs.status(cfg, "repair", 1, full=True)
     assert shown["result"]["runtime"]["hash"] == "A"
     assert shown["state"] == "success"
     assert "execution" not in shown
 
 
-@pytest.mark.parametrize("action", ["list", "show"])
+@pytest.mark.parametrize("action", ["list", "status"])
 def test_deploy_query_routes(cfg, monkeypatch, action):
     monkeypatch.setattr(cli.workflow_config, "config", lambda *a: cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: None)
@@ -116,7 +116,7 @@ def test_grouped_local_and_remote_paths_and_query(cfg, monkeypatch, tmp_path):
     assert jobs.query_status(cfg, second["job"])["job_id"] == second["job"]
     # History resolves the saved execution path, not a guessed state_dir/UUID.
     run_groups.update(cfg, "repair", 1, "deploy", dry_run=False)
-    assert deploy_runs.show(cfg, "repair", 1)["state"] == "success"
+    assert deploy_runs.status(cfg, "repair", 1)["state"] == "success"
 
 
 def test_remote_path_collision_is_rejected_before_upload(cfg, monkeypatch, tmp_path):
@@ -156,21 +156,21 @@ def test_show_compact_preserves_diagnostics_and_full_details(cfg, monkeypatch):
                                 'dependencies': {'passed': False, 'checks': [{'name': 'torch', 'passed': False, 'stdout': 'x'*10000}]},
                                 'errors': [{'component': 'af', 'error': 'failure'*1000}]}}
     monkeypatch.setattr(jobs, 'query_job', lambda *a: raw)
-    brief = deploy_runs.show(cfg, 'repair', 1)
+    brief = deploy_runs.status(cfg, 'repair', 1)
     assert brief['phase'] == 'build' and brief['state'] == 'running'
     assert 'environment' not in brief and 'result' not in brief
     assert brief['package'] == '/pkg.run'
     assert brief['dependencies']['failed_checks'] == ['torch']
     assert brief['warnings'][0]['component'] == 'af'
     assert len(json.dumps(brief)) < 2000
-    full = deploy_runs.show(cfg, 'repair', 1, full=True)
+    full = deploy_runs.status(cfg, 'repair', 1, full=True)
     assert full['environment'] == raw['environment.json']
     assert full['result'] == raw['result.json']
     assert 'python' in raw['environment.json']
 
 
-def test_show_full_argument(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx','deploy','show','--request-id','repair','--full'])
+def test_status_full_argument(monkeypatch):
+    monkeypatch.setattr(sys, 'argv', ['afxx','deploy','status','--request-id','repair','--full'])
     assert cli.parse_arguments().full is True
 
 
@@ -202,8 +202,8 @@ def test_cli_group_status(cfg, monkeypatch):
     monkeypatch.setattr(cli.workflow_config,'config',lambda *a:cfg)
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
     monkeypatch.setattr(run_groups,'status',lambda c,r,k,n,**kw: {'request_id':r,'task_type':k,'run':n})
-    monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--type','replay','--run','2'])
-    assert cli.main()=={'request_id':'repair','task_type':'replay','run':2}
+    monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--type','deploy','--run','2'])
+    assert cli.main()=={'request_id':'repair','task_type':'deploy','run':2}
     monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--run','2'])
     with pytest.raises(common.WorkflowError,match='--run requires --type'):
         cli.main()
@@ -242,3 +242,20 @@ def test_grouped_status_cleans_local_snapshot(cfg):
 def test_group_cannot_use_shared_state_directory(name):
     with pytest.raises(common.WorkflowError):
         common.grouped_path({"command": "deploy", "request_id": name, "run": 1}, "execution")
+
+
+def test_deploy_status_uses_compact_group_query(cfg, monkeypatch):
+    monkeypatch.setattr(cli.workflow_config, "config", lambda *a: cfg)
+    monkeypatch.setattr(jobs, "local_preflight", lambda *a: None)
+    def status(c, request_id, run, full=False):
+        assert (request_id, run, full) == ("repair", 2, False)
+        return {"request_id": request_id, "run": run, "state": "running"}
+    monkeypatch.setattr(deploy_runs, "status", status)
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "status", "--request-id", "repair", "--run", "2"])
+    assert cli.main()["state"] == "running"
+
+
+def test_deploy_show_removed(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "show", "--request-id", "repair"])
+    with pytest.raises(common.WorkflowError):
+        cli.parse_arguments()

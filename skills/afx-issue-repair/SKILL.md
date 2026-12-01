@@ -29,7 +29,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 ### 异步操作与重试
 
 - 使用 MCP 时优先调用结构化工具。deploy、client start/stop/restart 和 issue verify 等长操作先选定工具级 request_id，提交后用 afxx_operation_status 查询返回的回执 ID（deploy/verify 自动分配，区别于修复分组）；data.state=completed 只表示 CLI 调用结束；必须检查 data.result.ok/error 和 data.result.data.state/passed，后者才是远端或业务状态。从 data.result.data 取得 request_id/run 或 issue_id/round_no 继续追踪；具体诊断转到对应任务或执行查询。MCP 断开后继续查询原 request_id；unknown 时先核对远端，不换键盲目重试。restart 的调用记录成功后才进入 verify，不因收到 pending 回执就继续。
-- 部署断线后先查询 deploy list/show，不盲目重复提交；源码/配置改变后继续使用同一修复 request-id，每次 deploy 自动新增 run。同组、同租约、同包的 verify 重试取回原回执，包变化后生成新验证。
+- 部署断线后先查询 deploy list/status，不盲目重复提交；源码/配置改变后继续使用同一修复 request-id，每次 deploy 自动新增 run。同组、同租约、同包的 verify 重试取回原回执，包变化后生成新验证。
 
 首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务用 issue tasks，操作回执只用于获取状态、错误及后续查询标识。
 
@@ -89,7 +89,7 @@ afxx deploy --source "$WORKTREE" --detach --request-id <修复流程ID>
 ### 2.2 等待基线部署成功
 
 ```bash
-afxx deploy show --request-id <修复流程ID> --run <基线run>
+afxx deploy status --request-id <修复流程ID> --run <基线run>
 ```
 
 只有 `state=success` 才进入复现，并按部署前记录恢复需要的客户端会话、核对实际 worker 使用的 AF 身份。queued/running 或提交响应的 ok=true 不代表部署完成；failed/unknown 时按客户端协调说明处理恢复，不继续 replay，也不能宣称已复现。
@@ -100,16 +100,16 @@ afxx deploy show --request-id <修复流程ID> --run <基线run>
 
 ```bash
 afxx replay --dump --seed <原始seed> --request-id <流程request-id>
-afxx replay show --request-id <流程request-id> --run <run>
+afxx replay status --request-id <流程request-id> --run <run>
 ```
 
-记录 replay 返回的 request_id/run，所有修复轮次复用同一流程 request_id；每次调用都会执行，不需要 --new-run。用 replay list 查看历史、replay show --run N 查看指定一次、replay compare --runs N M 对比。
+记录 replay 返回的 request_id/run，所有修复轮次复用同一流程 request_id；每次调用都会执行，不需要 --new-run。用 replay list 查看历史、replay status --run N 查看指定一次。
 
 MCP 的 afxx_replay 直接返回 request_id/run，通过 afxx_run 调用上述查询，不查 operation_status。断线先查历史，不能盲目重复 replay。
 
 若 replay 在准备阶段退出，先按[准备阶段失败](references/replay-evidence.md)定位出错的子命令。目标 seed 实际执行且失败阶段和关键诊断与平台记录吻合后，才能报告已复现。
 
-用 replay show 查询指定 run 直到终态并取得 evidence_path，再按 [复现证据清单](references/replay-evidence.md) 读取本地报告及日志；dump 使用下面的 evidence 命令按需读取远端文件。缺失证据注明原因；保持原 seed、输入和精度语义。
+用 replay status 查询指定 run；state=success 仅表示复现与诊断流程完成，AFX 原始 task/attempt 状态是用例结果，不代表工具流程失败。按需使用 --full 读取完整结果，并按 [复现证据清单](references/replay-evidence.md) 使用 evidence list/read 读取远端 dump 和日志。修复成功以平台 verify/回归结论为准。缺失证据注明原因；保持原 seed、输入和精度语义。
 
 ```bash
 afxx evidence list --request-id <流程request-id> --run <run>
@@ -144,7 +144,7 @@ afxx deploy --source "$WORKTREE" --detach --request-id <修复流程ID>
 afxx deploy wait --request-id <修复流程ID> --run <候选run>
 ```
 
-部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy show，保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay show 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
+部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy status，保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay status 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
 
 环境一致性 WARNING 不会自动阻止 AFXX；agent 应读懂差异，并确认候选环境能用于该问题。不能把带差异的配置视为精确复现证据。平台复测执行期间不覆盖它使用的候选环境。
 

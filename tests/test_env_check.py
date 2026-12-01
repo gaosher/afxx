@@ -87,3 +87,64 @@ def test_mcp_short_id_collision(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_operations.subprocess, 'Popen', lambda *a, **kw: SimpleNamespace(pid=1))
     monkeypatch.setattr(mcp_operations, 'status', lambda key: key)
     assert mcp_operations.submit('env update', [], None, None) == 'ENV-UPDATE-'+'b'*12
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("full", [False, True])
+def test_cli_check_result_view(monkeypatch, failed, full):
+    from afxx import cli
+    import copy
+    report = {"state": "failed" if failed else "success", "captured_at": "now",
+              "connection": {"environment": "test"}, "python": {"packages": {"large": "catalog"}},
+              "runtime": {"venv_dir": "/venv"}, "cann": {"path": "/cann"}, "af": {"hash": "abc"},
+              "errors": [], "dependencies": {"passed": not failed, "checks": [
+                  {"name": "pip", "passed": True, "stdout": "success details"},
+                  {"name": "torch", "passed": not failed, "stderr": "failure details" if failed else ""}]}}
+    original = copy.deepcopy(report)
+    monkeypatch.setattr(sys, "argv", ["afxx", "env", "check"] + (["--full"] if full else []))
+    monkeypatch.setattr(cli.workflow_config, "config", lambda *a: {})
+    def check(c):
+        if failed:
+            raise common.WorkflowError("ENV_CHECK_FAILED", "torch unavailable", report)
+        return report
+    monkeypatch.setattr(jobs, "environment_check", check)
+    if failed:
+        with pytest.raises(common.WorkflowError) as error:
+            cli.main()
+        assert error.value.code == "ENV_CHECK_FAILED"
+        assert str(error.value) == "torch unavailable"
+        result = error.value.data
+    else:
+        result = cli.main()
+    if full:
+        assert result == original
+    else:
+        assert "python" not in result and "runtime" not in result
+        assert result["dependencies"]["check_count"] == 2
+        assert result["dependencies"]["failed_count"] == int(failed)
+        assert "checks" not in result["dependencies"]
+        if failed:
+            assert result["dependencies"]["failed_checks"] == [report["dependencies"]["checks"][1]]
+    assert report == original
+
+
+def test_check_collection_errors_not_hidden():
+    from afxx.query_views import environment_check
+    report = {"state": "success", "errors": [{"component": "af", "error": "probe failed"}],
+              "dependencies": {"passed": True, "checks": []}}
+    result = environment_check(report)
+    assert result["collection_error_count"] == 1
+    assert result["errors"] == report["errors"]
+    assert environment_check(None) is None
+
+
+def test_mcp_check_full_returns_directly(monkeypatch):
+    from test_mcp_tools import call
+    from afxx import mcp_server
+    monkeypatch.setattr(mcp_operations, 'submit', lambda *a: pytest.fail('no operation'))
+    async def invoke(args):
+        assert args == ['env', 'check', '--config', '/config', '--full']
+        return 0, json.dumps({'ok': True, 'data': {'state': 'success', 'python': {}}, 'error': None})
+    monkeypatch.setattr(mcp_server, 'invoke', invoke)
+    result = call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env check', 'arguments': ['--full']})
+    assert 'python' in result.structuredContent['data']

@@ -91,7 +91,7 @@ afxx env init --config /path/config.yaml
 
 ```text
 首次准备：config init → 编辑配置 → doctor → env init（成功）→ env check（同步结果）
-独立复测：deploy → status（成功）→ replay → replay show（终态，获取 evidence_path）；replay 本身不依赖 deploy
+独立复测：deploy → status（成功）→ replay → replay status（查询诊断结果）；replay 本身不依赖 deploy
 平台修复：issue claim → 复现/修改 → deploy → status（成功）
         → issue verify → issue verify-check（验证和关联回归通过）
         → 生成 summary.yaml → 人工检视 → issue submit-summary
@@ -196,8 +196,9 @@ afxx env init --config /path/config.yaml
 历史查询：
 
 - `replay list --request-id ID`：列出所有 run 及当前状态。
-- `replay show --request-id ID [--run N]`：默认最新一次，返回结果和实际环境，终态下载证据。
-- `replay compare --request-id ID --runs N M`：仅比较终态，按完整 seed/backend/shape_index 对齐，报告 changed/unchanged/added/missing/unmatched。不会推断“修复成功”。
+- `replay status --request-id ID [--run N] [--full]`：默认最新一次，返回流程状态、AFX 原始状态计数和 dump 概况；--full 返回完整结果和环境，不自动下载文件。
+
+replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：前者来自 AFX task failed、attempt fail/error/unsupported 或 shape correctness fail/error；后者仅来自 task cancelled 且 reason=no_autofuse_coverage。其他取消、运行中或缺失结果不据此归类。多后端结果不同时同一 seed 可出现在两个列表中；列表只包含 seed，不展开单例诊断。--full 保留完整记录。
 
 历史索引在 local.state_dir/replay-groups/；保留该目录才能跨 CLI/MCP 查询相同流程。断线后先查询，重复 replay 会再执行一次。
 
@@ -210,7 +211,7 @@ afxx env init --config /path/config.yaml
 | 用法 | 额外参数 | 返回 |
 | --- | --- | --- |
 | `status --request-id ID` | 无 | 运行概要，查询一次。replay 到终态时自动下载完整证据到 `/tmp`，返回 `evidence_path` 和失败基础信息 |
-| `status --request-id ID --attempt AID` | `--attempt`：AFX 执行 ID（仅用于已有内部执行记录；新 replay 使用 replay show）；`--fields A,B`：选择字段，支持 `metadata.graph` 等点路径，仅能与 `--attempt` 搭配 | 单次执行摘要或所选字段。**不触发**全量证据下载 |
+| `status --request-id ID --attempt AID` | `--attempt`：AFX 执行 ID（仅用于已有内部执行记录；新 replay 使用 replay status）；`--fields A,B`：选择字段，支持 `metadata.graph` 等点路径，仅能与 `--attempt` 搭配 | 单次执行摘要或所选字段。**不触发**全量证据下载 |
 | `status --request-id ID --wait` | `--since CURSOR`：上次状态游标；`--timeout SECONDS`：默认 30，范围 (0, 50] | 状态变化、终态或简短超时回执；replay 终态会下载证据 |
 
 约束：
@@ -352,9 +353,9 @@ afxx_operation_status({"request_id":"<返回的本机回执ID>"})
 
 MCP 断开、取消提交响应的等待或服务退出，不会停止已启动的长调用；用预先选定的 request_id 重连查询。同一台机器、同一账号下可恢复，删除记录后不能再恢复查询；无法确认远端状态时不要换键重试。这里不提供通用 cancel：停止 client/fuzz 应调用相应 CLI/MCP 接口。同步只读查询取消会结束本地查询，不代表取消远端任务。
 
-replay 不创建调用回执，直接返回 request_id/run，用 replay show 查询。
+replay 不创建调用回执，直接返回 request_id/run，用 replay status 查询。
 
-completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.data.request_id/run 继续查询 deploy show；env 从任务 ID 继续调用 afxx_job_status。verify 的回执也不等于回归通过，从返回轮次继续调用 afxx_issue_status。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
+completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.data.request_id/run 继续查询 deploy status；env 从任务 ID 继续调用 afxx_job_status。verify 的回执也不等于回归通过，从返回轮次继续调用 afxx_issue_status。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
 
 ## MCP 服务
 
@@ -491,7 +492,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 - 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 issue verify；原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、issue verify）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
-当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），afxx_run 支持 41 条 CLI 命令。
+当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），afxx_run 支持 40 条 CLI 命令。
 
 ### issue verify-check
 
@@ -503,9 +504,9 @@ state=running 表示继续等待；passed 表示任务全部明确通过，且�
 
 超时直接返回当前进度、timed_out=true、next_action=wait，查询成功仍为 ok=true；平台任务失败也通过 data.state 表达，HTTP/协议错误才返回 ok=false。多个查询不是平台原子快照，遇到不一致应复查；失败列表不读取完整日志。旧 issue status/tasks/detail/wait 保留，旧 wait 仍有自动续租行为，修复 skill 改用只读 verify-check。
 
-deploy 和 replay 使用 request_id 分组，各自从 run=1 计数，每次调用新增一轮；本地默认位于 `~/.local/state/afxx/<request_id>/{deploy,replay}/run-N/`，远端对应 `workflow-state/<request_id>/{deploy,replay}/run-N/`。本地锁分配轮次，内部执行 ID 保持唯一，提交仍有幂等保护。旧记录不搬迁，查询沿用已保存的路径。修改代码后继续使用同一分组。断线先查询 `deploy list/show` 或 `replay list/show`，不要盲目重提。
+deploy 和 replay 使用 request_id 分组，各自从 run=1 计数，每次调用新增一轮；本地默认位于 `~/.local/state/afxx/<request_id>/{deploy,replay}/run-N/`，远端对应 `workflow-state/<request_id>/{deploy,replay}/run-N/`。本地锁分配轮次，内部执行 ID 保持唯一，提交仍有幂等保护。旧记录不搬迁，查询沿用已保存的路径。修改代码后继续使用同一分组。断线先查询 `deploy list/status` 或 `replay list/status`，不要盲目重提。
 
-`afxx deploy list --request-id repair-F001` 列出部署记录；`afxx deploy show --request-id repair-F001 [--run N]` 查询最新或指定部署。历史记录不选择运行包。verify 使用 `--request-id repair-F001 --issue-id F001` 读取当前安装身份；同组/租约/包的重试复用冻结请求和回执，包变化后生成新验证。
+`afxx deploy list --request-id repair-F001` 列出部署记录；`afxx deploy status --request-id repair-F001 [--run N]` 查询最新或指定部署。历史记录不选择运行包。verify 使用 `--request-id repair-F001 --issue-id F001` 读取当前安装身份；同组/租约/包的重试复用冻结请求和回执，包变化后生成新验证。
 
 MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；使用返回的回执 ID 查询 operation_status，CLI 结果中的 request_id/run 用于分组查询。结构化 `afxx_issue` 不再接受 `deploy_job_id`，传入会报参数错误；verify 使用修复组 request_id，采集当前安装的包。CLI 的旧 `--job-id` 兼容入口不属于此结构化接口。
 
@@ -521,6 +522,8 @@ MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；
 
 `env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 request_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
 
+`env check` 默认仅返回目标环境、采集时间、state、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断，不展开成功项和全部已安装包。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。`afxx env check --full` 返回完整原始环境记录和全部检查；MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。该参数不创建任务，也不改变检查与成功判定规则。
+
 ### 更新本机 skill 和 MCP
 
 ```bash
@@ -532,20 +535,20 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仍仅支持 Codex
 
 MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新开启客户端会话。HTTP 类型的同名服务不会自动覆盖。
 
-日志跟随连接中断时，错误信息和 `data.follow_command` 返回可直接执行的 `npussh ... tail -F ...` 命令，继续查看同一任务，不重新提交。默认显示最近 100 行并持续跟随；环境任务同时跟随 `job.log` 和 `uv.log`（后者尚未创建时会等待重试）。任务结束后按 Ctrl+C 退出查看，再用 status 或 deploy show 确认终态。
+日志跟随连接中断时，错误信息和 `data.follow_command` 返回可直接执行的 `npussh ... tail -F ...` 命令，继续查看同一任务，不重新提交。默认显示最近 100 行并持续跟随；环境任务同时跟随 `job.log` 和 `uv.log`（后者尚未创建时会等待重试）。任务结束后按 Ctrl+C 退出查看，再用 status 或 deploy status 确认终态。
 
-`deploy show` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy show --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy show", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
+`deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
 `evidence list` 仅返回文件元数据和关联信息，不返回内容摘录；每页最多 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
 
-修复组进度可使用统一 status 查询（不下载 evidence）：
+修复组进度按命令组查询：
 
 ```bash
-afxx status --request-id F001 --type deploy --run 1
-afxx status --request-id F001 --type replay --run 2 --wait --timeout 30
+afxx deploy status --request-id F001 --run 1
+afxx replay status --request-id F001 --run 2
 ```
 
-`--type` 区分独立计数的 deploy/replay；`--run` 省略时固定查询开始时的最新轮次，返回实际 run，后续轮询建议显式携带。支持原有 `--since`、`--attempt`、`--fields`。不传 `--type` 保留原独立任务查询方式，env 任务仍只需其 ENV ID。MCP 对应 `afxx_job_status(request_id=..., task_type="replay", run=2)`。
+deploy/replay 的 --run 分别计数；省略时查询最新轮次，后续查询建议固定返回的 run。MCP 使用 afxx_run(command="replay status", arguments=["--request-id", "F001", "--run", "2"])；需要完整诊断时追加 --full。旧 replay show 和 status --type replay 入口已移除。env 任务仍通过 status --request-id ENV-ID 查询。
 
 verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远端通过 AFX status 采集包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 request_id，复用已冻结的 request_key。
 
@@ -640,3 +643,8 @@ afxx issue tasks --issue-id MF2768 --round-no 1 --task-id 123 --full
 支持 --status、--result、--function-status、--fail-stage 精确筛选，多项同时生效。--offset 默认 0；--limit 默认 20、最大 100。--full 保留筛选与分页，不返回整轮全部任务。任务状态变化时，筛选后的分页位置也可能变化；稳定遍历建议在轮次终态后进行。
 
 这是 AFXX 展示层分页：当前平台接口仍返回整轮列表，因此减少的是 agent 收到的内容，而不是平台 HTTP 响应大小。verify-check/wait-for-verify 的内部完整任务判断不变。MCP 的 afxx_run(command="issue tasks", arguments=[...]) 使用相同规则。
+
+
+### deploy status
+
+`afxx deploy status --request-id ID [--run N]` 查询紧凑部署状态；省略 run 时选最新轮次，响应返回实际 run。默认包含部署摘要，不下载报告或日志。状态字段按阶段出现，包括 state、phase、exit_code、error_code/error、log、available_details、client_coordination、installation_state 和依赖检查摘要。需要部署报告和环境详情时使用 deploy status --full；持续等待使用 deploy wait。
