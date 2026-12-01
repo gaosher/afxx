@@ -20,9 +20,12 @@ def submit(c, request, request_id, dry_run=False):
     return {key: data.get(key) for key in ("request_id", "run", "state", "dry_run", "local", "remote")}
 
 
-def _view(c, entry, full=False):
+def _view(c, entry, full=False, *, overview=False):
     out = {key: entry[key] for key in ("run", "created_at", "dry_run", "state", "submission_error") if key in entry}
     if entry["dry_run"]:
+        if overview:
+            return {**{key: out[key] for key in ("run", "created_at", "state") if key in out},
+                    "total": None, "collected": 0}
         return out
     raw = jobs.query_job(c, entry["execution"])
     out["state"] = raw["state"]
@@ -33,6 +36,10 @@ def _view(c, entry, full=False):
     for key in ("job", "deployment", "passed"):
         report.pop(key, None)
     references = report.get("references", [])
+    if overview:
+        return {**{key: out[key] for key in ("run", "created_at", "state") if key in out},
+                "total": report.get("batch", {}).get("total"),
+                "collected": sum(row.get("state") == "collected" for row in references)}
     tasks = {(row.get("receipt", {}).get("queue"), task["id"]): task
              for row in references for task in row.get("tasks", [])}
     attempts = {attempt["id"]: attempt for attempt in report.get("attempts", [])}
@@ -91,7 +98,7 @@ def _view(c, entry, full=False):
 
 def list_runs(c, request_id):
     c = run_groups.history_config(c, request_id, "replay")
-    return {"request_id": request_id, "runs": [_view(c, entry) for entry in _load(c, request_id)["runs"]]}
+    return {"request_id": request_id, "runs": [_view(c, entry, overview=True) for entry in _load(c, request_id)["runs"]]}
 
 
 def status(c, request_id, run=None, *, full=False):

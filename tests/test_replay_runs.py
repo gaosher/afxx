@@ -228,3 +228,34 @@ def test_status_seed_lists_use_raw_results_and_deduplicate(cfg, monkeypatch):
     assert 'result' not in value and 'failures' not in value
     assert value['counts']['task_state'] == {'cancelled': 3, 'failed': 1, 'running': 1}
     assert runs._view(cfg, {'run': 1, 'execution': 'e', 'dry_run': False}, full=True)['result'] == report
+
+
+@pytest.mark.parametrize('state', ['queued', 'running', 'success', 'failed'])
+def test_list_is_round_overview_only(cfg, monkeypatch, state):
+    monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
+    runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+    report = {
+        'batch': {'total': 100},
+        'references': [{'state': 'collected'}, {'state': 'pending'}],
+        'attempts': [{'id': 'a', 'seed': 'ABC', 'status': 'error',
+                      'diagnostics': 'x' * 100000}],
+        'evidence': {'files': [{'category': 'af_dump', 'path': '/large/dump'}]},
+    }
+    monkeypatch.setattr(jobs, 'query_job', lambda *a: {
+        'state': state, 'error': 'large diagnostics', 'result.json': report})
+    monkeypatch.setattr(jobs, 'localize_replay', lambda *a: pytest.fail('no downloads'))
+    overview = runs.list_runs(cfg, 'repair')
+    row = overview['runs'][0]
+    assert set(row) == {'run', 'created_at', 'state', 'total', 'collected'}
+    assert row['run'] == 1 and row['state'] == state
+    assert row['total'] == 100 and row['collected'] == 1
+    assert runs.status(cfg, 'repair')['failed_seeds'] == ['ABC']
+
+
+def test_list_unknown_total_and_dry_run(cfg, monkeypatch):
+    monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'prepared'})
+    runs.submit(cfg, {'seeds': ['ABC']}, 'repair', True)
+    monkeypatch.setattr(jobs, 'query_job', lambda *a: pytest.fail('dry run is local'))
+    row = runs.list_runs(cfg, 'repair')['runs'][0]
+    assert row['total'] is None and row['collected'] == 0
+    assert set(row) == {'run', 'created_at', 'state', 'total', 'collected'}

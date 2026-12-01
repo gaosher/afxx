@@ -287,7 +287,7 @@ replay 会校验当前环境中的 afx client 唯一性，多个存活 client �
 #### 复跑结果展示
 
 ```bash
-# 列出本组所有复跑记录
+# 列出本组复跑轮次概览：轮次、创建时间、状态、总数和已收集数量
 # 比如：run-1、run-2、run-3
 afxx replay list --request-id repair-F001
 

@@ -195,7 +195,7 @@ afxx env init --config /path/config.yaml
 
 历史查询：
 
-- `replay list --request-id ID`：列出所有 run 及当前状态。
+- `replay list --request-id ID`：仅列出各轮 run、created_at、state、total、collected；total 尚未知时为 null。用 replay status 查看某轮的状态计数、seed 列表和 dump 概况。
 - `replay status --request-id ID [--run N] [--full]`：默认最新一次，返回流程状态、AFX 原始状态计数和 dump 概况；--full 返回完整结果和环境，不自动下载文件。
 
 replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：前者来自 AFX task failed、attempt fail/error/unsupported 或 shape correctness fail/error；后者仅来自 task cancelled 且 reason=no_autofuse_coverage。其他取消、运行中或缺失结果不据此归类。多后端结果不同时同一 seed 可出现在两个列表中；列表只包含 seed，不展开单例诊断。--full 保留完整记录。
