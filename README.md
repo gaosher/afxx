@@ -44,6 +44,8 @@ afxx doctor
 
 如需领取 issue、上传结果或提交验证，还需配置 **AFX 平台地址和 token**。交互执行 `env init` 时会引导准备 token；非交互式运行需先准备好本地 token 文件。
 
+纯平台查询及 issue 领取只需平台配置，不必先初始化 NPU。已有任务的状态、结果和证据查询使用提交时保存的环境配置；当前配置只用于定位本地记录。新部署、复跑和 verify 仍使用当前配置。详见[配置选择](docs/CONFIGURATION.md#创建和选择配置)。
+
 完整字段说明见[配置说明](docs/CONFIGURATION.md)，默认值见[YAML 模板](afxx/resources/config.example.yaml)。
 
 > `config init` 不覆盖已有文件。

@@ -13,7 +13,7 @@ def test_concurrent_allocation_and_frozen_context(cfg, monkeypatch):
     assert len({row['execution'] for row in runs._load(cfg, 'repair')['runs']}) == 8
     cfg['connection']['environment'] = 'different'
     with pytest.raises(common.WorkflowError, match='state_dir'):
-        runs.list_runs(cfg, 'repair')
+        runs.submit(cfg, {'seeds':['ABC']}, 'repair')
 
 
 def test_submission_failure_remains_queryable(cfg, monkeypatch):
@@ -139,11 +139,10 @@ def test_evidence_selects_run_and_pins_latest(cfg,monkeypatch,action):
     assert calls[-1][2]['sha256']=='a'*64
 
 
-@pytest.mark.parametrize('problem', ['missing','run','dry','conflict'])
+@pytest.mark.parametrize('problem', ['missing','run','dry'])
 def test_evidence_rejects_invalid_group_before_remote(cfg,monkeypatch,problem):
     monkeypatch.setattr(jobs,'submit',lambda *a:{'state':'prepared'})
     runs.submit(cfg,{'seeds':['A']},'repair',problem=='dry')
     monkeypatch.setattr(jobs,'query_evidence',lambda *a,**k:pytest.fail('must not query remote'))
-    if problem=='conflict':cfg['connection']['environment']='other'
     with pytest.raises(common.WorkflowError):
         runs.evidence(cfg,'missing' if problem=='missing' else 'repair',0 if problem=='run' else None,'list')

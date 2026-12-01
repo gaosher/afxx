@@ -46,14 +46,17 @@ def _view(c, entry, full=False, download=True):
 
 
 def list_runs(c, request_id):
+    c = run_groups.history_config(c, request_id, "replay")
     return {"request_id": request_id, "runs": [_view(c, entry) for entry in _load(c, request_id)["runs"]]}
 
 
 def show(c, request_id, run=None, *, download=True):
+    c = run_groups.history_config(c, request_id, "replay")
     return {"request_id": request_id, **_view(c, _select(c, request_id, run), full=True, download=download)}
 
 
 def evidence(c, request_id, run, action, **options):
+    c = run_groups.history_config(c, request_id, "replay")
     """Resolve once so pagination can remain pinned to the returned run."""
     entry = _select(c, request_id, run)
     common.require_code(not entry["dry_run"], "EVIDENCE_UNAVAILABLE",

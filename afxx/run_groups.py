@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import uuid
 import subprocess
-from afxx import common, jobs
+from afxx import common, jobs, config
+from copy import deepcopy
 
 
 def _path(c, request_id, kind):
@@ -15,19 +16,28 @@ def _context(c):
     return {"environment": c["connection"]["environment"], "state_dir": c["remote"]["state_dir"]}
 
 
-def load(c, request_id, kind):
+def load(c, request_id, kind, *, check_context=False):
     path = _path(c, request_id, kind)
     common.require_code(path.exists(), kind.upper() + "_NOT_FOUND", "未找到 " + kind + " 分组：" + request_id)
     value = common.read(path)
-    common.require_code(value["context"] == _context(c), "CONFIG_CONFLICT",
+    common.require_code(not check_context or value["context"] == _context(c), "CONFIG_CONFLICT",
                         kind + " 分组的远端环境或 state_dir 与当前配置不同")
+    return value
+
+
+def history_config(c, request_id, kind):
+    context = load(c, request_id, kind)["context"]
+    value = deepcopy(c)
+    value["connection"] = {"environment": context["environment"]}
+    value["remote"] = {"state_dir": context["state_dir"]}
+    config.validate_history_destination(value)
     return value
 
 
 def update(c, request_id, run, kind, **fields):
     path = _path(c, request_id, kind)
     with common.lock(path.with_suffix(".lock")):
-        group = load(c, request_id, kind)
+        group = load(c, request_id, kind, check_context=True)
         group["runs"][run - 1].update(fields)
         common.write(path, group)
 
@@ -35,7 +45,7 @@ def update(c, request_id, run, kind, **fields):
 def submit(c, request, request_id, dry_run=False, *, kind):
     path = _path(c, request_id, kind)
     with common.lock(path.with_suffix(".lock")):
-        group = load(c, request_id, kind) if path.exists() else {
+        group = load(c, request_id, kind, check_context=True) if path.exists() else {
             "request_id": request_id, "context": _context(c), "runs": []}
         run = len(group["runs"]) + 1
         execution = uuid.uuid4().hex
@@ -68,6 +78,7 @@ def select(c, request_id, run, kind):
 
 def status(c, request_id, kind, run=None, *, wait=False, since=None, timeout=30,
            attempt_id=None, fields=None):
+    c = history_config(c, request_id, kind)
     # Resolve latest once, including while waiting; never switch runs mid-poll.
     entry = select(c, request_id, run, kind)
     if entry['dry_run']:

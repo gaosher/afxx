@@ -5,6 +5,7 @@ from afxx import cli, common, deploy_wait as w
 
 @pytest.fixture
 def waiting(monkeypatch):
+    monkeypatch.setattr(w.run_groups, "history_config", lambda c, *a: c)
     selected = []
     monkeypatch.setattr(w.run_groups, 'select', lambda c, key, run, kind:
                         selected.append(run) or {'run':2, 'execution':'fixed', 'dry_run':False})
@@ -75,6 +76,7 @@ def test_invalid_timeout(timeout):
 
 
 def test_dry_run_rejected(monkeypatch):
+    monkeypatch.setattr(w.run_groups, "history_config", lambda c, *a: c)
     monkeypatch.setattr(w.run_groups,'select',lambda *a: {'run':1,'dry_run':True})
     with pytest.raises(common.WorkflowError): w.wait_for_deploy({},'F001')
 

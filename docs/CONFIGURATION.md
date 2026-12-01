@@ -10,7 +10,14 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 
 `config init` 在终端中交互填写源码目录、NPU 环境名和工作目录；选择启用 MLIR 时再填写 LLVM/LLD。保留模板注释并拒绝覆盖已有文件，根据需要修改 Python/CANN 选项。私人配置不要纳入版本控制。
 
-所有命令（包括 env init/update）默认读取 `~/.config/afxx/config.yaml`，仅显式 `--config` 覆盖。不读取 AFXX_CONFIG、XDG_CONFIG_HOME 或工作目录配置。`config init --source <源码目录>` 在默认位置生成配置；`--output` 可指定其他位置，已有文件不会覆盖。
+默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
+
+- `case`、`platform`、`retest list`，以及除 `issue verify` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
+- `deploy/replay list/show/compare`、`deploy wait`、`status`、`evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
+- 环境操作、新部署、新复跑、client 管理和 `issue verify`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
+
+已有分组不能通过修改当前配置迁移到另一 NPU 或工作目录后继续提交新轮次；应使用新分组。冻结配置及本地索引用于查询定位，不应删除。提交尚未写出配置时，只能按分组记录的原目标检查状态；找不到本地任务记录时不会猜测当前远端目录。
+
 
 配置使用 YAML 普通映射、列表和标量。日期、版本号使用带引号的字符串。加载器拒绝重复键、自定义标签、合并键及不支持的数据类型。路径填写绝对路径，配置中的 `~`、`$HOME` 不展开。远端运行路径采用字母、数字及 `_./+-`，避免空格和 shell 元字符。
 

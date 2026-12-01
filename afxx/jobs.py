@@ -401,6 +401,8 @@ def remote(c, argv):
 
 
 def query_job(c, job_id, action="status"):
+    if (workflow_common.local_job(c, job_id) / "config.yaml").exists():
+        c = workflow_config.frozen_config(c, job_id)
     return remote(
         c,
         [
@@ -532,6 +534,8 @@ def submit(c, request, request_id, dry_run):
 
 
 def query_evidence(c, job_id, action, *, path=None, offset=0, limit=8192, sha256=None):
+    if (workflow_common.local_job(c, job_id) / "config.yaml").exists():
+        c = workflow_config.frozen_config(c, job_id)
     import inspect
     from afxx.afx import replay
     workflow_common.require_code(offset >= 0 and 1 <= limit <= 65536,
@@ -560,6 +564,8 @@ except (OSError, ValueError, KeyError) as error:
 
 
 def query_status(c, job_id, *, full=False, attempt_id=None, fields=None):
+    if (workflow_common.local_job(c, job_id) / "config.yaml").exists():
+        c = workflow_config.frozen_config(c, job_id)
     import inspect
     from afxx.job_view import status_view
     from afxx.afx.replay import failure_index
@@ -608,6 +614,8 @@ def wait_status(c, job_id, *, since=None, timeout=30, download=True):
 def localize_replay(c, job_id, data):
     if data.get("state") not in {"success", "failed"} or not ("replay" in data or data.get("task_type") == "replay"):
         return data
+    if (workflow_common.local_job(c, job_id) / "config.yaml").exists():
+        c = workflow_config.frozen_config(c, job_id)
     from afxx import evidence_bundle
     directory = evidence_bundle.download(c, job_id, remote)
     return evidence_bundle.terminal_result(directory, dict(data, job_id=job_id))

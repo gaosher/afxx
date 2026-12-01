@@ -152,7 +152,7 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
         return value
 
     monkeypatch.setattr(p, "call", api)
-    monkeypatch.setattr(afxx.cli.workflow_config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(afxx.cli.workflow_config, "config", lambda *args: platform_cfg)
 
     def cli(command, *args):
         monkeypatch.setattr(

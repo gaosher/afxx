@@ -1,6 +1,6 @@
 # Agent 调用约定
 
-所有命令（包括 env init/update）默认读取 `~/.config/afxx/config.yaml`，仅显式 `--config` 覆盖。不读取 AFXX_CONFIG、XDG_CONFIG_HOME 或工作目录配置。`config init --source <源码目录>` 在默认位置生成配置；`--output` 可指定其他位置，已有文件不会覆盖。
+命令默认从 `~/.config/afxx/config.yaml` 读取所需字段，可用 `--config` 覆盖。纯平台命令不依赖 NPU/构建配置；历史任务查询使用本地索引及提交时冻结的配置，当前环境配置变更不改变查询目标。新任务仍使用当前配置。详见[配置选择](CONFIGURATION.md#创建和选择配置)。
 
 MCP 优先使用结构化工具。长操作先选定 request_id，再提交并用 afxx_operation_status 查询；completed 后读取 data.result 中的结果摘要；具体诊断优先转到对应任务查询；仅分项不足时使用 full=True，随后按下表追踪 job 或验证轮次。MCP 取消/断开不停止已提交的长操作；unknown 不得视为成功或直接换键重试。工具 config 与 arguments 内 --config 冲突时不执行。详见 [MCP 调用](afxx-commands.md#11-mcp-调用)。
 

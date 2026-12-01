@@ -391,7 +391,13 @@ def main():
         "request-id 必须为 1–128 位字母、数字、下划线、点或连字符。",
     )
     try:
-        c = workflow_config.config(args.config)
+        scope = "full"
+        if (args.command.startswith(("case-", "platform-")) or args.command == "retest-list"
+                or args.command.startswith("issue-") and args.command != "issue-verify"):
+            scope = "platform"
+        elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
+            scope = "history"
+        c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
     except workflow_common.WorkflowError:
         raise
     except FileNotFoundError as error:
@@ -442,7 +448,7 @@ def main():
         return query_views.execution(platform.execution_detail(c, args.exec_uuid), full=args.full,
                                     section=args.section, offset=args.offset, limit=args.limit)
     if args.command.startswith("issue-"):
-        workflow_config.platform_settings(c)
+        workflow_config.platform_settings(c, remote=args.command == "issue-verify")
         if args.command == "issue-list":
             return platform.issue_list(c, **{key: getattr(args, key) for key in ("dimension", "backend", "status", "q", "after", "limit")})
         if args.command == "issue-cases":
@@ -529,6 +535,7 @@ def main():
             return run_groups.status(c, args.request_id, args.type, args.run, wait=args.wait,
                                      since=args.since, timeout=args.timeout if args.timeout is not None else 30,
                                      attempt_id=args.attempt, fields=fields)
+        c = workflow_config.frozen_config(c, args.job)
         if args.wait:
             return workflow_jobs.wait_status(c, args.job, since=args.since,
                                              timeout=args.timeout if args.timeout is not None else 30)

@@ -95,7 +95,7 @@ def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, 
     args = ['afxx', 'evidence', action, '--request-id', 'repair', '--run', '2']
     if action == 'read': args += ['--path', str(results/'dump/a.mlir'), '--offset', '4']
     monkeypatch.setattr(sys, 'argv', args)
-    monkeypatch.setattr(config, 'config', lambda _: {})
+    monkeypatch.setattr(config, 'config', lambda *args: {})
     monkeypatch.setattr(jobs, 'local_preflight', lambda command, *_: None)
     monkeypatch.setattr(replay_runs, 'evidence', lambda c, rid, run, act, **kw: dict(request_id=rid, run=run, action=act, **kw))
     assert cli.cli() == 0

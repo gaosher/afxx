@@ -323,8 +323,47 @@ def normalize_config(raw):
     return c
 
 
-def config(path):
-    return validate_config(normalize_config(read_config(path)))
+def config(path, scope="full"):
+    if scope == "full":
+        return validate_config(normalize_config(read_config(path)))
+    # History needs only the local index, even if the current config was removed.
+    raw = read_config(path) if Path(path).exists() or scope != "history" else {}
+    workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")
+    local = raw.get("local", {})
+    workflow_common.require(isinstance(local, dict), "local must be a mapping")
+    state = local.get("state_dir") or str(Path.home() / ".local/state/afxx")
+    workflow_common.require(isinstance(state, str) and Path(state).is_absolute()
+                            and ".." not in Path(state).parts, "invalid local.state_dir")
+    c = {"local": {"state_dir": state}}
+    if scope == "history":
+        return c
+    workflow_common.require(scope == "platform", "invalid configuration scope")
+    p = raw.get("platform", {})
+    workflow_common.require(isinstance(p, dict), "platform must be a mapping")
+    c["platform"] = dict(p)
+    c["platform"]["token_file"] = p.get("token_file") or str(Path.home() / ".config/afxx/auth/afx.token")
+    platform_settings(c, remote=False)
+    return c
+
+
+def frozen_config(c, execution):
+    """Read submitted values without applying today's full configuration schema."""
+    path = workflow_common.local_job(c, execution) / "config.yaml"
+    workflow_common.require_code(path.exists(), "JOB_NOT_FOUND", "未找到任务配置：" + str(path))
+    saved = workflow_common.read(path)
+    validate_history_destination(saved)
+    # Keep the index location used to find this record, not an obsolete local path.
+    saved["local"]["state_dir"] = c["local"]["state_dir"]
+    return saved
+
+
+def validate_history_destination(c):
+    environment = c.get("connection", {}).get("environment")
+    directory = c.get("remote", {}).get("state_dir")
+    workflow_common.require(isinstance(environment, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", environment),
+                            "invalid recorded environment")
+    workflow_common.require(isinstance(directory, str) and re.fullmatch(r"/[A-Za-z0-9_./+\-]+", directory)
+                            and ".." not in Path(directory).parts, "invalid recorded remote state_dir")
 
 
 def validate_config(c):
@@ -415,10 +454,11 @@ def validate_config(c):
     return c
 
 
-def platform_settings(c):
+def platform_settings(c, *, remote=True):
     p = c.get("platform", {})
     workflow_common.require(
-        set(p) - {"client_token_file"} == {"url", "agent_id", "token_file", "remote_token_file"},
+        ({"url", "agent_id", "token_file", "remote_token_file"} if remote else {"url", "agent_id", "token_file"}) <= set(p)
+        and not set(p) - {"url", "agent_id", "token_file", "remote_token_file", "client_token_file"},
         "fill platform configuration",
     )
     workflow_common.require(isinstance(p["url"], str), "fill platform.url")
@@ -437,12 +477,12 @@ def platform_settings(c):
         and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", p["agent_id"]),
         "invalid platform.agent_id",
     )
-    for key in ("token_file", "remote_token_file"):
+    for key in (("token_file", "remote_token_file") if remote else ("token_file",)):
         workflow_common.require(
             isinstance(p[key], str) and Path(p[key]).is_absolute(),
             "fill platform." + key,
         )
-    if p.get("client_token_file") is not None:
+    if remote and p.get("client_token_file") is not None:
         workflow_common.require(isinstance(p["client_token_file"], str) and Path(p["client_token_file"]).is_absolute(),
                                 "platform.client_token_file must be an absolute remote path")
     return p

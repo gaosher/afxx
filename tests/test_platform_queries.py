@@ -16,7 +16,7 @@ CASES = [
 @pytest.mark.parametrize("args,path,data", CASES)
 def test_queries_are_local_read_only_without_claim(platform_cfg, monkeypatch, capsys, args, path, data):
     monkeypatch.setattr(sys, "argv", ["afxx", *args])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: pytest.fail("must not use NPU"))
     monkeypatch.setattr(p, "claimed", lambda *a: pytest.fail("must not require lease"))
     def api(c, method, target, body=None, **kw):
@@ -43,7 +43,7 @@ def test_queries_are_local_read_only_without_claim(platform_cfg, monkeypatch, ca
 ])
 def test_invalid_query_never_reaches_platform(platform_cfg, monkeypatch, capsys, args):
     monkeypatch.setattr(sys, "argv", ["afxx", *args])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(p, "call", lambda *a, **k: pytest.fail("invalid request"))
     assert cli.cli() == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "INVALID_ARGUMENT"
@@ -52,7 +52,7 @@ def test_invalid_query_never_reaches_platform(platform_cfg, monkeypatch, capsys,
 def test_query_platform_errors_propagate(platform_cfg, monkeypatch, capsys):
     args = ["issue", "detail", "--issue-id", "F152"]
     monkeypatch.setattr(sys, "argv", ["afxx", *args])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     def fail(*a, **kw):
         raise common.WorkflowError("PLATFORM_NOT_FOUND", "not found")
     monkeypatch.setattr(p, "call", fail)
@@ -87,7 +87,7 @@ def test_issue_control_commands_route_and_return_public_response(platform_cfg, m
     if action != "renew":
         args += ["--round-no", "2"]
     monkeypatch.setattr(sys, "argv", args)
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: pytest.fail("must not use NPU"))
     lease = {"id": "F152", "lease_id": "lease"}
     monkeypatch.setattr(p, "claimed", lambda c, issue: lease)
@@ -164,7 +164,7 @@ def test_new_query_invalid_response(platform_cfg, monkeypatch, query, args):
 
 def test_release_cli_uses_local_lease(platform_cfg, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["afxx", "issue", "release", "--issue-id", "F152", "--request-key", "release-1"])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: pytest.fail("must not use NPU"))
     common.write(p.record_path(platform_cfg, "F152"), dict(id="F152", lease_id="lease", platform_url=platform_cfg["platform"]["url"], agent_id="agent-1"))
     def api(c, method, target, body):
@@ -296,7 +296,7 @@ def test_round_summary_optional_tasks(platform_cfg, monkeypatch, regression):
 
 def test_cli_issue_status_include_tasks(platform_cfg, monkeypatch, capsys):
     monkeypatch.setattr(sys,'argv',['afxx','issue','status','--issue-id','F152','--round-no','2','--include-tasks'])
-    monkeypatch.setattr(config,'config',lambda _: platform_cfg)
+    monkeypatch.setattr(config,'config',lambda *args: platform_cfg)
     def poll(c,issue,number,*,include_tasks=False):
         assert issue=='F152' and number==2 and include_tasks
         return {'verification':{'tasks':[]},'regression':None}
@@ -311,7 +311,7 @@ def test_claim_id_required(platform_cfg, monkeypatch, capsys):
 
 def test_verify_check_cli_readonly(platform_cfg,monkeypatch,capsys):
     monkeypatch.setattr(sys,'argv',['afxx','issue','verify-check','--issue-id','F152','--round-no','1','--wait','--timeout','30'])
-    monkeypatch.setattr(config,'config',lambda _:platform_cfg)
+    monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:pytest.fail('no NPU'))
     def check(c,issue,n,**kw):
         assert issue=='F152' and n==1 and kw==dict(wait=True,timeout=30)
@@ -359,7 +359,7 @@ def test_mutation_key_identity():
 def test_release_cli_default_key(platform_cfg, monkeypatch, capsys):
     common.write(p.record_path(platform_cfg, "F152"), dict(id="F152", lease_id="lease", platform_url=platform_cfg["platform"]["url"], agent_id="agent-1"))
     monkeypatch.setattr(sys, "argv", ["afxx", "issue", "release", "--issue-id", "F152"])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     def api(c, method, target, body):
         assert body["request_key"].startswith("release-")
         return dict(issue_id="F152", status="open")
@@ -380,7 +380,7 @@ def test_issue_id_rejects_invalid_path_tokens(identity):
 
 
 def test_cli_claim_multiletter_id_is_sent_and_saved_unchanged(platform_cfg, monkeypatch, capsys):
-    monkeypatch.setattr(config, 'config', lambda _: platform_cfg)
+    monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
     monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'claim', '--issue-id', 'MF2768', '--request-id', 'claim-mf'])
     def api(c, method, path, body=None, **kwargs):
         assert method == 'POST' and path == '/api/issues/claim'

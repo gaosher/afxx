@@ -22,7 +22,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def call(c, method, path, body=None, *, remote=False):
-    p = workflow_config.platform_settings(c)
+    p = workflow_config.platform_settings(c, remote=remote)
     try:
         token = (
             Path(p["remote_token_file" if remote else "token_file"]).read_text().strip()
@@ -98,7 +98,7 @@ def record_path(c, issue_id):
 def claimed(c, issue_id, *, allow_released=False):
     value = workflow_common.read(record_path(c, issue_id))
     workflow_common.require(
-        value["platform_url"] == workflow_config.platform_settings(c)["url"]
+        value["platform_url"] == workflow_config.platform_settings(c, remote=False)["url"]
         and value["agent_id"] == c["platform"]["agent_id"],
         "issue belongs to another platform or agent",
     )
@@ -108,7 +108,7 @@ def claimed(c, issue_id, *, allow_released=False):
 
 
 def claim(c, request_key, *, issue_id=None):
-    p = workflow_config.platform_settings(c)
+    p = workflow_config.platform_settings(c, remote=False)
     body = {"agent_id": p["agent_id"], "request_key": request_key}
     if issue_id is not None:
         body["issue_id"] = validate_issue_id(issue_id)
@@ -172,7 +172,7 @@ def summarize(c, issue_id, summary_file, request_key=None):
         "SUMMARY_INVALID", "summary must contain kind/title/symptom/root_cause/solution and only supported knowledge fields",
     )
     lease = claimed(c, issue_id)
-    context = {"platform_url": workflow_config.platform_settings(c)["url"], "agent_id": c["platform"]["agent_id"]}
+    context = {"platform_url": workflow_config.platform_settings(c, remote=False)["url"], "agent_id": c["platform"]["agent_id"]}
     body = {"lease_id": lease["lease_id"], "knowledge": knowledge}
     request_key = mutation_request_key("summary", issue_id, context, body, request_key)
     body["request_key"] = request_key

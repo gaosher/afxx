@@ -8,6 +8,7 @@ from afxx import common, jobs, run_groups
 def wait_for_deploy(c, request_id, run=None, *, timeout=None):
     common.require(timeout is None or (type(timeout) in (int, float) and math.isfinite(timeout) and timeout > 0),
                    'timeout must be a positive finite number')
+    c = run_groups.history_config(c, request_id, 'deploy')
     entry = run_groups.select(c, request_id, run, 'deploy')
     identity = dict(request_id=request_id, run=entry['run'], task_type='deploy')
     common.require_code(not entry['dry_run'], 'INVALID_ARGUMENT', 'cannot wait for a dry-run deployment')

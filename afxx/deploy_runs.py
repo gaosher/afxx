@@ -38,8 +38,10 @@ def view(c, entry, full=False):
 
 
 def list_runs(c, request_id):
+    c = run_groups.history_config(c, request_id, "deploy")
     return {"request_id": request_id, "runs": [view(c, entry) for entry in run_groups.load(c, request_id, "deploy")["runs"]]}
 
 
 def show(c, request_id, run=None, full=False):
+    c = run_groups.history_config(c, request_id, "deploy")
     return {"request_id": request_id, **view(c, run_groups.select(c, request_id, run, "deploy"), full)}

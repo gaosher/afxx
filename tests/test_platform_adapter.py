@@ -245,7 +245,7 @@ def test_issue_cli_uses_http_without_npussh(platform_cfg, monkeypatch):
     monkeypatch.setattr(
         sys, "argv", ["afxx/cli.py", "issue", "preview", "--issue-id", REPAIR]
     )
-    monkeypatch.setattr(workflow_config, "config", lambda path: platform_cfg)
+    monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(
         workflow_jobs, "local_preflight", lambda *a: pytest.fail("must not connect")
     )
@@ -257,7 +257,7 @@ def test_issue_cli_uses_http_without_npussh(platform_cfg, monkeypatch):
 
 def test_deploy_does_not_require_issue_lease(platform_cfg, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--request-id", "repair", "--dry-run"])
-    monkeypatch.setattr(workflow_config, "config", lambda path: platform_cfg)
+    monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: pytest.fail("deploy must not read lease"))
     monkeypatch.setattr(p, "renew", lambda *a, **kw: pytest.fail("deploy must not renew"))
@@ -275,7 +275,7 @@ def test_retry_cli_returns_remote_receipt(platform_cfg, monkeypatch):
     monkeypatch.setattr(
         sys, "argv", ["afxx/cli.py", "issue", "verify", "--job", "a" * 32]
     )
-    monkeypatch.setattr(workflow_config, "config", lambda path: platform_cfg)
+    monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(
         workflow_jobs,
@@ -336,7 +336,7 @@ def test_issue_verify_propagates_remote_failure(
     monkeypatch.setattr(
         sys, "argv", ["workflow", "issue", "verify", "--job-id", "a" * 32]
     )
-    monkeypatch.setattr(workflow_config, "config", lambda path: platform_cfg)
+    monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
 
     def fail(_path):
@@ -356,7 +356,7 @@ def test_issue_verify_accepts_text_only_failure(platform_cfg, monkeypatch):
     monkeypatch.setattr(
         sys, "argv", ["workflow", "issue", "verify", "--job-id", "a" * 32]
     )
-    monkeypatch.setattr(workflow_config, "config", lambda path: platform_cfg)
+    monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
     monkeypatch.setattr(
         workflow_jobs,

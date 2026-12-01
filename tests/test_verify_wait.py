@@ -75,7 +75,7 @@ def test_timeout_invalid(timeout):
 def test_cli_routes_to_waiter(monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['afxx','issue','wait-for-verify','--issue-id','F152','--round-no','1'])
     monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: {})
-    monkeypatch.setattr(cli.workflow_config, 'platform_settings', lambda *a: {})
+    monkeypatch.setattr(cli.workflow_config, 'platform_settings', lambda *a, **kw: {})
     monkeypatch.setattr(w, 'wait_for_verify', lambda c, i, n, **kw: {'issue_id':i, 'round_no':n})
     assert cli.main() == {'issue_id':'F152', 'round_no':1}
 

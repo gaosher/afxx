@@ -224,6 +224,7 @@ def test_worker_phase_error_code(cfg, tmp_path, monkeypatch):
 
 
 def test_status_failure_is_successful_query(cfg, tmp_path, monkeypatch, capsys):
+    workflow_common.write(workflow_common.local_job(cfg, "a" * 32) / "config.yaml", cfg)
     p = tmp_path / "config.yaml"
     workflow_common.write(p, cfg)
     monkeypatch.setattr(
@@ -505,7 +506,7 @@ def test_invalid_arguments_stop_before_config_or_io(args, monkeypatch, capsys):
 
 def test_replay_groups_without_deploy(cfg, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["workflow", "replay", "--request-id", "repair", "--seed", "123"])
-    monkeypatch.setattr(w.workflow_config, "config", lambda path: cfg)
+    monkeypatch.setattr(w.workflow_config, "config", lambda *args: cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     requests = []
     def submit(c, request, *args):

@@ -19,7 +19,7 @@ def test_deploy_rounds_are_isolated_from_replay(cfg, monkeypatch):
     assert len(run_groups.load(cfg, "repair", "deploy")["runs"]) == 8
     cfg["connection"]["environment"] = "other"
     with pytest.raises(common.WorkflowError, match="state_dir"):
-        deploy_runs.list_runs(cfg, "repair")
+        deploy_runs.submit(cfg, {"command": "deploy"}, "repair")
 
 
 def test_uncertain_submission_keeps_round_and_can_query(cfg, monkeypatch):
@@ -147,6 +147,7 @@ def test_grouped_path_rejects_invalid_components(group, run):
 def test_show_compact_preserves_diagnostics_and_full_details(cfg, monkeypatch):
     import json
     entry = {'execution': 'internal', 'run': 1, 'dry_run': False}
+    monkeypatch.setattr(run_groups, 'history_config', lambda c, *a: c)
     monkeypatch.setattr(run_groups, 'select', lambda *a: entry)
     raw = {'state': 'running', 'phase': 'build', 'log': '/remote/job.log',
            'result.json': {'package': '/pkg.run', 'package_sha256': 'abc',
@@ -176,6 +177,7 @@ def test_show_full_argument(monkeypatch):
 @pytest.mark.parametrize('kind', ['deploy', 'replay'])
 @pytest.mark.parametrize('wait', [False, True])
 def test_group_status_resolves_once_without_evidence(cfg, monkeypatch, kind, wait):
+    monkeypatch.setattr(run_groups, "history_config", lambda c, *a: c)
     selections=[]
     def select(c, request_id, run, selected_kind):
         selections.append((request_id,run,selected_kind))

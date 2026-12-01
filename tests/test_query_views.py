@@ -39,7 +39,7 @@ def test_round_summary_counts_all_tasks_without_mutating_internal_result():
 
 @pytest.mark.parametrize('full', [False, True])
 def test_execution_cli_full_option(platform_cfg, monkeypatch, capsys, full):
-    monkeypatch.setattr(config,'config',lambda _:platform_cfg)
+    monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
     monkeypatch.setattr(platform,'execution_detail',lambda *a:dict(exec_uuid='exec-0001',detail={'ascir_sources':'large'},log='raw'))
     monkeypatch.setattr(sys,'argv',['afxx','case','execution','--exec-uuid','exec-0001']+(['--full'] if full else []))
     assert cli.cli() == 0
@@ -49,7 +49,7 @@ def test_execution_cli_full_option(platform_cfg, monkeypatch, capsys, full):
 
 @pytest.mark.parametrize('full', [False, True])
 def test_issue_status_cli_full_option(platform_cfg, monkeypatch, capsys, full):
-    monkeypatch.setattr(config,'config',lambda _:platform_cfg)
+    monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
     monkeypatch.setattr(platform,'poll',lambda *a,**kw:dict(verification={'tasks':[{'result':'pass'}]},regression=None))
     monkeypatch.setattr(sys,'argv',['afxx','issue','status','--issue-id','F001','--round-no','1','--include-tasks']+(['--full'] if full else []))
     assert cli.cli()==0
@@ -161,7 +161,7 @@ def test_invalid_execution_section_query(kwargs):
 
 
 def test_section_cli_validates_before_platform_request(platform_cfg, monkeypatch, capsys):
-    monkeypatch.setattr(config, 'config', lambda _: platform_cfg)
+    monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
     calls = []
     monkeypatch.setattr(platform, 'execution_detail', lambda *a: calls.append(a) or {'log': 'abcdef'})
     base = ['afxx', 'case', 'execution', '--exec-uuid', 'exec-0001']

@@ -95,7 +95,7 @@ def test_invalid_summary_does_not_post(platform_cfg, summary, monkeypatch, text)
 def test_summary_cli_preserves_errors_without_npu(platform_cfg, summary, monkeypatch, capsys):
     code = "PLATFORM_LEASE_LOST"
     monkeypatch.setattr(sys, "argv", ["afxx", "issue", "submit-summary", "--issue-id", "F152", "--summary-file", str(summary), "--request-key", "summary-1"])
-    monkeypatch.setattr(config, "config", lambda _: platform_cfg)
+    monkeypatch.setattr(config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: pytest.fail("no NPU connection"))
     def fail(*a):
         raise w.WorkflowError(code, "platform rejected")

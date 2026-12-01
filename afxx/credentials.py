@@ -130,7 +130,7 @@ def complete_init(c, job_id, data):
         if "platform" in c:
             raise common.WorkflowError("PLATFORM_CREDENTIAL_SYNC_FAILED", "缺少本地 init 冻结配置，无法确认凭据同步目标", {"job_id": job_id, "environment_state": "success"})
         return data
-    submitted = config.config(frozen)
+    submitted = config.frozen_config(c, job_id)
     if "platform" not in submitted:
         return data
     common.require_code(submitted["connection"] == c["connection"] and submitted["remote"] == c["remote"],
