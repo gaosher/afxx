@@ -32,7 +32,7 @@
 AFXX 的 verify 使用配置 venv/CANN 调用 AFX managed 接口，client 目录采用远端 AFX 的当前目录，优先 AUTOFUSEX_HOME，再读取默认目录的 active-home.json，最后使用系统默认目录。目标是每个 NPU 环境只有一个 client，所有修复任务复用同一目录和身份；daemon、执行会话和 worker 是这个 client 的组成部分，不是额外 client。
 
 - PLATFORM_CLIENT_START_FAILED：查看 client.log，核对 endpoint、client token 权限、NPU 可见性和官方命令版本；未提交 verify。
-- PLATFORM_CLIENT_MISMATCH：managed 配置中的 endpoint、token 或设备与当前配置不同。AF 包哈希变化允许复用已有进程，领取新包任务依赖 AFX 刷新包身份。deploy 传入 `--coordinate-client` 时负责停止和恢复；省略时不协调，不能假定已有进程已刷新。不要手改 launch.json、删除记录或跳过校验来强行提交。
+- PLATFORM_CLIENT_MISMATCH：managed 配置中的 endpoint、token 或设备与当前配置不同。AF 包哈希变化允许复用已有进程，领取新包任务依赖 AFX 刷新包身份。deploy 默认负责停止和恢复；使用 `--ignore-client` 时不协调，不能假定已有进程已刷新。不要手改 launch.json、删除记录或跳过校验来强行提交。
 - PLATFORM_CLIENT_UNTRACKED：迁移目录中仍有旧版 client 存活，不能再启动一个 managed client 与其并行领取。
 
 没有在本次任务中授权客户端协调时，报告进程/日志、候选身份及所需处理，等待用户处理或明确授权；不自行 kill 常驻进程。已有明确授权时在其范围内处理，不重复请求。AFX 环境信息可能缓存，不能只看到 PID 存活就认为它识别了新包。
@@ -41,11 +41,11 @@ AFXX 的 verify 使用配置 venv/CANN 调用 AFX managed 接口，client 目录
 
 ## 部署期间的客户端协调
 
-主线基线和每轮候选部署都使用 `afxx deploy --source <worktree绝对路径> --coordinate-client`（沿用选定的环境配置）。此参数授权协调目标安装的唯一 AFX 客户端；若仍有本轮平台 verify/回归未结束，先等待终态。其他共享任务不在本次协调范围内时，不直接使用该选项停止它们。
+主线基线和每轮候选部署都使用 `afxx deploy --source <worktree绝对路径>`（沿用选定的环境配置）。deploy 默认协调目标安装的唯一 AFX 客户端；若仍有本轮平台 verify/回归未结束，先等待终态。其他共享任务不在本次协调范围内时，不直接停止它们；先处理共享任务，或使用 `--ignore-client`，安装前仍需通过库占用检查。
 
 远端 worker 先同步、编包并校验包，再记录客户端状态、核对注册的 Python 属于 AFXX 配置的 venv、停止并等待退出，检查本次待替换 AF 库的占用，然后安装和验证。安装成功后恢复原 running/idle 状态；原 stopped 保持停止。
 
-running 通过 start 新建执行会话，**不保证恢复原 run、队列进度或全部执行参数**；需要原任务精确续跑时不使用该选项。paused、过渡/异常状态、活动管理 operation、不同 Python 环境均在停止前报错。
+running 通过 start 新建执行会话，**不保证恢复原 run、队列进度或全部执行参数**；需要原任务精确续跑时先等待任务结束，或使用 `--ignore-client` 保留 client。paused、过渡/异常状态、活动管理 operation、不同 Python 环境均在停止前报错。
 
 CANN 路径允许不同，恢复时使用 AFXX 的目标 CANN 环境重新启动 daemon。
 

@@ -185,7 +185,7 @@ afxx env update --afx --save-config
 本地修改完成后执行：
 
 ```bash
-afxx deploy [--coordinate-client] [--request-id repair-F001]
+afxx deploy [--ignore-client] [--request-id repair-F001]
 
 # 可先运行离线检查并生成源码快照
 afxx deploy --dry-run
@@ -217,7 +217,7 @@ afxx deploy show --request-id repair-F001          # 最新部署
 afxx deploy show --request-id repair-F001 --run 1  # 历史部署
 ```
 
-部署需要暂停并恢复目标 AFX 客户端时使用 `--coordinate-client`，详见[部署客户端协调](docs/afxx-commands.md#deploy-客户端协调)。原来停止的客户端保持停止，运行会话重新启动，不保证原队列续跑。 同一 Python 环境下允许切换 CANN 路径，运行会话恢复后核对目标 AF 库；idle 只恢复 daemon，执行环境待下次启动 session 后刷新。
+部署默认暂停并恢复唯一目标 AFX 客户端；`--ignore-client` 跳过客户端协调，但仍检查目标库占用。详见[部署客户端协调](docs/afxx-commands.md#deploy-客户端协调)。原来停止的客户端保持停止，运行会话重新启动，不保证原队列续跑。 同一 Python 环境下允许切换 CANN 路径，运行会话恢复后核对目标 AF 库；idle 只恢复 daemon，执行环境待下次启动 session 后刷新。
 
 ### AFX客户端管理
 
@@ -491,7 +491,7 @@ afxx retest list
 ### 等待部署
 
 ```bash
-afxx deploy --detach --coordinate-client --request-id F001
+afxx deploy --detach --request-id F001
 afxx deploy wait --request-id F001 --run 2
 ```
 

@@ -271,6 +271,8 @@ def test_deploy_publishes_only_verified_install(
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
     monkeypatch.setattr(workflow_runtime, "check_idle", lambda *a, **kw: None)
     monkeypatch.setattr(workflow_runtime, "packaged_libraries", lambda *a: {"pyautofuse.so"})
+    monkeypatch.setattr("afxx.deploy_client.launcher.control",
+                        lambda *a, **k: {"state": "stopped", "daemon_running": False})
     evidence = {}
     original = workflow_common.run
 
@@ -324,7 +326,7 @@ def test_deploy_publishes_only_verified_install(
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
             workflow_execution.deploy(cfg, job)
         assert workflow_common.read(tmp_path / "registry.json")["state"] == "invalid"
-        assert not (job / "result.json").exists()
+        assert workflow_common.read(job / "result.json").get("state") != "success"
     else:
         workflow_execution.deploy(cfg, job)
         deployment = workflow_common.read(job / "result.json")
@@ -471,12 +473,12 @@ def test_dependency_report_collects_import_failures_and_prefix(cfg, monkeypatch)
 def test_dependency_scope_and_commands_compile():
     build = dict(workflow_runtime.dependency_checks("autofusex", "deploy"))
     runtime = dict(workflow_runtime.dependency_checks("autofusex", "replay"))
-    assert "build" in build and "build" not in runtime
-    assert "torch_npu" in runtime and "pip-check" not in runtime
     installed = dict(workflow_runtime.dependency_checks("autofusex", "deploy-installed"))
     assert not {"torch", "torch_npu", "autofusex"} & build.keys()
     assert {"torch", "torch_npu", "autofusex"} <= installed.keys()
     assert not {"fuzz-cli", "afx-contracts", "pip-check", "nnsmith", "z3"} & installed.keys()
+    assert "build" in build and "build" not in runtime
+    assert "torch_npu" in runtime and "pip-check" not in runtime
     full = dict(workflow_runtime.dependency_checks("autofusex", "full"))
     assert "pip-check" in full and "build" in full and "afx-contracts" in full
     assert not {"pip-check", "nnsmith", "z3", "fuzz-cli", "afx-contracts", "nnsmith-source-and-z3", "sqlite>=3.35"} & build.keys()

@@ -73,7 +73,7 @@ WORKTREE="/absolute/path/to/repair-worktree"
 修改源码前，先部署上述主线 worktree。deploy 会同步未提交修改，提交前必须确认 worktree 干净，不包含会被同步的额外源码文件。基线与每轮候选 deploy 前均执行[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)，确认允许协调目标客户端；由 deploy 在包准备好之后停止并恢复，不能只在候选部署时处理。
 
 ```bash
-afxx deploy --source "$WORKTREE" --coordinate-client --detach --request-id <修复流程ID>
+afxx deploy --source "$WORKTREE" --detach --request-id <修复流程ID>
 ```
 
 记录返回的 `request_id/run` 为基线部署记录，并保存对应的主线 SHA。按第 4 步使用 deploy wait 等待该轮成功后再复跑。这个步骤仅部署，不提交平台 verify。
@@ -137,10 +137,10 @@ afxx evidence read --request-id <流程request-id> --run <run> \
 
 ## 4. 部署修复版本
 
-每轮部署使用 `--coordinate-client`，执行前阅读[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)。由远端 worker 在编包完成后停止客户端、安装并恢复；agent 不再拆开执行 stop/deploy/start。
+每轮部署默认协调 client，执行前阅读[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)。由远端 worker 在编包完成后停止客户端、安装并恢复；agent 不再拆开执行 stop/deploy/start。
 
 ```bash
-afxx deploy --source "$WORKTREE" --coordinate-client --detach --request-id <修复流程ID>
+afxx deploy --source "$WORKTREE" --detach --request-id <修复流程ID>
 afxx deploy wait --request-id <修复流程ID> --run <候选run>
 ```
 
@@ -189,7 +189,7 @@ afxx issue wait-for-verify --issue-id <issue-id> --round-no <verify-round-no>
 
 失败任务查询、环境阻塞和客户端身份处理按 [平台定位参考](references/platform-evidence.md)。尤其第二轮 deploy 后可能遇到存活客户端的旧 AF 身份：先调用 `client status`，在已有客户端协调授权范围内使用 `client stop/restart`，不绕过检查或误报循环成功。
 
-未传 `--coordinate-client` 的 deploy 不协调 client；传入后协调失败必须先处理，不绕过恢复检查。
+deploy 默认协调 client；`--ignore-client` 跳过启停但不绕过库占用检查。协调失败必须先处理，不用该参数绕过恢复检查。
 
 ## 6. 等待关联回归
 

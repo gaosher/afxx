@@ -230,17 +230,19 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_deploy(request_id: RequestId, source: str | None = None,
-                          config: str | None = None, dry_run: bool = False, coordinate_client: bool = False) -> CallToolResult:
+                          config: str | None = None, dry_run: bool = False, ignore_client: bool = False) -> CallToolResult:
         """Create a new deploy run in request_id on every call. Return a local invocation receipt.
         Query operation_status with its ID, then deploy list/show with the group request_id.
         source overrides local.source_dir for this deploy only (for example a worktree).
+        By default stop and restore the unique compatible client around installation.
+        ignore_client skips lifecycle coordination, but never bypasses library occupancy checks.
         Deployment records do not select the package used by replay or verify.
         """
         args = ["--dry-run"] if dry_run else []
         if source is not None:
             args += ["--source", source]
-        if coordinate_client:
-            args += ["--coordinate-client"]
+        if ignore_client:
+            args += ["--ignore-client"]
         return await dispatch("deploy",args,config,request_id)
 
     @server.tool()

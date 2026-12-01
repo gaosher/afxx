@@ -1,4 +1,4 @@
-"""Opt-in deploy lifecycle coordination; AFX owns execution and process shutdown."""
+"""Default deploy lifecycle coordination; AFX owns execution and process shutdown."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -82,9 +82,9 @@ class Coordination:
 
 
 @contextmanager
-def coordinate(c, job, *, enabled=None):
+def coordinate(c, job):
     request = common.read(job/'request.json') if (job/'request.json').exists() else {}
-    if not (request.get('coordinate_client') if enabled is None else enabled):
+    if request.get('ignore_client', False):
         yield None
         return
     before = launcher.control(c, 'status')

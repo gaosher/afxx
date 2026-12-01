@@ -1,4 +1,4 @@
-"""Installation boundaries and restoration semantics for opt-in deploy coordination."""
+"""Installation boundaries and restoration semantics for default deploy coordination."""
 from pathlib import Path
 import pytest
 from afxx import common, deploy_client as d
@@ -10,7 +10,7 @@ def setup(cfg, tmp_path, monkeypatch):
     job.mkdir()
     home = tmp_path/'client'
     home.mkdir()
-    common.write(job/'request.json', {'coordinate_client': True})
+    common.write(job/'request.json', {})
     manifest = {'python':d.runtime.python(cfg), 'env':{'ASCEND_HOME_PATH':str(Path(cfg['runtime']['install_root'])/'cann')}}
     state = {'state':'running', 'daemon_running':True, 'home':str(home), 'runs':[],
              'execution_environment':manifest, 'active_runs':[], 'active_operation':None}
@@ -99,17 +99,18 @@ def test_restore_failure_preserves_successful_install(cfg,setup,monkeypatch):
     assert record['state']=='success' and record['client_coordination']['state']=='restore_failed'
 
 
-def test_disabled_does_not_touch_client(cfg,setup,monkeypatch):
+def test_ignore_does_not_touch_client(cfg,setup,monkeypatch):
     job,_,_,_=setup
-    common.write(job/'request.json',{})
+    common.write(job/'request.json',{'ignore_client': True})
     monkeypatch.setattr(d.launcher,'control',lambda *a,**k:pytest.fail('not requested'))
     with d.coordinate(cfg,job) as coordination: assert coordination is None
 
 
+@pytest.mark.parametrize('installed_import_fails', [False, True])
 @pytest.mark.parametrize('configured_jobs', [None, 48])
 @pytest.mark.parametrize('mlir', [False, True])
 @pytest.mark.parametrize('restore_fails', [False, True])
-def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails, mlir, configured_jobs):
+def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg, tmp_path, monkeypatch, restore_fails, mlir, configured_jobs, installed_import_fails):
     from afxx import execution
     job=tmp_path/'job'
     job.mkdir()
@@ -117,13 +118,17 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     source.mkdir(parents=True)
     home=tmp_path/'home';home.mkdir()
     root=Path(cfg['runtime']['install_root']);root.mkdir(parents=True)
-    common.write(job/'request.json',{'coordinate_client':True})
+    common.write(job/'request.json',{})
     common.write(job/'source.json',{})
     events=[]
     evidence={}
     monkeypatch.setattr(execution,'record_environment',lambda *a:None)
     monkeypatch.setattr(d.runtime,'environment',lambda c:{})
-    monkeypatch.setattr(d.runtime,'venv_preflight',lambda *a:None)
+    def preflight(c, env, job, scope):
+        events.append(scope)
+        if scope == 'deploy-installed' and installed_import_fails:
+            raise ValueError('torch_npu import failed')
+    monkeypatch.setattr(d.runtime,'venv_preflight',preflight)
     monkeypatch.setattr(d.runtime,'registry',lambda c:tmp_path/'registry')
     monkeypatch.setattr(d.runtime,'packaged_libraries',lambda *a:{'pyautofuse.so'})
     monkeypatch.setattr(d.runtime,'check_idle',lambda *a,**k:events.append('idle-check'))
@@ -159,10 +164,19 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
         elif '--upgrade' in argv: events.append('install')
     monkeypatch.setattr(common,'run',run)
     monkeypatch.setattr(d.runtime,'probe',lambda *a,**k:evidence)
+    if installed_import_fails:
+        with pytest.raises(ValueError, match='torch_npu import failed'):
+            execution.deploy(cfg, job)
+        assert events == ['deploy', 'build', 'package-check', 'stop', 'idle-check', 'install', 'deploy-installed']
+        assert common.read(tmp_path/'registry.json')['state'] == 'invalid'
+        report = common.read(job/'result.json')
+        assert report.get('state') != 'success'
+        assert report['client_coordination']['state'] == 'held_stopped'
+        return
     if restore_fails:
         with pytest.raises(common.WorkflowError,match='restoration failed'):execution.deploy(cfg,job)
     else:execution.deploy(cfg,job)
-    assert events[:6]==['build','package-check','stop','idle-check','install','restore']
+    assert events==['deploy','build','package-check','stop','idle-check','install','deploy-installed','restore'] + (['stop'] if restore_fails else [])
     assert common.read(tmp_path/'registry.json')==d.runtime.deployment_reference(job/'result.json')
     report=common.read(job/'result.json')
     assert report['state']=='success'
@@ -175,22 +189,23 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
             d.runtime.current_deployment(cfg,job/'result.json')
 
 
-def test_cli_freezes_opt_in_and_mcp_forwards_it(cfg, monkeypatch):
+@pytest.mark.parametrize('ignore_client', [False, True])
+def test_cli_freezes_client_policy_and_mcp_forwards_it(cfg, monkeypatch, ignore_client):
     import sys
     from afxx import cli, jobs
     monkeypatch.setattr(cli.workflow_config,'config',lambda _:cfg)
     submitted=[]
     monkeypatch.setattr(jobs,'submit',lambda c,r,k,d:submitted.append(r) or {'job':'dry','dry_run':True})
-    monkeypatch.setattr(sys,'argv',['afxx','deploy','--coordinate-client','--dry-run'])
+    monkeypatch.setattr(sys,'argv',['afxx','deploy','--dry-run'] + (['--ignore-client'] if ignore_client else []))
     cli.main()
-    assert submitted[0]['coordinate_client'] is True
+    assert submitted[0]['ignore_client'] is ignore_client
     pytest.importorskip('mcp')
     from afxx import mcp_server, mcp_operations
     from test_mcp_tools import call
     calls=[]
     monkeypatch.setattr(mcp_operations,'submit',lambda command,args,path,key:calls.append(args) or {'ok':True, 'data':{}})
-    call(mcp_server.create_server('/config'), 'afxx_deploy', {'request_id':'deploy-1','coordinate_client':True})
-    assert '--coordinate-client' in calls[0]
+    call(mcp_server.create_server('/config'), 'afxx_deploy', {'request_id':'deploy-1','ignore_client':ignore_client})
+    assert ('--ignore-client' in calls[0]) is ignore_client
 
 
 @pytest.mark.parametrize('initial', ['running', 'idle'])
@@ -248,3 +263,30 @@ def test_python_check_does_not_confuse_venvs_sharing_binary(cfg, setup, tmp_path
     with pytest.raises(common.WorkflowError, match='Python differs'):
         with d.coordinate(cfg, job): pytest.fail('must not install')
     assert all(action == 'status' for action, _ in calls)
+
+
+def test_ignore_client_still_blocks_install_when_libraries_are_busy(cfg, tmp_path, monkeypatch):
+    from afxx import execution
+    job = tmp_path / 'job'
+    job.mkdir()
+    source = tmp_path / 'source'
+    source.mkdir()
+    common.write(job / 'request.json', {'ignore_client': True})
+    monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
+    monkeypatch.setattr(d.runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(d.runtime, 'venv_preflight', lambda *a: None)
+    monkeypatch.setattr(d.runtime, 'registry', lambda *a: tmp_path / 'registry')
+    monkeypatch.setattr(execution.workflow_source, 'sync_source', lambda *a: (source, {}))
+    monkeypatch.setattr(d.runtime, 'packaged_libraries', lambda *a: {'libaihac_codegen.so'})
+    monkeypatch.setattr(d.launcher, 'control', lambda *a, **k: pytest.fail('client must not be touched'))
+    def busy(*args, **kwargs):
+        assert kwargs['library_names'] == {'libaihac_codegen.so'}
+        raise ValueError('target libraries are busy')
+    monkeypatch.setattr(d.runtime, 'check_idle', busy)
+    def run(argv, **kwargs):
+        if 'build.sh' in argv:
+            (job / 'packages/cann-graph-autofusion_test.run').write_text('package')
+        assert '--upgrade' not in argv, 'must not install occupied libraries'
+    monkeypatch.setattr(common, 'run', run)
+    with pytest.raises(ValueError, match='target libraries are busy'):
+        execution.deploy(cfg, job)

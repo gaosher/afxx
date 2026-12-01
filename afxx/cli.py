@@ -197,7 +197,7 @@ def parse_arguments():
         if name in ("init", "update", "deploy"):
             cmd.add_argument("--detach", action="store_true", help="提交后立即返回，不跟随远端日志")
         if name == "deploy":
-            cmd.add_argument("--coordinate-client", action="store_true", help="安装前停止目标 AFX client，成功后恢复运行或空闲状态；不恢复原队列")
+            cmd.add_argument("--ignore-client", action="store_true", help="跳过默认的 AFX client 停止和恢复；安装前仍检查库占用")
             history = cmd.add_subparsers(dest="deploy_action")
             for action in ("list", "show", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
@@ -361,7 +361,7 @@ def parse_arguments():
     if args.command == "status":
         args.job = args.request_id
     if args.command.startswith("deploy-"):
-        workflow_common.require_code(not (args.dry_run or args.detach or args.coordinate_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
+        workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("replay-"):
         workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run or args.backends),
                                      "INVALID_ARGUMENT", "replay 查询不接受执行参数")
@@ -586,8 +586,8 @@ def main():
         if args.backends:
             request["backends"] = args.backends
         return replay_runs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
-    if args.command == "deploy" and args.coordinate_client:
-        request["coordinate_client"] = True
+    if args.command == "deploy":
+        request["ignore_client"] = args.ignore_client
     if args.command == "update":
         from afxx.environment.python import validate_selection
         request["updates"] = validate_selection({key: getattr(args, key) for key in

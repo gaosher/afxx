@@ -44,7 +44,7 @@ def test_deploy_query_routes(cfg, monkeypatch, action):
     deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
     monkeypatch.setattr(sys, "argv", ["afxx", "deploy", action, "--request-id", "repair"])
     assert cli.main()["request_id"] == "repair"
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--coordinate-client", action, "--request-id", "repair"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--ignore-client", action, "--request-id", "repair"])
     with pytest.raises(common.WorkflowError, match="不接受执行参数"):
         cli.parse_arguments()
 
