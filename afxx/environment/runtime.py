@@ -76,8 +76,10 @@ def python(c):
 
 def dependency_checks(module, scope):
     """Explicit imports supplement installed distribution metadata (pip check)."""
-    modules = ["numpy", "sympy", "torch", "torch_npu", module]
+    modules = ["numpy", "sympy"]
     if scope != "deploy":
+        modules += ["torch", "torch_npu", module]
+    if scope in ("replay", "full"):
         modules += ["nnsmith", "z3"]
     if scope in ("deploy", "full"):
         modules = ["pip", "build", "wheel", "setuptools", "packaging"] + modules
@@ -89,7 +91,7 @@ def dependency_checks(module, scope):
             '"version":str(getattr(m,"__version__","unknown"))}))'
         )
         checks.append((name, [sys.executable, "-c", script]))
-    if scope != "deploy":
+    if scope in ("replay", "full"):
         checks.append(("fuzz-cli", [sys.executable, "-m", "afx", "fuzz", "replay", "--help"]))
         checks.append(("afx-contracts", [sys.executable, "-m", "afx", "results", "list", "--help"]))
         checks.append(("afx>=0.4.1", [sys.executable, "-c",
@@ -107,7 +109,7 @@ def dependency_checks(module, scope):
                 ],
             )
         )
-    if scope != "deploy":
+    if scope in ("replay", "full"):
         checks.append(
             (
                 "sqlite>=3.35",

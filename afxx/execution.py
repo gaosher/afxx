@@ -90,8 +90,10 @@ def deploy(c, job):
                         env=env,
                         cwd=job,
                     )
+                    installed_env = workflow_runtime.environment(c)
+                    workflow_runtime.venv_preflight(c, installed_env, job, "deploy-installed")
                     workflow_common.phase(job, "verify_install")
-                    evidence = workflow_runtime.probe(c, workflow_runtime.environment(c), job)
+                    evidence = workflow_runtime.probe(c, installed_env, job)
                     for key in ("pyautofuse", "adapter", "codegen"):
                         candidates = [
                             p

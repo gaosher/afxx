@@ -473,11 +473,15 @@ def test_dependency_scope_and_commands_compile():
     runtime = dict(workflow_runtime.dependency_checks("autofusex", "replay"))
     assert "build" in build and "build" not in runtime
     assert "torch_npu" in runtime and "pip-check" not in runtime
+    installed = dict(workflow_runtime.dependency_checks("autofusex", "deploy-installed"))
+    assert not {"torch", "torch_npu", "autofusex"} & build.keys()
+    assert {"torch", "torch_npu", "autofusex"} <= installed.keys()
+    assert not {"fuzz-cli", "afx-contracts", "pip-check", "nnsmith", "z3"} & installed.keys()
     full = dict(workflow_runtime.dependency_checks("autofusex", "full"))
     assert "pip-check" in full and "build" in full and "afx-contracts" in full
     assert not {"pip-check", "nnsmith", "z3", "fuzz-cli", "afx-contracts", "nnsmith-source-and-z3", "sqlite>=3.35"} & build.keys()
     assert "nnsmith-source-and-z3" in runtime
-    for command in [*build.values(), *runtime.values(), *full.values()]:
+    for command in [*build.values(), *installed.values(), *runtime.values(), *full.values()]:
         if "-c" in command:
             compile(command[command.index("-c") + 1], "<dependency-check>", "exec")
 

@@ -193,7 +193,7 @@ afxx deploy --dry-run
 
 这一条 deploy 完成以下步骤：
 
-1. 采集远端环境，检查构建所需的 Python 依赖。
+1. 采集远端环境，检查构建所需的 Python 依赖；编译前不导入 torch、torch_npu 或 AFX，避免旧 AF 库损坏阻止重新部署。
 2. 冻结本地源码快照，通过 npursync 同步到专用远端源码目录。
 
    - 同步包含未提交修改和未忽略的新文件。
@@ -203,7 +203,7 @@ afxx deploy --dry-run
 
    - 源码目录和编译目录在远端复用
 
-4. 校验 AF run 包并升级安装，验证加载的 pyautofuse、adapter、codegen 与本轮构建产物一致。
+4. 校验 AF run 包并升级安装，再检查 torch、torch_npu 和 AFX 导入，验证加载的 pyautofuse、adapter、codegen 与本轮构建产物一致。安装后检查失败仍判定部署失败。
 
    - 安装前仍会检查环境占用，不会强行覆盖正在使用的库。
 
