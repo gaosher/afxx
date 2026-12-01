@@ -7,6 +7,7 @@ workflow_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 # 自动派生 python/、venv/、Ascend/cann/、graph-autofusion/ 及任务/结果目录。
 # build 位于 graph-autofusion/build/，沿用 build.sh 的目录约定。
 build:
+  gcc_bin_dir: null  # 远端 gcc/g++ 所在目录；设置 CC/CXX，切换已有编译器需清理 build 缓存
   enable_mlir: true    # false 时不要求 LLVM/LLD，deploy 不启用 MLIR
   llvm_build_dir: null  # LLVM/MLIR 根目录
   lld_bin: null         # ld.lld 绝对路径

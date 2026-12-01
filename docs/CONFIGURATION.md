@@ -231,3 +231,7 @@ afxx config init --non-interactive --source /absolute/path/graph-autofusion \
 ### 部署源码覆盖
 
 `local.source_dir` 保留为默认源码目录。`afxx deploy --source /absolute/path/to/worktree` 优先使用指定目录，仅覆盖本次部署并记录进冻结配置，不回写用户配置。MCP 对应 `afxx_deploy(source=...)`；worktree 无需复制配置文件。
+
+### GCC 工具链覆盖
+
+可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。

@@ -24,7 +24,7 @@ FIELDS = {
     "local": {"source_dir", "state_dir"},
     "remote": {"source_dir", "state_dir"},
     "runtime": {"install_root", "venv_dir"},
-    "build": {"enable_mlir", "llvm_build_dir", "lld_bin", "jobs"},
+    "build": {"enable_mlir", "llvm_build_dir", "lld_bin", "jobs", "gcc_bin_dir"},
     "sync": {"include_ignored_paths", "exclude_paths"},
     "replay": {
         "results_dir",
@@ -184,7 +184,7 @@ def normalize_config(raw):
             "install_root": under("Ascend") if root else None,
             "venv_dir": under("venv") if root else None,
         },
-        "build": {"enable_mlir": True, "llvm_build_dir": None, "lld_bin": None, "jobs": None},
+        "build": {"enable_mlir": True, "llvm_build_dir": None, "lld_bin": None, "jobs": None, "gcc_bin_dir": None},
         "sync": {"include_ignored_paths": [], "exclude_paths": []},
         "replay": {
             "results_dir": under("workflow-results"),
@@ -395,6 +395,8 @@ def validate_config(c):
         for key in keys:
             if key.endswith(("_dir", "_root", "_bin", "_path")):
                 value = c[section][key]
+                if section == "build" and key == "gcc_bin_dir" and value is None:
+                    continue
                 if section == "build" and not c["build"]["enable_mlir"] and value is None:
                     continue
                 workflow_common.require(
@@ -450,7 +452,7 @@ def validate_config(c):
             and not workflow_common.inside(source, p),
             "remote paths overlap source: " + value,
         )
-    for key in ("llvm_build_dir", "lld_bin"):
+    for key in ("llvm_build_dir", "lld_bin", "gcc_bin_dir"):
         if c["build"][key] is None:
             continue
         workflow_common.require(

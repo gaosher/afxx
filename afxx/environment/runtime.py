@@ -64,6 +64,10 @@ def environment(c):
         env.pop(name, None)
         if c["build"]["enable_mlir"]:
             env[name] = c["build"][key]
+    gcc_bin_dir = c["build"].get("gcc_bin_dir")
+    if gcc_bin_dir:
+        env["CC"] = str(Path(gcc_bin_dir) / "gcc")
+        env["CXX"] = str(Path(gcc_bin_dir) / "g++")
     env["PYTHONPATH"] = (
         str(root / "python/site-packages") + os.pathsep + env.get("PYTHONPATH", "")
     )
