@@ -11,6 +11,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 ### 工具与配置
 
+- 本 Skill 可通过 CLI 或 MCP 执行，不依赖特定 agent。文中的 MCP 名称是 AFXX 发布的原始工具名；使用宿主实际提供的工具名称及参数，不硬编码服务器前缀。没有 MCP 时使用等价 CLI。等待操作使用宿主提供的进程/后台查询能力，沿用下述 AFXX 回执与恢复规则，不假设存在特定宿主工具。
 - AFXX 在本地调用，NPU 作为执行资源。使用已配置的 `afxx`，或对应的结构化 MCP 工具；只有缺少对应工具时才用 `afxx_run`，不熟悉参数先查 `afxx_help`；不要重写同步、编包、安装或客户端复测循环。
 - 开始时查 `afxx help` 及本次需要的子命令帮助，以已安装版本为准。环境命令可能分组为 `env init/update/check`；所有命令默认读取 `~/.config/afxx/config.yaml`，用户指定配置时使用该路径；不能因复现需要就擅自替换既有环境。
 - 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、workflow_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。示例使用默认配置。worktree 只通过 deploy 的 `--source` 选择源码，不复制配置；用户指定非默认环境配置时，CLI 追加 `--config <绝对路径>`，MCP 传 `config`。
@@ -208,7 +209,7 @@ afxx issue wait-for-verify --issue-id <issue-id> --round-no <verify-round-no>
 2. 遵循目标仓库规范，只提交 graph-autofusion 仓内本次修复和必要测试/文档，记录完整 SHA。按文件显式暂存，不使用 `git add .` 把总结或其他修改带入提交；summary.yaml 不暂存、不 commit。用户要求仅出补丁或不提交时遵循该要求。
 3. 读取并使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 生成可提交的 summary.yaml。交接 issue、源码仓库、基线与修复 commit、已有 IR/日志/测试证据位置、平台 verify/回归轮次、环境配置、worktree 路径及输出路径 `<local.state_dir>/issues/<issue-id>/summary.yaml`。直接沿用已有任务上下文，不另建交接文件；本地路径用于取证，不进入总结正文。
 4. 将修复交付到第 2 步记录的原本地工作区：
-   - 核对原工作区与修复 worktree 属于同一 Git 仓库。共享提交对象，无需复制源码或 cherry-pick；从已验证的最终修复 SHA 创建新的交付分支，默认 `codex/<issue-id>-repair`，名称已占用时使用新名称，不覆盖已有分支。
+   - 核对原工作区与修复 worktree 属于同一 Git 仓库。共享提交对象，无需复制源码或 cherry-pick；从已验证的最终修复 SHA 创建新的交付分支，分支名遵循宿主或仓库约定，无约定时使用 `repair/<issue-id>`，名称已占用时使用新名称，不覆盖已有分支。
    - 原工作区干净时，在原工作区执行 `git switch -c <新分支> <修复SHA>`。这使修复代码直接出现在原工作区，并保持已验证 SHA 不变；不向原分支 merge，也不重写修复提交。
    - 原工作区有暂存、未提交或未跟踪文件时，只创建指向修复 SHA 的新分支，不自动 stash、reset、clean 或强制切换。明确报告“分支已创建，工作区切换待处理”，保留修复 worktree，交付切换命令；不能宣称代码已回到原工作区。
 5. 在代码提交完成后，将生成的 summary.yaml 复制到原工作区根目录，保留 state_dir 中的原件。若目标已存在且内容不同，或该路径已被 Git 跟踪，改用未占用且未被跟踪的 `summary-<issue-id>.yaml`（必要时加序号），不覆盖用户文件。复制后核对内容一致，确认总结没有进入暂存区或本次修复提交；后续也不要为使工作区干净而提交它。不修改 `.gitignore`。

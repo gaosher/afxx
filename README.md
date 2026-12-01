@@ -62,12 +62,15 @@ afxx env init
 
 ### 3. 使用修复 Skill
 
-目前 Skill 安装/升级和 MCP 自动配置仅支持 Codex（`--agent codex`）。其他 agent 可通过支持 stdio 的 MCP 客户端手动接入 `afxx mcp`，或直接使用 AFXX CLI；Skill 的安装目录、加载方式和指令兼容性尚未适配验证，不支持通过 `--agent` 一键安装到其他 agent。
+Skill 安装/升级支持 Codex、Claude Code 和 OpenCode，按所用 agent 选择下方安装目标。MCP 自动配置仍仅支持 Codex；其他 agent 可手动注册 `afxx mcp`，也可以直接通过 CLI 使用 Skill。
 
 先在本机安装 Skill：
 
 ```bash
 afxx skills install --agent codex
+# 或选择 Claude Code / OpenCode（只执行所用目标）
+afxx skills install --agent claude-code
+afxx skills install --agent opencode
 ```
 
 如需通过 MCP 调用结构化工具，在本机安装 MCP 依赖并写入 Codex 配置：
@@ -85,6 +88,8 @@ afxx mcp upgrade --agent codex
 ```text
 使用 $afx-issue-repair 修复 <issue ID>，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。完成验证后 commit 修复代码并生成 summary.yaml
 ```
+
+Claude Code 使用 `/afx-issue-repair`，OpenCode 使用自然语言“使用 afx-issue-repair skill”；修复目标和授权说明保持一致。
 
 Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署验证 → 关联回归”，交付修复 commit、验证结论和 `summary.yaml`，不会自动 push 或发布总结。无需先手动 deploy。
 
@@ -510,12 +515,23 @@ MCP 使用 afxx_issue(action="wait-for-verify", issue_id="F001", round_no=1, req
 
 ```bash
 afxx skills install --agent codex
+# 或选择 Claude Code / OpenCode（只执行所用目标）
+afxx skills install --agent claude-code
+afxx skills install --agent opencode
 ```
 
-安装到 `~/.agents/skills/afx-issue-repair` 和 `afx-issue-summary`。
+每个目标均安装 `afx-issue-repair` 和 `afx-issue-summary`：
+
+| `--agent` | 用户级安装目录 | 调用示例 |
+| --- | --- | --- |
+| `codex` | `~/.agents/skills/` | `使用 $afx-issue-repair 修复 F001` |
+| `claude-code` | `~/.claude/skills/` | `/afx-issue-repair 修复 F001` |
+| `opencode` | `~/.config/opencode/skills/`，设置 `XDG_CONFIG_HOME` 时使用该目录下的 `opencode/skills/` | `使用 afx-issue-repair skill 修复 F001` |
+
+安装后确认宿主能发现 Skill；若当前会话尚未刷新，重新打开会话。两份 Skill 内容共用，Codex 的 `agents/openai.yaml` 元数据仅安装到 Codex。
 
 - 相同内容重复安装会跳过；
-- 已有内容不同则返回 `SKILL_CONFLICT`，保留旧文件，需先备份并移走旧目录再安装。
+- 已有内容不同则返回 `SKILL_CONFLICT`，保留旧文件；使用 `afxx skills upgrade --agent <目标>` 备份并替换。
 
 Skill 调用 Prompt 示例：`使用 $afx-issue-repair 修复 AFX issue F001，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。验证和回归通过后 commit 修复代码并生成 summary.yaml ，等待检视。`
 
@@ -682,8 +698,8 @@ wheel/sdist 位于 `dist/`，包含执行模块、模板和 skill，不包含用
 升级 AFXX 包后，执行以下命令同步当前包自带的 skill，并让 Codex MCP 使用当前 AFXX 所在的 Python 环境：
 
 ```bash
-afxx skills upgrade --agent codex
-afxx mcp upgrade --agent codex
+afxx skills upgrade --agent codex  # Claude Code 改为 claude-code，OpenCode 改为 opencode
+afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 ```
 
 旧内容自动备份，路径显示在返回结果中。命令不会升级 AFXX 包或重启现有 MCP；完成后重连 MCP，使新版本生效。

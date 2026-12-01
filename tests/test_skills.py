@@ -40,13 +40,16 @@ def test_symlink_target_is_preserved(tmp_path, monkeypatch):
     assert (root / "afx-issue-repair").is_symlink()
 
 
-def test_cli_requires_no_workflow_config(tmp_path, monkeypatch):
+@pytest.mark.parametrize("agent", skills.AGENTS)
+def test_cli_requires_no_workflow_config(tmp_path, monkeypatch, agent):
     monkeypatch.setenv("HOME", str(tmp_path))
-    proc = subprocess.run([sys.executable, "-m", "afxx.cli", "skills", "install", "--agent", "codex"],
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    proc = subprocess.run([sys.executable, "-m", "afxx.cli", "skills", "install", "--agent", agent],
                           capture_output=True, text=True, check=True)
     result = json.loads(proc.stdout)
     assert result["ok"] and result["command"] == "skills install"
     assert len(result["data"]["skills"]) == 2
+    assert result["data"]["agent"] == agent
 
 
 def test_bundled_repair_markdown_links_resolve():
@@ -62,3 +65,64 @@ def test_bundled_repair_markdown_links_resolve():
                 headers=re.findall(r'^#+\s+(.+)$',destination.read_text(),re.M)
                 anchors=[re.sub(r'[^\w\- ]','',h.lower()).replace(' ','-') for h in headers]
                 assert fragment in anchors,(document,target)
+
+
+@pytest.mark.parametrize("agent,directory", [
+    ("codex", ".agents/skills"),
+    ("claude-code", ".claude/skills"),
+    ("opencode", ".config/opencode/skills"),
+])
+def test_agent_install_upgrade_and_isolation(tmp_path, monkeypatch, agent, directory):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    first = skills.install(agent=agent)
+    assert first["agent"] == agent
+    for entry in first["skills"]:
+        target = tmp_path / directory / entry["name"]
+        assert entry["path"] == str(target)
+        payload = skills.contents(skills.bundled_skills().joinpath(entry["name"]))
+        if agent != "codex":
+            payload.pop("agents/openai.yaml", None)
+        assert skills.contents(target) == payload
+    assert all(entry["reused"] for entry in skills.install(agent=agent)["skills"])
+    target = Path(first["skills"][0]["path"])
+    (target / "SKILL.md").write_text("local edit")
+    with pytest.raises(common.WorkflowError) as error:
+        skills.install(agent=agent)
+    assert error.value.code == "SKILL_CONFLICT"
+    upgraded = skills.install(agent=agent, upgrade=True)
+    assert (Path(upgraded["skills"][0]["backup"]) / "SKILL.md").read_text() == "local edit"
+    assert (target / "SKILL.md").read_text() != "local edit"
+    assert all(entry["reused"] for entry in skills.install(agent=agent, upgrade=True)["skills"])
+    for other in (".agents/skills", ".claude/skills", ".config/opencode/skills"):
+        if other != directory:
+            assert not (tmp_path / other).exists()
+
+
+def test_opencode_xdg_config_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    result = skills.install(agent="opencode")
+    assert Path(result["skills"][0]["path"]) == tmp_path / "config/opencode/skills/afx-issue-repair"
+    assert not (tmp_path / "home").exists()
+
+
+def test_invalid_agent_does_not_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(common.WorkflowError) as error:
+        skills.install(agent="unknown")
+    assert error.value.code == "INVALID_ARGUMENT"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("agent", skills.AGENTS)
+def test_cli_upgrade_routes_target(tmp_path, monkeypatch, agent):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    command = [sys.executable, "-m", "afxx.cli", "skills", "upgrade", "--agent", agent]
+    result = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    assert result["ok"] and result["data"]["agent"] == agent
+    target = Path(result["data"]["skills"][0]["path"])
+    (target / "SKILL.md").write_text("user edit")
+    result = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    assert (Path(result["data"]["skills"][0]["backup"]) / "SKILL.md").read_text() == "user edit"

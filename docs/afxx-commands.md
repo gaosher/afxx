@@ -364,9 +364,11 @@ completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.dat
 
 ```bash
 afxx skills install --agent codex
+afxx skills install --agent claude-code
+afxx skills install --agent opencode
 ```
 
-随 wheel 提供 afx-issue-repair 和 afx-issue-summary，安装到 ~/.agents/skills/。命令独立于工作流配置和远端连接，返回统一 JSON，包含每个 skill 的路径和 reused 状态。相同内容重复安装会跳过；已有内容不同或目标为符号链接时返回 SKILL_CONFLICT，并保留已有文件。更新前先保留并移走存在差异的目录，再执行安装命令。
+随 wheel 提供 afx-issue-repair 和 afx-issue-summary，Codex 安装到 `~/.agents/skills/`，Claude Code 到 `~/.claude/skills/`，OpenCode 到 `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`。三者共用 Skill 正文，非 Codex 目标不安装 `agents/openai.yaml`。命令独立于工作流配置和远端连接，返回统一 JSON，包含每个 skill 的路径和 reused 状态。相同内容重复安装会跳过；已有内容不同或目标为符号链接时返回 SKILL_CONFLICT，并保留已有文件。更新时使用 `afxx skills upgrade --agent <codex|claude-code|opencode>`，备份旧目录后替换；不修改其他安装目标。
 
 ## Client 生命周期
 
@@ -522,8 +524,8 @@ MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；
 ### 更新本机 skill 和 MCP
 
 ```bash
-afxx skills upgrade --agent codex
-afxx mcp upgrade --agent codex
+afxx skills upgrade --agent codex  # 也支持 claude-code、opencode
+afxx mcp upgrade --agent codex  # MCP 自动配置仍仅支持 Codex
 ```
 
 使用当前 Python 环境中安装的 AFXX，不从 PyPI 更新包。skill 同步包内资源并备份被替换的目录；MCP 更新 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`），保留其他服务、环境变量及原有 `--config` 参数，变更前备份配置。返回值包含备份路径。

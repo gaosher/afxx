@@ -330,14 +330,15 @@ def parse_arguments():
     template.add_argument("--non-interactive", action="store_true", help="仅用参数生成配置，不询问缺失项")
     template.add_argument("--output", default=workflow_config.default_config_path(),
                           help="输出路径（默认 ~/.config/afxx/config.yaml；不覆盖已有文件）")
+    from afxx.skills import AGENTS
     skills_parser = commands.add_parser("skills", help="安装本地 agent skills", allow_abbrev=False)
     skills_commands = skills_parser.add_subparsers(dest="action", required=True)
     skill_install = skills_commands.add_parser("install", help="安装随 AFXX 发布的 skills", allow_abbrev=False)
     skill_install.set_defaults(command="skills-install")
-    skill_install.add_argument("--agent", choices=["codex"], required=True)
+    skill_install.add_argument("--agent", choices=AGENTS, required=True)
     skill_upgrade = skills_commands.add_parser("upgrade", help="同步当前 AFXX 自带的 skills，备份旧内容", allow_abbrev=False)
     skill_upgrade.set_defaults(command="skills-upgrade")
-    skill_upgrade.add_argument("--agent", choices=["codex"], required=True)
+    skill_upgrade.add_argument("--agent", choices=AGENTS, required=True)
     mcp_parser = commands.add_parser("mcp", help="启动 stdio MCP 服务", allow_abbrev=False)
     mcp_parser.add_argument("--config", help="默认配置文件覆盖路径")
     mcp_commands = mcp_parser.add_subparsers(dest="action")
@@ -379,7 +380,7 @@ def main():
     args = parse_arguments()
     if args.command in ("skills-install", "skills-upgrade"):
         from afxx.skills import install
-        return install(upgrade=args.command == "skills-upgrade")
+        return install(upgrade=args.command == "skills-upgrade", agent=args.agent)
     if args.command == "mcp-upgrade":
         from afxx.integration import upgrade_mcp
         return upgrade_mcp()
