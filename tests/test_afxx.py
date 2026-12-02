@@ -240,12 +240,17 @@ def test_cli_dry_run_never_connects(cfg, tmp_path):
     assert Path(result["local"], "source.json").exists()
     assert Path(result["local"], "afxx/afx/replay.py").is_file()
     staged = subprocess.run(
-        [sys.executable, "-m", "afxx.cli", "--help"],
+        # Load dependencies without site initialization: editable .pth hooks must
+        # not supply missing modules from the source checkout.
+        [sys.executable, "-S", "-c",
+         "import runpy,sys,sysconfig; "
+         "sys.path.extend(dict.fromkeys(sysconfig.get_path(k) for k in ('purelib','platlib'))); "
+         "sys.argv=['afxx.cli','--help']; runpy.run_module('afxx.cli',run_name='__main__')"],
         cwd=result["local"],
         capture_output=True,
         text=True,
     )
-    assert staged.returncode == 0, staged.stderr
+    assert staged.returncode == 0, staged.stdout + staged.stderr
     assert not Path(result["remote"]).exists()
 
 
