@@ -99,6 +99,52 @@ def execution(value, full=False, section=None, offset=None, limit=None):
     return out
 
 
+def issue_detail(value, *, full=False):
+    """Summarize issue metadata without changing internal platform responses."""
+    if full:
+        return value
+    fields = ("issue_id", "status", "dimension", "backend", "category", "title",
+              "case_count", "arches", "owner_user", "agent_id", "lease_expires_at", "round_no")
+    out = {key: value[key] for key in fields if key in value}
+    for key in ("fix_ref", "knowledge_id", "close_reason", "duplicate_of", "caused_by"):
+        if value.get(key) is not None and value[key] != "":
+            out[key] = value[key]
+    summary = value.get("log_summary")
+    if isinstance(summary, str):
+        out["log_summary"] = summary[:240]
+        if len(summary) > 240:
+            out["summary_truncated"] = True
+    return out
+
+
+def case_history(value, *, full=False):
+    """Compact one history page; keep each execution's environment independent."""
+    if full:
+        return value
+    case = value["case"]
+    rows = []
+    fields = ("exec_uuid", "created_at", "backend", "function_status", "accuracy_status",
+              "accuracy_ref", "user_name", "npu_arch")
+    env_fields = ("torch_npu",)
+    for execution in value["executions"]:
+        row = {key: execution[key] for key in fields if key in execution}
+        for key in ("fail_stage", "invalid_reason"):
+            if execution.get(key) is not None:
+                row[key] = execution[key]
+        summary = execution.get("log_summary")
+        if isinstance(summary, str) and summary:
+            row["log_summary"] = summary[:240]
+            if len(summary) > 240:
+                row["summary_truncated"] = True
+        env = execution.get("env")
+        row["env"] = {key: env[key] for key in env_fields if key in env} if isinstance(env, dict) else None
+        rows.append(row)
+    return {"case": {key: case[key] for key in ("case_key", "case_source") if key in case},
+            "executions": rows, "total": value["total"], "returned_count": len(rows),
+            "next_cursor": value["next_cursor"],
+            "coverage_exclusion_count": len(case.get("coverage_exclusions") or []), "full_available": True}
+
+
 def task_summary(tasks):
     fields = ("status", "result", "function_status", "fail_stage")
     combinations = Counter(tuple(str(t.get(field) or "unknown") for field in fields) for t in tasks)
@@ -220,3 +266,17 @@ def environment_check(report, *, full=False):
     if errors:
         out["errors"] = errors
     return out
+
+
+def client(value, *, full=False):
+    """Hide completed run history at the public boundary only."""
+    if full:
+        return value
+    result = dict(value)
+    if "runs" not in value:
+        return result
+    result["runs"] = [{k: run[k] for k in ("id", "state") if k in run}
+                      for run in value.get("runs", [])
+                      if run.get("state") not in ("stopped", "interrupted", "failed", "completed", "succeeded", "cancelled")]
+    result.pop("status", None)
+    return result

@@ -29,6 +29,8 @@ class AgentParser(argparse.ArgumentParser):
 
 
 def response(command, data=None, error=None):
+    if command and command.startswith(("client-fuzz-", "client-retest-")):
+        command = command.replace("-", " ")
     if command in ("init", "update") and data and "job" in data:
         status = data.get("status") or {}
         summary = {
@@ -105,20 +107,17 @@ def parse_arguments():
         "issue-cases",
         "issue-claim",
         "issue-preview",
-        "issue-status",
-        "issue-wait",
-        "issue-verify",
-        "issue-verify-check",
-        "issue-wait-for-verify",
+        "verify-status",
+        "verify-submit",
+        "verify-wait",
         "issue-renew",
         "issue-release",
         "issue-detail",
         "verify-tasks",
-        "issue-regression-preview",
         "issue-submit-summary",
     )
-    clients = tuple("client-" + action for action in ("status", "start", "stop", "restart"))
-    queries = ("platform-me", "platform-summary", "case-list", "case-spec", "case-history", "case-execution", "retest-list")
+    clients = tuple("client-" + action for action in ("status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"))
+    queries = ("platform-me", "platform-summary", "case-list", "case-spec", "case-history", "case-execution", "case-compare", "retest-list")
     descriptions = {
         "issue-list": "分页查询平台问题",
         "issue-cases": "分页查询问题关联用例",
@@ -127,26 +126,24 @@ def parse_arguments():
         "issue-release": "释放已领取问题的租约",
         "case-list": "筛选并分页查询用例及最近执行",
         "case-spec": "查看用例保存的图元数据",
-        "case-history": "分页查询用例执行历史",
+        "case-history": "分页查询执行历史及每条记录对应的环境摘要",
+        "case-compare": "比较两次执行的环境、覆盖、ASCIR 构图及结果",
         "retest-list": "查询当前用户的手动复测批次",
         **{name: "管理远端唯一 AFX client：" + name.split("-", 1)[1] for name in clients},
         "init": "远端环境：初始化 Python 和 CANN 环境",
-        "update": "远端环境：显式更新指定组件；无组件时查询当前版本",
+        "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
         "replay": "远端工作流：通过 afx fuzz replay 复跑 seed，按 request_id 归组",
         "status": "远端工作流：查询 workflow 任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
         "issue-preview": "问题验证：查看复现用例和失败摘要",
-        "issue-status": "问题验证：查询平台验证和回归结果",
-        "issue-wait": "问题验证：轮询等待验证和回归结果",
-        "issue-verify-check": "只读检查验证和关联回归，可等待并汇总失败任务",
-        "issue-wait-for-verify": "每 120 秒检查验证和回归，出现失败或结束后返回",
-        "issue-verify": "问题验证：针对已部署的 AF 提交验证",
+        "verify-status": "问题验证：查询平台验证和回归结果",
+        "verify-wait": "每 120 秒检查验证和回归，出现失败或结束后返回",
+        "verify-submit": "问题验证：针对已部署的 AF 提交验证",
         "issue-renew": "问题验证：续期已领取问题的租约",
         "issue-detail": "问题查询：查看生命周期、租约和历史轮次",
-        "verify-tasks": "问题查询：查看指定轮次的任务与失败信息",
-        "issue-regression-preview": "问题查询：预览平台回归候选集",
+        "verify-tasks": "查询指定轮次任务及关联执行 UUID；无执行记录时为 null",
         "issue-submit-summary": "问题归档：提交已检视的本地修复总结",
         "case-execution": "执行查询：查看执行详情、Shape 和日志",
         "evidence-list": "定位证据：分页列出远端复测产物与失败关联",
@@ -166,8 +163,8 @@ def parse_arguments():
                     "retest": "查询手动复测批次",
                     "client": "查询、启动、停止和重启远端 AFX client",
                     "env": "管理远端 Python、CANN 和依赖环境",
-                    "issue": "领取问题、提交验证及查询回归结果",
-                    "verify": "查询平台验证任务",
+                    "issue": "领取、查看、释放问题及提交总结",
+                    "verify": "提交、查询和等待平台验证及回归",
                     "evidence": "读取远端 replay 定位证据",
                 }[group]
                 group_parser = commands.add_parser(
@@ -178,6 +175,13 @@ def parse_arguments():
                     dest="action", required=True, title="操作", metavar="", prog=f"afxx {group}",
                 )
             parent = groups[group]
+            if name.startswith(("client-fuzz-", "client-retest-")):
+                workload, leaf = leaf.split("-", 1)
+                subgroup = "client-" + workload
+                if subgroup not in groups:
+                    workload_parser = parent.add_parser(workload, help="独立控制 " + workload, allow_abbrev=False)
+                    groups[subgroup] = workload_parser.add_subparsers(dest="workload_action", required=True)
+                parent = groups[subgroup]
         cmd = parent.add_parser(leaf, help=descriptions[name], description=descriptions[name], allow_abbrev=False)
         cmd.set_defaults(command=name)
         if name == "deploy":
@@ -194,6 +198,7 @@ def parse_arguments():
         if name in ("issue-submit-summary", "issue-release"):
             cmd.add_argument("--request-key", help="平台去重键；默认按操作、租约和内容自动生成")
         if name in clients:
+            cmd.add_argument("--full", action="store_true", help="包含历史会话和清理记录")
             cmd.add_argument("--timeout", type=float, default=300, help="等待生命周期完成的秒数，默认 300；超时不强杀")
         if name in ("init", "update", "deploy"):
             cmd.add_argument("--detach", action="store_true", help="提交后立即返回，不跟随远端日志")
@@ -226,18 +231,15 @@ def parse_arguments():
                 "--full", action="store_true", help="show full preview details"
             )
         if name in issues and name != "issue-list":
-            cmd.add_argument("--issue-id", required=name != "issue-verify",
+            cmd.add_argument("--issue-id", required=name != "verify-submit",
                              help="AFX platform issue, e.g. F152")
-        if name in ("issue-wait", "issue-status", "issue-verify-check", "issue-wait-for-verify"):
-            cmd.add_argument("--round-no", type=int, required=True, help="verification round returned by issue verify")
-        if name == "issue-wait-for-verify":
+        if name in ("verify-status", "verify-wait"):
+            cmd.add_argument("--round-no", type=int, required=True, help="verification round returned by verify submit")
+        if name == "verify-wait":
             cmd.add_argument("--timeout", type=float, help="总等待秒数，默认持续等待")
-        if name == "issue-verify-check":
-            cmd.add_argument("--wait", action="store_true")
-            cmd.add_argument("--timeout", type=float)
-        if name in ("issue-status", "case-execution"):
+        if name in ("verify-status", "case-execution", "case-history", "issue-detail"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
-        if name == "issue-status":
+        if name == "verify-status":
             cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；明细用 verify tasks 或追加 --full")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
@@ -260,7 +262,7 @@ def parse_arguments():
             selector.add_argument("--case-id", type=int)
         if name in ("case-history", "case-list"):
             cmd.add_argument("--after", type=int)
-            cmd.add_argument("--limit", type=int, default=50)
+            cmd.add_argument("--limit", type=int, default=10 if name == "case-history" else 50)
         if name == "issue-list":
             for option in ("dimension", "backend", "status", "q", "after"):
                 cmd.add_argument("--" + option)
@@ -270,14 +272,17 @@ def parse_arguments():
             cmd.add_argument("--after", type=int)
         if name == "platform-summary":
             cmd.add_argument("--scope", choices=("mine", "all"), default="mine")
+        if name == "case-compare":
+            cmd.add_argument("--exec-uuids", nargs=2, required=True, metavar=("A", "B"))
+            cmd.add_argument("--full", action="store_true", help="展开规范化对比数据，不包含完整日志或源码")
         if name == "case-execution":
             cmd.add_argument("--section", choices=("logs", "ascir", "diagnostics"))
             cmd.add_argument("--offset", type=int, help="section character offset")
             cmd.add_argument("--limit", type=int, help="section characters per page, default 8192, max 65536")
-            cmd.add_argument("--exec-uuid", required=True, help="AFX execution UUID, not numeric exec_id")
-        if name == "issue-wait":
-            cmd.add_argument("--timeout", type=float, default=3600)
-        if name == "issue-verify":
+            selector = cmd.add_mutually_exclusive_group(required=True)
+            selector.add_argument("--exec-uuid", help="AFX execution UUID, not numeric exec_id")
+            selector.add_argument("--exec-uuids", nargs="+", help="批量查询 1..20 个执行 UUID，最多 4 个并发")
+        if name == "verify-submit":
             selector = cmd.add_mutually_exclusive_group(required=True)
             selector.add_argument("--request-id", help="修复分组；验证当前安装的包")
             selector.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口")
@@ -381,6 +386,10 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "_worker":
         return workflow_jobs.worker(sys.argv[2])
     args = parse_arguments()
+    if args.command == "update":
+        from afxx.environment.python import validate_selection
+        updates = validate_selection({key: getattr(args, key) for key in
+                                      ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
     if args.command in ("skills-install", "skills-upgrade"):
         from afxx.skills import install
         return install(upgrade=args.command == "skills-upgrade", agent=args.agent)
@@ -405,7 +414,7 @@ def main():
     try:
         scope = "full"
         if (args.command.startswith(("case-", "platform-")) or args.command == "retest-list"
-                or args.command.startswith(("issue-", "verify-")) and args.command != "issue-verify"):
+                or args.command.startswith(("issue-", "verify-")) and args.command != "verify-submit"):
             scope = "platform"
         elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
             scope = "history"
@@ -448,7 +457,7 @@ def main():
     if args.command.startswith("client-"):
         workflow_common.require_code(math.isfinite(args.timeout) and 0 < args.timeout <= 3600,
                                      "INVALID_ARGUMENT", "client timeout must be in (0, 3600]")
-        return workflow_jobs.client_control(c, args.command.split("-", 1)[1], args.timeout)
+        return query_views.client(workflow_jobs.client_control(c, args.command.split("-", 1)[1], args.timeout), full=args.full)
     if args.command == "platform-me":
         return platform.platform_me(c)
     if args.command == "platform-summary":
@@ -458,15 +467,21 @@ def main():
     if args.command == "case-spec":
         return platform.case_spec(c, args.case_key)
     if args.command == "case-history":
-        return platform.case_history(c, args.case_key, after=args.after, limit=args.limit)
+        return query_views.case_history(platform.case_history(c, args.case_key, after=args.after, limit=args.limit), full=args.full)
     if args.command == "retest-list":
         return platform.retest_list(c)
+    if args.command == "case-compare":
+        from afxx.case_compare import query
+        return query(c, args.exec_uuids, full=args.full)
     if args.command == "case-execution":
+        if args.exec_uuids is not None:
+            from afxx.execution_batch import query
+            return query(c, args.exec_uuids, full=args.full, section=args.section, offset=args.offset, limit=args.limit)
         query_views.validate_execution_query(args.full, args.section, args.offset, args.limit)
         return query_views.execution(platform.execution_detail(c, args.exec_uuid), full=args.full,
                                     section=args.section, offset=args.offset, limit=args.limit)
     if args.command.startswith(("issue-", "verify-")):
-        workflow_config.platform_settings(c, remote=args.command == "issue-verify")
+        workflow_config.platform_settings(c, remote=args.command == "verify-submit")
         if args.command == "issue-list":
             return platform.issue_list(c, **{key: getattr(args, key) for key in ("dimension", "backend", "status", "q", "after", "limit")})
         if args.command == "issue-cases":
@@ -476,36 +491,25 @@ def main():
             if args.request_id is None:
                 print(f"issue claim --request-id {request_id}", file=sys.stderr, flush=True)
             return platform.claim(c, request_id, issue_id=args.issue_id)
-        if args.command == "issue-wait-for-verify":
+        if args.command == "verify-wait":
             from afxx.verify_wait import wait_for_verify
             return wait_for_verify(c, args.issue_id, args.round_no, timeout=args.timeout)
-        if args.command == "issue-verify-check":
-            return platform.verify_check(c, args.issue_id, args.round_no, wait=args.wait, timeout=args.timeout)
         if args.command == "issue-release":
             return platform.release(c, args.issue_id, args.request_key)
         if args.command == "issue-submit-summary":
             return platform.summarize(c, args.issue_id, args.summary_file, args.request_key)
         if args.command == "issue-detail":
-            return platform.issue_detail(c, args.issue_id)
+            return query_views.issue_detail(platform.issue_detail(c, args.issue_id), full=args.full)
         if args.command == "verify-tasks":
             query_views.validate_tasks_query(args.offset, args.limit, args.task_id)
             return query_views.issue_tasks(platform.issue_tasks(c, args.issue_id, args.round_no),
                 offset=args.offset, limit=args.limit, full=args.full, task_id=args.task_id,
                 **{key: getattr(args, key) for key in ("status", "result", "function_status", "fail_stage")})
-        if args.command == "issue-regression-preview":
-            return platform.regression_preview(c, args.issue_id)
         if args.command == "issue-renew":
             return platform.renew(c, platform.claimed(c, args.issue_id))
         if args.command == "issue-preview":
             return platform.preview(c, args.issue_id, full=args.full)
-        if args.command in ("issue-status", "issue-wait"):
-            if args.command == "issue-wait":
-                workflow_common.require_code(
-                    math.isfinite(args.timeout) and args.timeout > 0,
-                    "INVALID_ARGUMENT",
-                    "invalid timeout",
-                )
-                return platform.wait(c, args.issue_id, args.round_no, args.timeout)
+        if args.command == "verify-status":
             return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full)
         workflow_jobs.local_preflight("status")
         if args.request_id:
@@ -595,9 +599,7 @@ def main():
     if args.command == "deploy":
         request["ignore_client"] = args.ignore_client
     if args.command == "update":
-        from afxx.environment.python import validate_selection
-        request["updates"] = validate_selection({key: getattr(args, key) for key in
-                                                 ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
+        request["updates"] = updates
         if args.save_config:
             from afxx.config_save import prepare
             request["save_config"] = prepare(args.config, request["updates"])
@@ -687,6 +689,8 @@ def cli():
     command = sys.argv[1] if len(sys.argv) > 1 else None
     if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
+    if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
+        command += "-" + sys.argv[3]
     if command in ("_worker", "_python_check"):
         return main()
     indent = 2 if sys.stdout.isatty() else None

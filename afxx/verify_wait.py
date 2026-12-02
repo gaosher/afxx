@@ -36,7 +36,7 @@ def wait_for_verify(c, issue_id, round_no, *, timeout=None):
             if deadline is not None and time.monotonic() >= deadline:
                 return dict(latest, event='timeout', timed_out=True, terminal=False)
     except KeyboardInterrupt:
-        raise common.WorkflowError('WAIT_INTERRUPTED', '已停止等待，平台任务未取消；重新执行同一 issue/round 的 wait-for-verify 可继续。',
+        raise common.WorkflowError('WAIT_INTERRUPTED', '已停止等待，平台任务未取消；重新执行同一 issue/round 的 verify wait 可继续。',
                                    dict(latest or {}, issue_id=issue_id, round_no=round_no, terminal=False)) from None
     finally:
         if sys.stderr.isatty():

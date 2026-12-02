@@ -31,14 +31,15 @@ def test_torch_change_requires_matching_daily_and_ignores_init_versions(env_cfg,
     assert env_cfg['python_env']['torch_npu']['version'] == '2.10.0'
 
 
-def test_update_without_selection_only_reports_actual_versions(env_cfg, tmp_path, monkeypatch):
+def test_update_without_selection_rejected(env_cfg, tmp_path, monkeypatch):
     before, job = managed(env_cfg, tmp_path)
     current = dict(before['packages'], autofusex='0.3.0')
     monkeypatch.setattr(env, 'packages', lambda c: current)
     monkeypatch.setattr(env, 'artifact', lambda *a: pytest.fail('must not download'))
     monkeypatch.setattr(env, 'sync', lambda *a: pytest.fail('must not install'))
-    env.update(env_cfg, job, {})
-    assert common.read(job/'result.json')['installed']['packages']['autofusex'] == '0.3.0'
+    with pytest.raises(common.WorkflowError, match='请指定具体组件') as error:
+        env.update(env_cfg, job, {})
+    assert error.value.code == 'INVALID_ARGUMENT'
     assert common.read(env.state_path(env_cfg)) == before
 
 
@@ -150,8 +151,9 @@ def test_version_query_does_not_wait_for_fuzz_execution_locks(env_cfg, tmp_path,
     monkeypatch.setattr(env, 'packages', lambda c: before['packages'])
     monkeypatch.setattr(env.workflow_runtime, 'venv_lock', lambda c: pytest.fail('query must not take execution locks'))
     monkeypatch.setattr(env.workflow_runtime, 'check_idle', lambda *a: pytest.fail('query must not require idle'))
-    assert env.execute(env_cfg, job, 'update', {}) == 0
-    assert common.read(job/'result.json')['state'] == 'success'
+    with pytest.raises(common.WorkflowError, match='请指定具体组件'):
+        env.execute(env_cfg, job, 'update', {})
+    assert common.read(job/'result.json')['error_code'] == 'INVALID_ARGUMENT'
 
 
 def test_detached_update_status_exposes_versions_without_full_manifest():
@@ -240,7 +242,6 @@ def test_save_resolves_actual_versions_and_blocks_mixed_cann(env_cfg, tmp_path, 
 
 
 @pytest.mark.parametrize('arguments,expected', [
-    ([], {}),
     (['--afx'], {'afx': 'latest'}),
     (['--triton-ascend'], {'triton_ascend': 'latest'}),
     (['--triton-ascend', '3.2.0.dev20261201'], {'triton_ascend': '3.2.0.dev20261201'}),
@@ -284,7 +285,7 @@ def test_environment_ids_are_automatic(env_cfg, monkeypatch, action):
     monkeypatch.setattr(jobs, 'local_preflight', lambda *args: None)
     keys = []
     monkeypatch.setattr(jobs, 'submit', lambda c,r,k,d: keys.append(k) or {'job': k, 'dry_run': True})
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', action, '--dry-run'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', action, '--dry-run'] + (['--afx'] if action == 'update' else []))
     cli.main()
     cli.main()
     assert keys[0] != keys[1]
@@ -315,7 +316,7 @@ def test_mcp_environment_auto_id_not_forwarded(monkeypatch, action):
     from afxx import mcp_server, mcp_operations
     seen = []
     monkeypatch.setattr(mcp_operations, 'submit', lambda command,args,path,key: seen.append((args,key)) or {'ok': True})
-    call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env '+action})
+    call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env '+action, 'arguments': ['--afx'] if action == 'update' else []})
     assert seen[0][1] is None  # Allocated atomically by the operation store.
     assert '--request-id' not in seen[0][0]
 
@@ -434,10 +435,11 @@ def test_same_resolved_paths_and_new_connection_alias_allowed(env_cfg, tmp_path,
     env_cfg['runtime']['venv_dir'] = str(alias)
     env_cfg['connection']['environment'] = 'renamed-connection'
     monkeypatch.setattr(env, 'packages', lambda c: before['packages'])
-    env.update(env_cfg, job, {})
+    monkeypatch.setattr(cann, 'prepare_update', lambda *a: None)
+    env.update(env_cfg, job, {'cann': 'latest'})
     env_cfg['runtime']['venv_dir'] = str(tmp_path / 'different')
     with pytest.raises(ValueError, match='paths differ'):
-        env.update(env_cfg, job, {})
+        env.update(env_cfg, job, {'cann': 'latest'})
 
 
 def test_dependency_closure_protects_other_key_components(env_cfg, monkeypatch):
@@ -475,3 +477,22 @@ def test_status_reports_drift_and_resolved_plan():
     result = status_view({'task_type': 'update', 'state': 'running', 'result.json': report})
     assert result['update']['environment_drift'] == report['environment_drift']
     assert result['update']['package_plan'] == report['package_plan']
+
+
+@pytest.mark.parametrize('extra', [[], ['--detach'], ['--dry-run'], ['--save-config']])
+def test_bare_update_rejected_before_config_or_remote(monkeypatch, capsys, extra):
+    import sys, json
+    monkeypatch.setattr(sys,'argv',['afxx','env','update',*extra])
+    monkeypatch.setattr(cli.workflow_config,'config',lambda *a:pytest.fail('must reject before config'))
+    assert cli.cli() == 2
+    error=json.loads(capsys.readouterr().out)['error']
+    assert error['code']=='INVALID_ARGUMENT' and '请指定具体组件' in error['message']
+
+
+def test_mcp_bare_update_rejected_without_operation(monkeypatch):
+    from test_mcp_tools import call
+    from afxx import mcp_server, mcp_operations
+    monkeypatch.setattr(mcp_operations,'submit',lambda *a:pytest.fail('must not create operation'))
+    result=call(mcp_server.create_server(),'afxx_run',{'command':'env update'})
+    assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
+    assert '请指定具体组件' in result.structuredContent['error']['message']

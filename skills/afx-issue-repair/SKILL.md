@@ -28,7 +28,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 - 一个问题的工作记录保留 issue_id、租约到期时间、基线/候选 deploy run、request-id、verify round_no、AF 包身份及证据路径。复用任务已有笔记或修复总结，不另造状态数据库、不复制 wheel/源码快照。
 ### 异步操作与重试
 
-- 使用 MCP 时优先调用结构化工具。deploy、client start/stop/restart 和 issue verify 等长操作先选定工具级 request_id，提交后用 afxx_operation_status 查询返回的回执 ID（deploy/verify 自动分配，区别于修复分组）；data.state=completed 只表示 CLI 调用结束；必须检查 data.result.ok/error 和 data.result.data.state/passed，后者才是远端或业务状态。从 data.result.data 取得 request_id/run 或 issue_id/round_no 继续追踪；具体诊断转到对应任务或执行查询。MCP 断开后继续查询原 request_id；unknown 时先核对远端，不换键盲目重试。restart 的调用记录成功后才进入 verify，不因收到 pending 回执就继续。
+- 使用 MCP 时优先调用结构化工具。deploy、client start/stop/restart 和 verify submit 等长操作先选定工具级 request_id，提交后用 afxx_operation_status 查询返回的回执 ID（deploy/verify 自动分配，区别于修复分组）；data.state=completed 只表示 CLI 调用结束；必须检查 data.result.ok/error 和 data.result.data.state/passed，后者才是远端或业务状态。从 data.result.data 取得 request_id/run 或 issue_id/round_no 继续追踪；具体诊断转到对应任务或执行查询。MCP 断开后继续查询原 request_id；unknown 时先核对远端，不换键盲目重试。restart 的调用记录成功后才进入 verify，不因收到 pending 回执就继续。
 - 部署断线后先查询 deploy list/status，不盲目重复提交；源码/配置改变后继续使用同一修复 request-id，每次 deploy 自动新增 run。同组、同租约、同包的 verify 重试取回原回执，包变化后生成新验证。
 
 首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务用 verify tasks，操作回执只用于获取状态、错误及后续查询标识。
@@ -109,7 +109,7 @@ afxx replay status --request-id <流程request-id> --run <run>
 
 记录 replay 返回的 request_id/run，所有修复轮次复用同一流程 request_id；每次调用都会执行，不需要 --new-run。用 replay list 查看历史、replay status --run N 查看指定一次。
 
-MCP 的 afxx_replay 直接返回 request_id/run，通过 afxx_run 调用上述查询，不查 operation_status。断线先查历史，不能盲目重复 replay。
+MCP 的 afxx_replay(action="submit") 直接返回 request_id/run，通过 afxx_replay(action="list|status", request_id=...) 查询；status 可传 run，不查 operation_status。断线先查历史，不能盲目重复 replay。
 
 若 replay 在准备阶段退出，先按[准备阶段失败](references/replay-evidence.md)定位出错的子命令。目标 seed 实际执行且失败阶段和关键诊断与平台记录吻合后，才能报告已复现。
 
@@ -148,7 +148,7 @@ afxx deploy --source "$WORKTREE" --detach --request-id <修复流程ID>
 afxx deploy wait --request-id <修复流程ID> --run <候选run>
 ```
 
-部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy status，保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay status 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
+部署只提交一次，然后启动一个 deploy wait，由本机脚本每 60 秒读取简短状态；固定返回的 run，不逐次调用 show/status/list。等 state=success 且 passed=true（包含客户端恢复检查）再继续。终态后按需读取一次 deploy status（MCP 用 afxx_deploy(action="status", request_id=..., run=...)），保留源码和实际包身份。失败、attention、超时或连接中断时检查原轮次，不重复部署；Ctrl+C 只停止等待。replay 仍使用 replay status 查询。\n\nMCP 使用 afxx_deploy_wait(request_id=<修复流程ID>, run=<部署run>, operation_id=<本次等待ID>)，返回后台回执；只低频查询 afxx_operation_status，不同时查远端 status/show。同一 operation_id 复用旧回执，等待器退出后重新等待应使用新 operation_id，固定原部署 request_id/run。外层无法持续阻塞时最多每 60 秒查询本机等待进程或回执；不要逐条转述进度，正常进度最多每 5 分钟汇报，失败、阻塞和完成及时汇报。
 
 环境一致性 WARNING 不会自动阻止 AFXX；agent 应读懂差异，并确认候选环境能用于该问题。不能把带差异的配置视为精确复现证据。平台复测执行期间不覆盖它使用的候选环境。
 
@@ -169,7 +169,7 @@ afxx client restart --timeout 300
 同一候选的 verify 已提交或响应丢失时，先查询已有轮次或按原请求幂等重试，不为等待、轮询或提交重试再次重启，避免打断在途复测。
 
 ```bash
-afxx issue verify --issue-id <issue-id> --request-id <修复流程ID>
+afxx verify submit --issue-id <issue-id> --request-id <修复流程ID>
 ```
 
 verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保环境中唯一的 AFX client 启动，再向平台提交；已有 client 沿用 AFX 保存的凭据，首次创建时才使用 `platform.client_token_file`。
@@ -177,27 +177,27 @@ verify 在远端采集当前安装的 AF 身份，不选择历史部署，确保
 保存返回的 verify round_no，`submitted` 只表示提交成功，daemon 在线也不证明平台已派发或本机已领取。平台复测派发问题当前待平台侧定位；排队、领取和执行结果分别取证，不通过启动额外 client、重复提交 verify 或修改 AFX 领取逻辑绕过。
 
 ```bash
-afxx issue wait-for-verify --issue-id <issue-id> --round-no <verify-round-no>
+afxx verify wait --issue-id <issue-id> --round-no <verify-round-no>
 ```
 
-只启动一次 wait-for-verify，由客户端脚本每 120 秒检查验证及关联回归。CLI 持续阻塞，stderr 显示进度，stdout 退出时返回一次 JSON。MCP 调用 afxx_issue(action="wait-for-verify", issue_id=..., round_no=..., request_id=<等待操作ID>)，返回后台回执；不要在 agent 层逐次调用 verify-check。
+只启动一次 verify wait，由客户端脚本每 120 秒检查验证及关联回归。CLI 持续阻塞，stderr 显示进度，stdout 退出时返回一次 JSON。MCP 调用 afxx_verify(action="wait", issue_id=..., round_no=..., request_id=<等待操作ID>)，返回后台回执；不要在 agent 层逐次调用 verify status。
 
 等待器只读，不续租、不重启、不重复提交。首次失败（fail/invalid/cancelled）、attention 或终态返回。运行中的 skip 只记录计数，不触发提前返回，也不计为通过。failure_count>0 且 terminal=false 表示平台任务仍可能执行，先检查失败，不覆盖候选包。只有 state=passed 才通过。超时、中断和网络异常不算通过；恢复后继续等待原轮次，不重新提交 verify。
 
-只有 reason=no_regression_candidates 才记录平台未选择回归。外层无法持续阻塞时，最多每 120 秒查询一次本地进程或 afxx_operation_status，不同时查询平台 tasks/status/verify-check。后台回执 completed 后检查 result 内的验证结果。不要逐条转述进度；正常进度最多每 5 分钟汇报一次，新失败、阻塞或最终完成及时汇报。同一 MCP 等待ID复用旧回执；等待器退出后若要重新等待，使用新的等待操作ID，保留原 issue/round。
+不要仅因 regression=null 就认定平台不会生成回归；awaiting_regression=true 时继续等待。外层无法持续阻塞时，最多每 120 秒查询一次本地进程或 afxx_operation_status，不同时查询平台 tasks/status/verify status。后台回执 completed 后检查 result 内的验证结果。不要逐条转述进度；正常进度最多每 5 分钟汇报一次，新失败、阻塞或最终完成及时汇报。同一 MCP 等待ID复用旧回执；等待器退出后若要重新等待，使用新的等待操作ID，保留原 issue/round。
 
 - verification 未结束：继续等待。
 - verification.outcome=failed：读取失败证据并按第 3 步停止条件分类；原错误仍存在才返回第 2/3 步。错误原因改变则记录遗留问题并收尾，不继续追查新错误。
 - state=invalid：优先排查包身份、结果缺失和执行环境，不等同于代码缺陷。
 - verification.outcome=passed：转第 6 步；不能提前 commit 为已验证修复。
 
-失败任务查询、环境阻塞和客户端身份处理按 [平台定位参考](references/platform-evidence.md)。尤其第二轮 deploy 后可能遇到存活客户端的旧 AF 身份：先调用 `client status`，在已有客户端协调授权范围内使用 `client stop/restart`，不绕过检查或误报循环成功。
+失败任务优先使用 `verify tasks` 返回的非空 exec_uuid 查询 execution；历史环境对比使用 `case history` 各记录自身的 env，不按 seed 猜测本轮执行。失败任务查询、环境阻塞和客户端身份处理按 [平台定位参考](references/platform-evidence.md)。尤其第二轮 deploy 后可能遇到存活客户端的旧 AF 身份：先调用 `client status`，在已有客户端协调授权范围内使用 `client stop/restart`，不绕过检查或误报循环成功。
 
 deploy 默认协调 client；`--ignore-client` 跳过启停但不绕过库占用检查。协调失败必须先处理，不用该参数绕过恢复检查。
 
 ## 6. 等待关联回归
 
-平台在 verify 通过后自动选择并执行回归，无需再次提交 verify 来“触发回归”。同一个 wait-for-verify 进程会继续跟踪关联回归，不另起轮询。
+平台在 verify 通过后自动选择并执行回归，无需再次提交 verify 来“触发回归”。同一个 verify wait 进程会继续跟踪关联回归，不另起轮询。
 
 - regression 存在且未结束：继续等待。
 - regression.outcome=failed：记录失败用例和证据；属于原问题且仍未解决时回到第 2/3 步，其他新错误按第 3 步的范围与停止条件记录为遗留，不自动扩展修复目标。

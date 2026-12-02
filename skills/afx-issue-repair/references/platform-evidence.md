@@ -9,13 +9,16 @@
 | 目的 | AFXX 命令 | 使用方式 |
 | --- | --- | --- |
 | 生命周期与轮次 | issue detail --issue-id <issue-id> | 检查 status、rounds、events 和租约 |
-| 失败任务 | verify tasks --issue-id <issue-id> --round-no <round-no> --result fail | 读取 tasks 中的 case_key、芯片、result、detail 和 attempts；回归失败使用 regression.round_no |
-| 回归候选集 | issue regression-preview --issue-id <issue-id> | 预览不等于最终实际执行集 |
+| 失败任务 | verify tasks --issue-id <issue-id> --round-no <round-no> --result fail | 读取 tasks 中的 case_key、exec_uuid、芯片、result、detail 和 attempts；回归失败使用 regression.round_no |
 | 执行详情与日志 | case execution --exec-uuid <exec_uuid> | 使用已有可核验执行 UUID，默认读取环境、Shape、错误摘要及截断标记；按 available_sections 使用 --section logs/ascir/diagnostics 获取证据 |
 
-`case execution` 的参数是 exec_uuid，不是数值 exec_id。任务接口不保证直接给出 exec_uuid；缺少它时先检查已有领取信息、任务 detail 和远端 client/replay 日志，或让用户提供平台执行链接/ID，不拼凑 ID，也不绕过 AFXX 发起 HTTP 查询。
+`verify tasks` 的 exec_uuid 是该任务目标后端最新的关联执行；直接传给 `case execution`。一次要读多个记录时使用 `case execution --exec-uuids <A> <B>` 或 `afxx_case_execution(exec_uuids=[...])`，逐项检查 ok/error。UUID 为 null 时保留证据缺口，结合任务状态、detail 和无覆盖记录分析；不能按同 seed 的最新 history 记录冒充本轮执行。
 
-`issue status --include-tasks` 已改为计数摘要，不再默认返回逐条 tasks。task_count 是整轮任务总数；task_counts 是各字段独立分布，task_joint_counts 是 status/result/function_status/fail_stage 联合分类。定位具体失败用 `verify tasks --issue-id ID --round-no N --result fail`（MCP 通过 afxx_run）。默认最多 20 条摘要，按 next_offset 继续翻页，保留同样的筛选条件；不要把当前页当作整轮全部结果。需要截断的 detail 时用 `--task-id ID --full`，full 仍只展开当前页。分析 skip/invalid 时按实际 result 分类另行筛选，不把失败页为空当作全部通过。
+`case history` 默认保留各次执行自身的 torch_npu、user_name 和 npu_arch。需要核对 AF 包哈希、其他环境版本或 client_name 时，用 --full 查看当前页完整字段，再按各自环境选择历史对比对象，使用 `case compare --exec-uuids <A> <B>`。缺失版本或哈希保持未知，不使用当前机器环境补齐。
+
+同一诊断过程中复用已读取的执行详情；记录 exec_uuid、section、offset/limit 及截断情况，不重复获取已有页面。任务状态、运行中的记录或尚缺证据的记录仍需重新查询，不能把不完整缓存当作最终结果。
+
+`verify status --include-tasks` 已改为计数摘要，不再默认返回逐条 tasks。task_count 是整轮任务总数；task_counts 是各字段独立分布，task_joint_counts 是 status/result/function_status/fail_stage 联合分类。定位具体失败用 `verify tasks --issue-id ID --round-no N --result fail`（MCP 使用 afxx_verify(action="tasks")）。默认最多 20 条摘要，按 next_offset 继续翻页，保留同样的筛选条件；不要把当前页当作整轮全部结果。需要截断的 detail 时用 `--task-id ID --full`，full 仍只展开当前页。分析 skip/invalid 时按实际 result 分类另行筛选，不把失败页为空当作全部通过。
 
 `case execution` 的 shape_count 是总数，returned_shape_count 是本次返回数，shapes_truncated 表示 Shape 列表截断；summary_truncated 和各 Shape 的 error_truncated 表示错误摘要截断。需要日志、ASCIR 或详细诊断时调用 `case execution --section logs|ascir|diagnostics`；MCP 使用 section 参数。offset/limit 按字符分页，默认 8192、最多 65536 字符，沿 next_offset 继续，null 表示结束。JSON section 拼接全部 content 后解析。log_truncated=true 表示平台日志截断，log_missing=true 表示日志缺失；--full 不能恢复平台已丢弃的内容。
 

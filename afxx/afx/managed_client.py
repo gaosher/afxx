@@ -119,7 +119,11 @@ def execute(settings, run, legacy):
                 if not resident and not (daemon_pid and alive(daemon_pid)) and not (supervisor_pid and alive(supervisor_pid)):
                     return None
                 if not stopping:
-                    raise
+                    raise ClientError('PLATFORM_CLIENT_ENDPOINT_UNAVAILABLE',
+                        'AFX daemon is alive but its control endpoint is unavailable; '
+                        + json.dumps(dict(pid=resident['pid'] if resident else daemon_pid,
+                                          home=str(home), log=str(home/'manager-start.log'),
+                                          cause=code)) + '; no process was terminated') from error
                 wait()
 
     def wait():
@@ -148,6 +152,11 @@ def execute(settings, run, legacy):
             result['active_runs'] = [legacy(['task', 'inspect', r['id'], '--data-dir', str(home)])
                 for r in current.get('runs', []) if r['state'] in ('running','paused','preparing','pausing','draining','cancelling','needs_attention')]
         return result
+
+    if action.startswith(('fuzz-', 'retest-')):
+        if not current:
+            raise ClientError('PLATFORM_CLIENT_NOT_RUNNING', 'no live client for workload control')
+        return platform_workload(home, action, timeout)
 
     if action == 'restart' and not current:
         raise ClientError('PLATFORM_CLIENT_NOT_RUNNING', 'no live client to restart; use client start')
@@ -221,6 +230,53 @@ def execute(settings, run, legacy):
         if not current or any(states.get(i) not in ('preparing','running') for i in ids):
             raise ClientError('PLATFORM_CLIENT_START_FAILED', 'AFX execution session did not become running')
         wait()
+
+
+def platform_workload(home, action, timeout, *, api=None):
+    """Use platform workload controls for the identity actually advertised by this daemon."""
+    import sqlite3
+    import uuid
+    workload, operation = action.split('-', 1)
+    if workload not in ('fuzz', 'retest') or operation not in ('start', 'stop', 'status'):
+        raise ClientError('INVALID_ARGUMENT', 'invalid workload action')
+    # The persisted heartbeat identity can differ from config.json.source_id after upgrades.
+    try:
+        with contextlib.closing(sqlite3.connect((home/'manager.sqlite').as_uri() + '?mode=ro', uri=True)) as db:
+            row = db.execute("SELECT value FROM metadata WHERE key='machine_id'").fetchone()
+        identity = json.loads(row[0]) if row else None
+    except (OSError, ValueError, sqlite3.Error) as error:
+        raise ClientError('PLATFORM_CLIENT_IDENTITY_UNAVAILABLE', 'cannot read advertised client identity; wait for a successful heartbeat') from error
+    if not isinstance(identity, str) or not identity:
+        raise ClientError('PLATFORM_CLIENT_IDENTITY_UNAVAILABLE', 'no advertised client identity; wait for a successful heartbeat')
+    if api is None:
+        from autofusex.client.platform_transport import API
+        client = json.loads((home/'client.json').read_text())
+        if client.get('mode') != 'managed':
+            raise ClientError('PLATFORM_CLIENT_NOT_MANAGED', 'independent workload controls require a managed platform client')
+        api = API(client['endpoint'], client['token'], timeout=min(timeout, 30))
+    def call(method, path, body=None):
+        try:
+            return api.call(method, path, body, attempts=1)
+        except Exception as error:
+            raise ClientError(getattr(error, 'code', 'PLATFORM_CLIENT_CONTROL_FAILED'), str(error)) from error
+    summary = call('GET', '/api/ops/summary?scope=mine')
+    clients = [client for client in summary.get('clients', [])
+               if client.get('machine_id') == identity and client.get('client_home') == str(home)]
+    if len(clients) != 1:
+        raise ClientError('PLATFORM_CLIENT_IDENTITY_UNAVAILABLE', 'expected exactly one platform client matching advertised identity and home')
+    client = clients[0]
+    observed = (client.get('workload_states') or {}).get(workload)
+    if not isinstance(observed, dict):
+        raise ClientError('PLATFORM_CLIENT_UNSUPPORTED', 'AFX has not advertised independent workload control support')
+    result = dict(client_id=client['client_id'], machine_id=identity,
+                  workload=workload, state=observed.get('state', 'unknown'),
+                  online=client.get('online'), last_heartbeat_at=client.get('last_heartbeat_at'),
+                  observed=observed, pending=(client.get('workload_controls') or {}).get(workload))
+    if operation != 'status':
+        receipt = call('POST', '/api/clients/daemon', dict(client_id=client['client_id'], workload=workload,
+                       state='running' if operation == 'start' else 'stopped', request_key=str(uuid.uuid4())))
+        result.update(command_state='accepted', control=receipt)
+    return result
 
 
 def public_command(argv):

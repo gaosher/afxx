@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `GET /api/me` | Me | 已封装 | `platform me` | 仅通过 `afxx_run` | 查询 token 对应的 user_id、role。 |
 | `GET /api/cases` | Cases | 已封装 | `case list` | 仅通过 `afxx_run` | 筛选或精确查询、整数游标分页，返回 groups 和 next_cursor。 |
-| `GET /api/cases/{case_key}/history` | Case History | 已封装 | `case history` | `afxx_case(action="history")` + `afxx_run` | 分页执行历史，保留 head/stale_graph。 |
+| `GET /api/cases/{case_key}/history` | Case History | 已封装 | `case history` | `afxx_case(action="history")` + `afxx_run` | 分页执行历史，默认保留用例来源、执行结果、user_name 和每条执行自身的 torch_npu；--full 返回完整当前页。 |
 | `GET /api/cases/{case_key}/spec` | Case Spec | 已封装 | `case spec` | `afxx_case(action="spec")` + `afxx_run` | 仅图元数据；空对象表示无已存 spec。 |
 | `GET /api/executions/{exec_uuid}` | Execution | 已封装 | `case execution` | `afxx_case_execution` + `afxx_run` | 结构化参数 exec_uuid；平台详情与日志，保留缺失/截断标记，无需 NPU。 |
 | `GET /api/clients` | Clients | 未封装 | — | — | 全平台客户端注册列表；当前修复工作流不需要，已移除封装。 |
@@ -27,12 +27,12 @@
 | `GET /api/search/fields` | Search Fields | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `GET /api/issues` | Issue List | 已封装 | `issue list` | 仅通过 `afxx_run` | 筛选、字符串游标分页，limit 为 1–200。 |
 | `POST /api/issues/claim` | Claim | 已封装 | `issue claim` | `afxx_issue(action="claim")` + `afxx_run` | CLI 与结构化 MCP 均必填 issue_id，保存本地租约。 |
-| `GET /api/issues/{issue_id}` | Issue Detail | 已封装 | `issue detail` | 仅通过 `afxx_run` | 实时详情；另被 status/wait 聚合使用。 |
+| `GET /api/issues/{issue_id}` | Issue Detail | 已封装 | `issue detail` | 仅通过 `afxx_run` | 默认紧凑元数据，--full 展开原始详情；内部 status/wait 仍使用完整数据。 |
 | `GET /api/issues/{issue_id}/cases` | Issue Cases | 已封装 | `issue cases` | 仅通过 `afxx_run` | affected/regression、整数游标；不提供 limit；preview 也会内部调用。 |
-| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify tasks` | `afxx_issue_status(include_tasks=True)` + `afxx_run` | MCP 经 issue status 聚合验证及关联回归任务；CLI verify tasks 返回计数及分页摘要，默认 20 条；支持筛选，--full 仅展开当前页。平台仍返回整轮列表，由 AFXX 分页。 |
+| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify tasks` | `afxx_verify(action="tasks")` + `afxx_run` | 平台返回任务目标后端最新关联的 exec_uuid（可为 null）；CLI verify tasks 保留 UUID，返回计数及分页摘要，默认 20 条；支持筛选，--full 仅展开当前页。平台仍返回整轮列表，由 AFXX 分页。 |
 | `POST /api/issues/{issue_id}/renew` | Renew | 已封装 | `issue renew` | 仅通过 `afxx_run` | 显式续租；deploy 不参与租约管理。 |
 | `POST /api/issues/{issue_id}/release` | Release | 已封装 | `issue release` | `afxx_issue(action="release")` + `afxx_run` | 幂等释放并停用本地租约；不取消执行任务。 |
-| `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `issue verify` | `afxx_issue(action="verify")` + `afxx_run` | 引用 deploy job 提交候选包验证；不自动 restart client。 |
+| `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `verify submit` | `afxx_verify(action="submit")` + `afxx_run` | 采集 NPU 当前安装包身份并提交验证；不自动 restart client。 |
 | `POST /api/issues/{issue_id}/regression-cases` | Issue Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/issues/{issue_id}/knowledge` | Submit Knowledge | 已封装 | `issue submit-summary` | 仅通过 `afxx_run` | 提交已检视总结并归档，不负责生成总结。 |
 | `POST /api/admin/issues/{issue_id}/close` | Close Issue | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
@@ -41,14 +41,14 @@
 | `GET /api/ops/efficiency` | Efficiency | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/client/heartbeat` | Heartbeat | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/admin/clients/update` | Client Update | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
-| `POST /api/clients/daemon` | Client Daemon | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
+| `POST /api/clients/daemon` | Client Daemon | 部分覆盖（workload） | `client fuzz start/stop`、`client retest start/stop` | `afxx_client` | 唯一存活 client 的实际身份精确匹配；平台接受后等待心跳执行，不等同整体 daemon 启停。 |
 | `DELETE /api/admin/clients/{client_id}` | Delete Client | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
 | `POST /api/client/executions` | Upload | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
-| `GET /api/retests` | Retest List | 已封装 | `retest list` | 仅通过 `afxx_run` | 当前用户的手动复测批次，不含 issue verify 轮次。 |
-| `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 issue verify 不同。 |
+| `GET /api/retests` | Retest List | 已封装 | `retest list` | 仅通过 `afxx_run` | 当前用户的手动复测批次，不含 verify submit 轮次。 |
+| `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 verify submit 不同。 |
 | `POST /api/client/retests/claim` | Claim Retests | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/client/retests/{task_id}/complete` | Complete Retest | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
-| `GET /api/regression/preview` | Preview | 已封装 | `issue regression-preview` | 仅通过 `afxx_run` | 按 issue 预览回归候选。 |
+| `GET /api/regression/preview` | Preview | 未封装 | — | — | 回归实际执行集通过 verify tasks 查询。 |
 | `GET /api/regression/pins` | Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/regression/pins` | Add Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `DELETE /api/regression/pins/{pin_id}` | Revoke Pin | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
@@ -89,10 +89,11 @@
 
 | CLI | MCP | 实现边界 |
 | --- | --- | --- |
+| `case execution --exec-uuids A B ...` | `afxx_case_execution(exec_uuids=[...])` + `afxx_run` | 最多 20 条、4 个并发，复用 execution 单条接口；按输入顺序返回独立结果与错误。 |
+| `case compare` | `afxx_case(action="compare")` + `afxx_run` | 读取两个 execution 详情并在本机比较环境、覆盖、ASCIR 构图与结果；没有新增平台 API。 |
 | `issue preview` | `afxx_issue(action="preview")` + `afxx_run` | 读取本地领取快照，输出失败摘要/seed；必要时调用 issue cases 补全 |
-| `issue status` | `afxx_issue_status` + `afxx_run` | 根据指定 round_no 聚合 issue detail、round tasks 及回归状态 |
-| `issue verify-check` | `afxx_issue(action="verify-check")` + `afxx_run` | 只读聚合验证、关联回归、任务摘要及生命周期判断；可等待，不续租 |
-| `issue wait` | 仅通过 `afxx_run` | 轮询上述状态；不是新的平台 API |
+| `verify status` | `afxx_verify(action="status")` + `afxx_run` | 根据指定 round_no 聚合 issue detail、round tasks 及回归状态 |
+| `verify wait` | `afxx_verify(action="wait")` + `afxx_run` | 轮询上述状态；不是新的平台 API |
 | `client status/start/stop/restart` | `afxx_client` + `afxx_run` | 经 NPU 连接调用 AFX managed client，管理已有唯一 client；不是 /api/clients 的写接口 |
 | `deploy wait` | `afxx_deploy_wait` | 本机每 60 秒等待固定部署轮次，无新增平台 API |
 | `deploy` / `replay` | `afxx_deploy` / `afxx_replay` + `afxx_run` | 同步、构建、安装及 fuzz replay；replay 按 request_id 分组，每次新建 run，不依赖 deploy，不等价于平台 retest submit |
@@ -110,7 +111,7 @@ MCP 另提供 `afxx_help` 查询 CLI 帮助、`afxx_run` 通用入口。长操�
 ## 后续补齐顺序
 
 1. 已补齐 CLI：`case list`、`issue list`、`issue cases`、`platform me`、`platform summary`；仅同步通用 MCP 入口，不新增独立工具。
-2. `issue renew/detail/regression-preview/submit-summary/wait` 当前仅通过 `afxx_run`；暂不批量新增独立 MCP，按实际使用需求评估。
+2. `issue renew/detail/submit-summary` 当前仅通过 `afxx_run`；暂不批量新增独立 MCP，按实际使用需求评估。
 3. 后续：knowledge search/show；按实际需求增加手动复测提交和回归用例管理。
 4. 心跳、任务领取、结果上报继续由 AFX 负责；不以全量 API 覆盖率作为目标。
 

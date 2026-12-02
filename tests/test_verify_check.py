@@ -44,18 +44,13 @@ def test_regression_and_identity(platform_cfg,monkeypatch):
         p.verify_check(platform_cfg,'F152',1)
 
 
-def test_wait_timeout_and_transition(platform_cfg,monkeypatch):
-    d=setup(monkeypatch)
-    clock=[0.0]
-    monkeypatch.setattr(p.time,'monotonic',lambda:clock[0])
-    monkeypatch.setattr(p.time,'sleep',lambda n:clock.__setitem__(0,clock[0]+n))
-    r=p.verify_check(platform_cfg,'F152',1,wait=True,timeout=1)
-    assert r['timed_out'] and r['state']=='running' and r['next_action']=='wait'
-    def finish(n):
-        clock[0]+=n
-        d['rounds'][0].update(outcome='failed',finished_at=1)
-    monkeypatch.setattr(p.time,'sleep',finish)
-    assert p.verify_check(platform_cfg,'F152',1,wait=True,timeout=10)['state']=='failed'
+def test_check_queries_once(platform_cfg, monkeypatch):
+    setup(monkeypatch)
+    calls = []
+    original = p.verify_check_once
+    monkeypatch.setattr(p, 'verify_check_once', lambda *a: calls.append(a) or original(*a))
+    assert p.verify_check(platform_cfg, 'F152', 1)['state'] == 'running'
+    assert len(calls) == 1
 
 
 def test_failures_bounded_and_errors_propagate(platform_cfg,monkeypatch):
@@ -69,9 +64,9 @@ def test_failures_bounded_and_errors_propagate(platform_cfg,monkeypatch):
     with pytest.raises(common.WorkflowError,match='offline'): p.verify_check(platform_cfg,'F152',1)
 
 
-@pytest.mark.parametrize('options',[{'timeout':1},{'wait':True,'timeout':float('nan')},{'wait':True,'timeout':51}])
-def test_wait_invalid(platform_cfg,options):
-    with pytest.raises(ValueError): p.verify_check(platform_cfg,'F152',1,**options)
+@pytest.mark.parametrize('round_no', [0, -1, 1000000, True])
+def test_invalid_round(platform_cfg, round_no):
+    with pytest.raises(ValueError): p.verify_check(platform_cfg, 'F152', round_no)
 
 
 def test_regression_passes_and_empty_tasks_attention(platform_cfg,monkeypatch):

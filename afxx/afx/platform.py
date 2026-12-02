@@ -1,15 +1,12 @@
 """AFX issue protocol and remote verification submission."""
 
-import sys
 from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx.environment import runtime as workflow_runtime
 
 import json
-import math
 from pathlib import Path
 import re
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -311,7 +308,7 @@ def verify(c, job, lease=None):
         )
     lease = lease or linked
     workflow_common.require(
-        lease, "issue verify requires --issue-id or an issue-linked deployment"
+        lease, "verify submit requires --issue-id or an issue-linked deployment"
     )
     issue_id = validate_issue_id(lease["id"])
     path = job / "platform.json"
@@ -360,16 +357,6 @@ def issue_tasks(c, issue_id, round_no):
     return {"issue_id": issue_id, "round_no": round_no, "tasks": value}
 
 
-def regression_preview(c, issue_id):
-    validate_issue_id(issue_id)
-    value = call(c, "GET", "/api/regression/preview?" + urllib.parse.urlencode({"issue_id": issue_id}))
-    workflow_common.require_code(
-        isinstance(value, dict) and value.get("issue_id") == issue_id,
-        "PLATFORM_RESPONSE_INVALID", "regression preview identity mismatch",
-    )
-    return value
-
-
 def execution_detail(c, exec_uuid):
     # AFX ingestion accepts opaque execution IDs, not only canonical UUIDs.
     workflow_common.require(isinstance(exec_uuid, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", exec_uuid),
@@ -414,7 +401,13 @@ def round_status(c, detail, issue_id, round_no, *, include_tasks=False):
             regression = dict(regression, tasks=issue_tasks(c, issue_id, regression["round_no"])["tasks"])
     last = regression or verification
     terminal = last["finished_at"] is not None
+    awaiting_regression = (regression is None and terminal and last["outcome"] == "passed"
+                           and detail["status"] in ("verifying", "regressing")
+                           and not any(r["round_no"] > round_no for r in rounds))
     return {
+        "state": last["outcome"] if terminal else "running",
+        "phase": "regression" if regression else "verification",
+        "awaiting_regression": awaiting_regression,
         "issue_id": issue_id,
         "status": detail["status"],
         "round_no": round_no,
@@ -424,29 +417,6 @@ def round_status(c, detail, issue_id, round_no, *, include_tasks=False):
         "outcome": last["outcome"] if terminal else None,
     }
 
-
-def wait(c, issue_id, round_no, timeout):
-    deadline = time.monotonic() + timeout
-    lease = claimed(c, issue_id)
-    previous = None
-    while True:
-        result = poll(c, issue_id, round_no)
-        if result["terminal"]:
-            if result["outcome"] != "passed":
-                raise workflow_common.WorkflowError(
-                    "PLATFORM_VERIFICATION_FAILED", "平台复测未通过", result
-                )
-            return result
-        if time.monotonic() >= deadline:
-            raise workflow_common.WorkflowError(
-                "PLATFORM_WAIT_TIMEOUT", "等待超时，可继续查询同一验证轮次",
-                {"issue_id": issue_id, "round_no": round_no, "event": "timeout"}
-            )
-        renew(c, lease)
-        if previous is not None and result['status'] != previous:
-            print(f"{issue_id}: {result['status']}", file=sys.stderr, flush=True)
-        previous = result['status']
-        time.sleep(min(30, max(0, deadline - time.monotonic())))
 
 
 def retry_remote(job, lease=None):
@@ -651,9 +621,7 @@ def verify_check_once(c, issue_id, round_no):
     phase = "regression" if regression is not None else "verification"
     current = regression if regression is not None else verification
     state = current.get("outcome") if current["finished_at"] is not None else "running"
-    awaiting_regression = (regression is None and state == "passed"
-                           and detail["status"] in ("verifying", "regressing")
-                           and not any(r["round_no"] > round_no for r in detail["rounds"]))
+    awaiting_regression = snapshot["awaiting_regression"]
 
     return dict(issue_id=issue_id, round_no=round_no, issue_status=detail["status"],
                 state=state, phase=phase, reason=reason, awaiting_regression=awaiting_regression, verification=summaries["verification"],
@@ -662,22 +630,11 @@ def verify_check_once(c, issue_id, round_no):
                 next_action="wait" if state == "running" or awaiting_regression else "review_summary" if state == "passed" else "inspect")
 
 
-def verify_check(c, issue_id, round_no, *, wait=False, timeout=None):
+def verify_check(c, issue_id, round_no):
+    """Collect one verification snapshot; verify_wait owns all polling."""
     validate_issue_id(issue_id)
     workflow_common.require(type(round_no) is int and 1 <= round_no <= 999999, "invalid round number")
-    workflow_common.require(type(wait) is bool, "wait must be boolean")
-    workflow_common.require(timeout is None or (wait and isinstance(timeout, (int, float)) and not isinstance(timeout, bool)
-                            and math.isfinite(timeout) and 0 < timeout <= 50), "timeout requires wait and must be in (0, 50]")
-    deadline = time.monotonic() + (timeout if timeout is not None else 30)
-    while True:
-        result = verify_check_once(c, issue_id, round_no)
-        if not wait or (result["state"] != "running" and not result.get("awaiting_regression")):
-            return result
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            result["timed_out"] = True
-            return result
-        time.sleep(min(5, remaining))
+    return verify_check_once(c, issue_id, round_no)
 
 
 def verify_current(c, request_id, lease):

@@ -16,15 +16,15 @@ MCP 优先使用结构化工具。长操作先选定 request_id，再提交并�
 | check | 提交远端依赖检查 | 任务 success、依赖检查通过 |
 | status | 查询远端 job | 查询成功后继续检查返回的任务 state |
 | issue claim / issue preview / issue renew | 本地直接调用平台 HTTPS | 保存领取响应、预览或续租到期时间 |
-| issue detail / verify tasks / issue regression-preview / case execution | 本地只读查询平台，不要求租约或 NPU 连接 | ok=true 后读取 data；空 tasks/cases 不代表通过 |
+| issue detail / verify tasks / case execution | 本地只读查询平台，不要求租约或 NPU 连接 | ok=true 后读取 data；空 tasks/cases 不代表通过 |
 | issue submit-summary | 本地显式发布已检视总结；不创建远端 job | 返回 status=resolved 和 knowledge_id |
-| issue verify | 远端采集包身份，本机提交平台请求 | 返回 state=submitted，保存 round_no |
-| issue status | 本地查询平台指定验证轮次 | 检查 terminal 和 outcome |
-| issue wait | 本地持续查询平台并续租 | terminal=true 且 outcome=passed |
+| verify submit | 远端采集包身份，本机提交平台请求 | 返回 state=submitted，保存 round_no |
+| verify status | 本地查询平台指定验证轮次 | 检查 terminal 和 outcome |
+| verify wait | 本地每 120 秒查询平台，不续租 | terminal=true 且 outcome=passed |
 
 fuzz 使用固定的 `<workflow_root>/fuzz/`，一次只允许一个运行。重复启动的任务报 `FUZZ_ALREADY_RUNNING`；`FUZZ_JOB_REPLACED` 表示该目录已由新 job 接管，应使用新 job ID 控制。历史记录仍用普通 status 查询。
 
-deploy/replay 使用修复分组 request_id 和各自自动递增的 run，通过 deploy list/status、replay list/status 查询。issue verify 使用 --request-id 和 --issue-id，验证当前包；平台查询使用 --round-no。env 独立执行通过 status 查询。各命令的 --help 列出接受的参数。
+deploy/replay 使用修复分组 request_id 和各自自动递增的 run，通过 deploy list/status、replay list/status 查询。verify submit 使用 --request-id 和 --issue-id，验证当前包；平台查询使用 --round-no。env 独立执行通过 status 查询。各命令的 --help 列出接受的参数。
 
 所有公共命令 stdout 返回一个 JSON 对象，日志走 stderr。--help 返回帮助文本。
 
@@ -77,7 +77,7 @@ AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数�
 
 `--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
-`replay --request-id repair-F152 --seed <seed>` 每次通过 afx fuzz replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/status --request-id repair-F152`；status 默认最近一次，可指定 `--run 1`。MCP 的 afxx_replay 同样每次执行，直接返回 request_id/run；历史查询通过 afxx_run，传对应 CLI 参数，不查询 operation_status。
+`replay --request-id repair-F152 --seed <seed>` 每次通过 afx fuzz replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/status --request-id repair-F152`；status 默认最近一次，可指定 `--run 1`。MCP 的 afxx_replay(action="submit") 每次提交，直接返回 request_id/run；查询使用 action="list|status"，status 可指定 run/full，不查询 operation_status。deploy 同样使用 afxx_deploy(action="list|status")。
 
 每次执行冻结提交配置并从本次 attempt 保存执行环境；组索引保存在 local.state_dir/replay-groups/。提交中断后用 list/status 确认远端状态，重新 replay 会创建新 run。对比区分变化、缺失、新增和无法对齐，不将未执行判为通过。
 
@@ -97,8 +97,8 @@ afxx issue preview --issue-id F152
 afxx issue renew --issue-id F152
 afxx deploy --request-id deploy-001
 afxx status --request-id <job-id>
-afxx issue verify --issue-id F152 --job-id <job-id>
-afxx issue verify-check --issue-id F152 --round-no <round_no> --wait --timeout 30
+afxx verify submit --issue-id F152 --job-id <job-id>
+afxx verify wait --issue-id F152 --round-no <round_no>
 ```
 
 claim 必须用 --issue-id 指定问题。领取回执存于 issues/<issue_id>.json，包含复现信息和租约。重复请求复用 request-id；无任务时返回 null。preview 默认输出失败摘要及去重 seed，--full 返回完整复现信息。
@@ -133,11 +133,11 @@ AFX >= 0.4.1 managed client 在 NPU 常驻。首次初始化需配置 platform.c
 | PLATFORM_WAIT_TIMEOUT | 继续查询同一 issue 和 round_no |
 | INTERNAL_ERROR | 保留现场并排查实现错误 |
 
-issue verify 将远端已分类错误的 code 和 message 原样返回到 error.code 和 error.message。未分类异常及仅含错误文本的旧任务回执使用 PLATFORM_VERIFY_FAILED，并保留错误文本。SSH 连接或响应读取失败使用 REMOTE_UNAVAILABLE。
+verify submit 将远端已分类错误的 code 和 message 原样返回到 error.code 和 error.message。未分类异常及仅含错误文本的旧任务回执使用 PLATFORM_VERIFY_FAILED，并保留错误文本。SSH 连接或响应读取失败使用 REMOTE_UNAVAILABLE。
 
 平台其他 HTTP 错误返回 PLATFORM_ 前缀的服务端错误代码。远端任务按阶段保存 error_code，包括 SOURCE_SYNC_FAILED、BUILD_FAILED、INSTALL_FAILED、INSTALL_VERIFY_FAILED、REMOTE_DEPENDENCY_FAILED、REPLAY_PREPARE_FAILED、REPLAY_FAILED、CANN_PREPARE_FAILED、CANN_INSTALL_FAILED、PLATFORM_CLIENT_FAILED 和 WORKER_FAILED。LAUNCH_UNCERTAIN 表示启动状态需要检查。
 
-Python 更新失败时同时读取 result.json.error 和 rollback，分别确认原始错误与恢复结果。AF 安装失败会使部署注册表失效。平台提交错误通过独立 issue verify 重试，部署记录继续保留。
+Python 更新失败时同时读取 result.json.error 和 rollback，分别确认原始错误与恢复结果。AF 安装失败会使部署注册表失效。平台提交错误通过独立 verify submit 重试，部署记录继续保留。
 
 deploy/replay/check 保留提交配置，并将现场采集的 Python 包版本与来源、CANN 版本和 AF 加载身份写入 environment.json；缺失信息见 errors。日常任务不比对历史环境清单或检查缓存 wheel。运行依赖检查和 AF 部署产物完整性检查仍需通过。
 
@@ -147,7 +147,6 @@ deploy/replay/check 保留提交配置，并将现场采集的 Python 包版本�
 
 - `issue detail --issue-id F152`：返回完整 issue 详情，包含 status、租约、rounds 和 events。
 - `verify tasks --issue-id F152 --round-no 2`：返回 `{issue_id, round_no, tasks}`；round_no 为实际 verify 或 regress 轮次，范围 1–999999。不要总用 verify 的轮次查询回归失败。
-- `issue regression-preview --issue-id F152`：平台当前预测的回归集合，实际执行集以轮次 tasks 为准。
 - `case execution --exec-uuid exec-0001`：默认读取执行摘要、环境、Shape；日志、ASCIR 和诊断按 available_sections 使用 --section 分页读取。AFX 的执行 UUID 是 8–64 位字母、数字、下划线或连字符；不是数据库数值 exec_id，也不要求标准 UUID 格式。
 
 四个命令均复用本地 platform.token_file 和统一 JSON/错误码，不创建远端 job，不改变 issue 状态。MCP 使用相同命令路径，例如 `afxx_run({"command":"verify tasks","arguments":["--issue-id","F152","--round-no","2"]})`。404 返回 PLATFORM_NOT_FOUND；异常成功响应返回 PLATFORM_RESPONSE_INVALID。
@@ -215,25 +214,25 @@ attempt 默认字段为 id、seed_short、backend、status、error_stage、error
 
 wait 默认 30 秒、允许 (0,50] 秒，CLI/MCP 均返回一次 JSON。携带 since 时与上次概要比较；未传时以首次查询为基线等待下一次变化。event=changed/terminal 返回新概要和 cursor；replay 终态直接返回上述 evidence_path 和 failures，不附 event/cursor；state=unknown 返回 event=attention，需处理进程不确定状态。没有变化时只返回 request_id、event=timeout、cursor，表示等待窗口结束而非任务失败。下一次继续使用返回的 cursor；不重复提交原任务。网络请求本身的超时独立于等待窗口。
 
-status 的公开参数和输出使用 request_id；replay 查询使用 request_id/run。evidence 同样使用 request_id/run；fuzz 和 issue verify 接口仍使用 job_id。state 与 passed 含义不同；外层 ok 只表示查询成功。概要和字段投影在远端完成，避免轮询传回大图/日志。replay 终态使用 evidence list/read 按需读取远端证据。
+status 的公开参数和输出使用 request_id；replay 查询使用 request_id/run。evidence 同样使用 request_id/run；fuzz 和 verify submit 接口仍使用 job_id。state 与 passed 含义不同；外层 ok 只表示查询成功。概要和字段投影在远端完成，避免轮询传回大图/日志。replay 终态使用 evidence list/read 按需读取远端证据。
 
 ### Job 记录入口
 
 通过 status 获取部署摘要；replay status --full 返回完整复跑结果和 environment。result.json 按任务类型保存部署身份、replay 结果或环境更新/回滚结果；CANN 安装过程位于 result.json 的 cann 字段。Python 依赖检查位于 environment.json 的 dependencies 字段。请求、启动及状态继续独立保存，以保持不同进程的写入边界。
 
-使用 `client status/start/stop/restart` 管理远端唯一 client，CLI/MCP 行为一致。部署前先查状态，需要暂停或刷新时在已有授权范围内调用 stop/restart；不要通过 SSH 拼接 kill 或启动第二个 client。stop 超时先查 status，不把请求已接受视为退出完成。start 可能启动 fuzz，平台派发问题仍待定位；保留操作前状态，按用户约定恢复。详见 [生命周期接口](afxx-commands.md#client-生命周期)。
+使用 `client status/start/stop/restart` 管理远端唯一 client，CLI/MCP 行为一致。部署前先查状态，需要暂停或刷新时在已有授权范围内调用 stop/restart；不要通过 SSH 拼接 kill 或启动第二个 client。stop 超时先查 status，不把请求已接受视为退出完成。start/restart 只启动 daemon，不新建 fuzz；独立工作负载控制使用 client fuzz start/stop/status 和 client retest start/stop/status，无需 run ID。start/stop 只确认平台接受，随后查对应 status 确认心跳上报的实际状态；daemon 保持运行。默认省略历史 run，必要时用 --full；保留操作前状态，按用户约定恢复。详见 [生命周期接口](afxx-commands.md#client-生命周期)。
 
-平台定位补充入口：`case spec --case-key <seed>` 读取图元数据，`case history --case-key <seed>` 分页读取执行历史，再用 `case execution --section logs` 分页读取具体执行日志。`retest list` 查询当前用户手动复测批次（不含 issue verify；后者使用 `issue status/tasks`）。这些都是本机 HTTP 查询，不需要启动远端 client。
+平台定位补充入口：`case spec --case-key <seed>` 读取图元数据，`case history --case-key <seed>` 分页读取执行历史，再用 `case execution --section logs` 分页读取具体执行日志。`retest list` 查询当前用户手动复测批次（不含 verify submit；后者使用 `verify status/tasks`）。这些都是本机 HTTP 查询，不需要启动远端 client。
 
 用户明确要求退出已领取的 issue 时，使用 `issue release --issue-id <id> --request-key <稳定请求键>`；失败重试沿用该键，成功后本地租约不可再用，重新领取使用新的请求键。释放不等于取消已提交的执行。对应 MCP：`afxx_issue(action="release")`、`afxx_case(action="spec")`、`afxx_case(action="history")`、`afxx_run(command="retest list")`，参数与 CLI 对齐，均支持可选 `config`。
 
-定位时先用 `afxx_issue_status(issue_id, round_no, include_tasks=True)` 读取整轮独立计数和联合分类；该选项不再默认返回 tasks。逐条记录用 `verify tasks --issue-id ID --round-no N`（MCP 走 afxx_run），再用 `afxx_case_execution(exec_uuid)` 读取摘要，section="logs"/"ascir"/"diagnostics" 按需分页读取证据。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
+定位时先用 `afxx_verify(action="status", issue_id, round_no)` 读取整轮独立计数和联合分类；该选项不再默认返回 tasks。逐条记录用 `verify tasks --issue-id ID --round-no N`（MCP 使用 afxx_verify(action="tasks")），再用 `afxx_case_execution(exec_uuid)` 读取摘要，section="logs"/"ascir"/"diagnostics" 按需分页读取证据。远端 dump 使用 `afxx_evidence_list(request_id=..., run=..., offset=...)` 和 `afxx_evidence_read(request_id=..., run=..., path=..., offset=..., limit=..., sha256=...)`；list offset 为文件游标，read offset/limit 为字节。工具直接返回 CLI 结果及错误，无须查询 operation_status。所有工具支持可选 config，且保留 afxx_run 通用调用方式。
 
-验证闭环优先使用 issue verify-check，MCP 为 afxx_issue(action="verify-check", issue_id=..., round_no=..., wait=true, timeout=30)。直接返回聚合结果，无 operation 回执；timed_out 不代表任务失败，继续查询原轮次。该命令不续租、不重启、不提交，不将 skip/invalid 算通过。claim 现在 CLI/MCP 均必须指定 issue_id。
+验证闭环提交后使用 `verify wait`，MCP 为 `afxx_verify(action="wait", issue_id=..., round_no=..., request_id=...)`。每 120 秒查询验证及关联回归，skip 不提前返回，不续租。需要单次状态时使用 `verify status`；不要并行轮询同一轮次。claim 的 CLI/MCP 均必须指定 issue_id。
 
 ## 显式环境更新
 
-使用 `afxx_run` 的 `command="env update"`，在 arguments 传 `--afx VERSION|latest`、`--torch-npu YYYYMMDD|latest`、`--torch VERSION` 或 `--cann YYYYMMDD|latest [--ops]`。不传 request_id，MCP 自动生成调用记录 ID；查询其结果后，使用 CLI 返回的 ENV 任务 ID 跟踪远端状态。无组件参数只查询版本，不读取配置版本作为更新目标。torch 版本变化需配套 torch_npu，ops 不允许单独更新。配置只定位环境及包源，未指定组件沿用当前清单；CANN 安装失败不保证自动回滚，不能把 Python 回滚能力扩展到 CANN。
+使用 `afxx_run` 的 `command="env update"`，在 arguments 传 `--afx VERSION|latest`、`--torch-npu YYYYMMDD|latest`、`--torch VERSION` 或 `--cann YYYYMMDD|latest [--ops]`。不传 request_id，MCP 自动生成调用记录 ID；查询其结果后，使用 CLI 返回的 ENV 任务 ID 跟踪远端状态。必须显式指定至少一个组件，否则报 INVALID_ARGUMENT；不读取配置版本作为更新目标。torch 版本变化需配套 torch_npu，ops 不允许单独更新。配置只定位环境及包源，未指定组件沿用当前清单；CANN 安装失败不保证自动回滚，不能把 Python 回滚能力扩展到 CANN。
 
 环境更新需要回写本地配置时，显式传 `--save-config`。MCP 异步任务成功后查询 status 完成回写；若返回 CONFIG_SAVE_CONFLICT，环境已更新但配置未覆盖，先检查用户编辑。不要为重试回写而重新更新环境。
 

@@ -76,12 +76,12 @@ def test_mcp_verify_current_group_and_conflicting_id(monkeypatch):
     seen = []
     monkeypatch.setattr(op, "submit", lambda *args: seen.append(args) or {"ok": True, "data": {}})
     server = m.create_server("/config")
-    result = call(server, "afxx_issue", {"action": "verify", "issue_id": "F152", "request_id": "repair"})
+    result = call(server, "afxx_verify", {"action": "submit", "issue_id": "F152", "request_id": "repair"})
     assert not result.isError
     assert seen[0][1][-2:] == ["--request-id", "repair"]
     assert "--job-id" not in seen[0][1]
     assert seen[0][3] != "repair"
-    result = call(server, "afxx_run", {"command": "issue verify", "request_id": "repair", "arguments": ["--issue-id", "F152", "--request-id", "other"]})
+    result = call(server, "afxx_run", {"command": "verify submit", "request_id": "repair", "arguments": ["--issue-id", "F152", "--request-id", "other"]})
     assert result.structuredContent["error"]["code"] == "REQUEST_CONFLICT"
     assert len(seen) == 1
 

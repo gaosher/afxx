@@ -73,7 +73,7 @@ def test_timeout_invalid(timeout):
 
 
 def test_cli_routes_to_waiter(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx','issue','wait-for-verify','--issue-id','F152','--round-no','1'])
+    monkeypatch.setattr(sys, 'argv', ['afxx','verify','wait','--issue-id','F152','--round-no','1'])
     monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: {})
     monkeypatch.setattr(cli.workflow_config, 'platform_settings', lambda *a, **kw: {})
     monkeypatch.setattr(w, 'wait_for_verify', lambda c, i, n, **kw: {'issue_id':i, 'round_no':n})
@@ -88,10 +88,10 @@ def test_mcp_waiter_submits_once_with_recoverable_id(monkeypatch):
         calls.append(args)
         return {'schema_version':1,'ok':True,'data':{'state':'pending'},'error':None}
     monkeypatch.setattr(mcp_operations, 'submit', submit)
-    result = call(mcp_server.create_server('/config'), 'afxx_issue',
-                  dict(action='wait-for-verify', issue_id='F152', round_no=1, request_id='wait-F152-1'))
+    result = call(mcp_server.create_server('/config'), 'afxx_verify',
+                  dict(action='wait', issue_id='F152', round_no=1, request_id='wait-F152-1'))
     assert result.structuredContent['ok'] and len(calls) == 1
-    assert calls[0][0] == 'issue wait-for-verify' and calls[0][3] == 'wait-F152-1'
+    assert calls[0][0] == 'verify wait' and calls[0][3] == 'wait-F152-1'
     assert '--request-id' not in calls[0][1]
 
 
@@ -100,7 +100,7 @@ def test_mcp_waiter_submits_once_with_recoverable_id(monkeypatch):
 def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
     # Exercise the real verify-check aggregator: skip must not enter failure_count.
     from afxx.afx import platform
-    rounds = dict(verification=dict(round_no=1, finished_at=None, outcome=None,
+    rounds = dict(awaiting_regression=False, verification=dict(round_no=1, finished_at=None, outcome=None,
                                    tasks=[{'task_id':1, 'status':'done', 'result':'skip'},
                                           {'task_id':2, 'status':'pending'}]), regression=None)
     if phase == 'regression':

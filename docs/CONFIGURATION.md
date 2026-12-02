@@ -12,9 +12,9 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
-- `case`、`platform`、`retest list`，以及除 `issue verify` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
+- `case`、`platform`、`retest list`，以及除 `verify submit` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
 - `deploy list/status、replay list/status`、`deploy wait`、`status`、`evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
-- 环境操作、新部署、新复跑、client 管理和 `issue verify`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
+- 环境操作、新部署、新复跑、client 管理和 `verify submit`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
 
 已有分组不能通过修改当前配置迁移到另一 NPU 或工作目录后继续提交新轮次；应使用新分组。冻结配置及本地索引用于查询定位，不应删除。提交尚未写出配置时，只能按分组记录的原目标检查状态；找不到本地任务记录时不会猜测当前远端目录。
 
@@ -108,7 +108,7 @@ Python 更新失败时尝试用本次更新前的实际环境基线回滚；一�
 
 依赖解析优先保留已装版本，允许所选组件的依赖按需变化，但保护未选择的 torch、torch-npu、AFX；安装后核对解析计划并执行加载检查。CANN-only 更新不要求 Python 锁或 wheel 缓存有效，也不刷新 Python 环境锁；任务配置仅冻结 CANN 选择，后续 Python 更新再核对实际清单。不会同步 token。
 
-组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client。先停止相关进程后重试。无组件参数的版本查询不做占用检查。
+组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client。先停止相关进程后重试。未指定组件时直接报错，不创建任务或连接远端。
 
 包源默认值及 OPS 映射集中在 [package_sources.json](../afxx/environment/package_sources.json)。
 

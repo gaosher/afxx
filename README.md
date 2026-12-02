@@ -151,9 +151,6 @@ afxx env check
 `env update` 以当前环境清单为基础，只更新命令明确指定的组件。默认不修改本地配置文件。
 
 ```bash
-# 只查询当前版本，不更新包
-afxx env update
-
 # CANN 更新，不指定日期参数时默认latest；加 --ops 同时更新 OPS
 afxx env update --cann [YYYYMMDD] [--ops]
 
@@ -180,7 +177,7 @@ afxx env update --afx --save-config
 - `--cann`、`--torch-npu` 不带值时默认 `latest`，也可指定日期（`YYYYMMDD`）。
 - `--torch` 必须带确切版本；`--ops` 必须与 `--cann` 一起使用。
 
-> - 组件更新前检查目标 venv 占用；更新 CANN 时另查其安装目录。发现占用则退出更新并返回 `ENVIRONMENT_IN_USE`、PID、进程启动程序及占用路径，不自动停止或重启 client。请先停止相关进程，再重试更新。无组件参数的版本查询不要求空闲。
+> - 组件更新前检查目标 venv 占用；更新 CANN 时另查其安装目录。发现占用则退出更新并返回 `ENVIRONMENT_IN_USE`、PID、进程启动程序及占用路径，不自动停止或重启 client。请先停止相关进程，再重试更新。未指定组件时直接报错，请指定具体组件。
 > - 外部升级造成的版本差异只记录，不直接阻断；Python 更新先建立当前实际环境的回滚基线。依赖可按需更新，未选择的 torch、torch-npu、AFX 保持版本不变。CANN-only 不依赖历史 Python 锁和 wheel 缓存。
 > - 不含 `--afx` 的更新仍需手动协调 client；多个 client、活动操作、非稳定 local 会话或 Python 环境不匹配会阻止自动更新。
 > - Python 更新失败会尝试回滚，CANN 安装失败不保证自动回滚，需保留报告检查。具体限制见[环境更新说明](docs/CONFIGURATION.md#初始化和更新环境)
@@ -364,8 +361,10 @@ afxx issue preview --issue-id F001
 # 需要完整内容时加 --full
 afxx issue preview --issue-id F001 --full
 
-# 查看问题详情
+# 查看问题概况、领取信息和当前轮次编号
 afxx issue detail --issue-id F001
+# 展开完整历史事件、验证轮次和复现信息
+afxx issue detail --issue-id F001 --full
 # 查看关联用例
 afxx issue cases --issue-id F001
 ```
@@ -383,10 +382,10 @@ afxx issue cases --issue-id F001
 
 ```bash
 # 提交平台验证，使用当前 cann 目录中安装的包
-afxx issue verify --issue-id F001 --request-id repair-F001
+afxx verify submit --issue-id F001 --request-id repair-F001
 ```
 
-`issue verify` 的请求链路：
+`verify submit` 的请求链路：
 
 ```text
 本机 AFXX
@@ -398,14 +397,14 @@ afxx issue verify --issue-id F001 --request-id repair-F001
 
 重复提交同一包的验证会返回已有回执；更新包后会创建新的验证轮次。查询超时继续查同一 `round_no`，无需重新提交。
 
-`issue verify-check` 由本机直接查询平台服务器：
+`verify status` 由本机直接查询平台服务器：
 
 ```bash
 # 使用 verify 返回的 round_no 查询验证及关联回归
-afxx issue verify-check --issue-id F001 --round-no <round_no>
+afxx verify status --issue-id F001 --round-no <round_no>
 
-# --wait 参数控制等待并轮询，直到结束或超时
-afxx issue verify-check --issue-id F001 --round-no <round_no> --wait --timeout 30
+# 阻塞等待验证及关联回归；默认持续等待，--timeout 可设总等待秒数
+afxx verify wait --issue-id F001 --round-no <round_no>
 ```
 
 #### 5. 获取失败结果
@@ -416,6 +415,9 @@ afxx verify tasks --issue-id F001 --round-no <round_no> --result fail
 
 # 获取具体执行结果和日志
 afxx case execution --exec-uuid <exec_uuid>
+
+# 批量读取执行摘要，最多 20 个 UUID、4 个并发
+afxx case execution --exec-uuids <A> <B> <C>
 ```
 
 验证或关联回归失败时，使用对应的轮次查询失败任务，再回到定位和修复阶段。
@@ -463,14 +465,27 @@ afxx case list --backend af-mlir --status fail --limit 50
 # 查看图元数据
 afxx case spec --case-key <seed>
 
-# 查看用例的执行历史
-afxx case history --case-key <seed> --limit 50
+# 查看用例执行历史，默认环境摘要仅含各次执行自身的 torch_npu
+afxx case history --case-key <seed>
+# 按需展开当前页，包含完整环境和无覆盖记录
+afxx case history --case-key <seed> --full
+
+# 对比两次执行，默认只显示差异
+afxx case compare --exec-uuids <exec_uuid_A> <exec_uuid_B>
 
 # 查看某次执行的结果和日志
 afxx case execution --exec-uuid <exec_uuid>
 ```
 
 列表返回 `next_cursor` 时，用 `--after` 继续分页。
+
+`verify tasks` 返回任务目标后端的关联 `exec_uuid`，可直接用于下面的执行查询；为 null 时没有关联执行，不用同 seed 的历史记录替代。`case history` 中的 `env` 属于各条执行，AFX 版本字段为 `afx`。
+
+批量 execution 保持输入顺序，每条独立返回 `ok/data/error`；单条失败不会中断整批。重复 UUID 只请求一次，结果保留重复位置。检查 `failed` 和每条 `ok`，不能只看顶层 `ok`。
+
+`case compare` 从平台读取两条执行记录，对比环境、Autofuse 覆盖计数、保存的 ASCIR 构图和执行结果。
+默认每类最多返回 20 项结构化差异，并提供总数与截断标记；`--full` 展开规范化快照，不带完整日志或源码。
+缺失证据不视为零覆盖；构图摘要不代表最终 kernel 分组。MCP 使用 `afxx_case(action="compare", exec_uuids=["A", "B"])`。
 
 #### 平台身份与运行概况
 
@@ -508,12 +523,12 @@ MCP 使用 afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-deploy-
 ### 等待平台验证和回归
 
 ```bash
-afxx issue wait-for-verify --issue-id F001 --round-no 1
+afxx verify wait --issue-id F001 --round-no 1
 ```
 
 客户端每 120 秒检查一次，stderr 显示进度；首个失败（fail/invalid/cancelled）、异常或验证与回归完成时返回结构化 JSON；运行中出现 skip 继续等待，不计为通过。terminal=false 表示平台任务可能仍在执行。可用 --timeout 3600 限制总等待时间；Ctrl+C 只停止等待。连接错误退出后，恢复时重新等待原轮次即可。
 
-MCP 使用 afxx_issue(action="wait-for-verify", issue_id="F001", round_no=1, request_id="wait-F001-1")，返回后台操作回执；低频查询 afxx_operation_status，不再同时轮询平台。回执 completed 不等于验证通过，需检查 result。
+MCP 使用 afxx_verify(action="wait", issue_id="F001", round_no=1, request_id="wait-F001-1")，返回后台操作回执；低频查询 afxx_operation_status，不再同时轮询平台。回执 completed 不等于验证通过，需检查 result。
 
 ### Skill 安装与使用
 
@@ -544,6 +559,8 @@ Skill 调用 Prompt 示例：`使用 $afx-issue-repair 修复 AFX issue F001，�
 ### MCP 配置与调用
 
 Skill 定义修复流程，CLI 和 MCP 共用执行逻辑。**MCP 可选**：未接入 MCP 时，agent 也可以通过 CLI 使用 skill。
+
+MCP 自动配置目前仅支持 Codex；Claude Code、OpenCode 的 Skill 已支持安装，MCP 需手动接入且尚未完成专项端到端验证。完整范围见 [Agent 接入与当前限制](docs/AGENT_COMPATIBILITY.md)。
 
 #### 接入 MCP
 
@@ -584,8 +601,8 @@ Agent 可使用以下结构化工具：
 | `afxx_replay` | 复跑指定 seed 或 seed 文件，支持多后端、dump 和上传 |
 | `afxx_job_status` | 查询远端任务状态，可等待变化或查看指定 attempt |
 | `afxx_client` | 查询、启动、停止或重启远端 client |
-| `afxx_issue` | 领取、预览、释放 issue，提交验证或检查验证结果 |
-| `afxx_issue_status` | 查询验证轮次与关联回归，可附带任务详情 |
+| `afxx_issue` | 领取、预览和释放 issue |
+| `afxx_verify` | submit 提交验证；status 查状态；wait 等待；tasks 查任务明细 |
 | `afxx_case` | 查看用例图结构或执行历史 |
 | `afxx_case_execution` | 按 exec_uuid 查看某次执行的结果和日志 |
 | `afxx_evidence_list` | 按 request_id/run 列出远端复跑产物 |
@@ -718,4 +735,29 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 
 查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `verify tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
 
-issue status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 verify tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
+verify status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 verify tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
+
+### 独立控制 fuzz／retest 与客户端查询
+
+client status/start/stop/restart 默认只展示活动 run 的 ID 和状态；`--full` 展开历史会话和清理记录。daemon 存活但控制端点不可用时返回 `PLATFORM_CLIENT_ENDPOINT_UNAVAILABLE`，附 PID、home、manager-start.log 路径和原始错误类型；不自动杀进程。
+
+```bash
+afxx client fuzz start
+afxx client fuzz stop
+afxx client fuzz status
+afxx client retest start
+afxx client retest stop
+afxx client retest status
+```
+
+这些命令要求远端有唯一存活的 managed client，无需 run ID。AFXX 读取该 daemon 最近上报的 machine_id，结合 home 精确匹配平台客户端；使用该 client 自身的平台地址与凭据，通过 `POST /api/clients/daemon` 下发 workload=fuzz/retest、state=running/stopped。不直接修改 AFX 数据库或控制文件，也不启动第二个 client。仅读取 manager.sqlite 中已上报的身份；身份缺失或匹配不唯一时报错，不退回旧 config 身份。
+
+start/stop 返回 command_state=accepted 和平台 control 回执；顶层 state 是提交前最后一次心跳的实际状态，不代表已执行。用 client fuzz status / client retest status 查询 observed、pending、online 和 last_heartbeat_at，等待心跳确认。fuzz 与复测分别控制，daemon 保持运行；client stop 仍停止整个客户端。fuzz-start 的配置由 AFX 决定，重启 fuzz 不承诺恢复原 run。平台工作负载协议只支持 start/stop，不提供 pause/resume。
+
+MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", request_id=<本机操作ID>)；先查询 operation_status 获取平台回执，再用对应的 fuzz-status/retest-status 查询实际状态。两个状态查询不传 request_id。
+
+### deploy/replay 结构化查询
+
+afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 request_id；status 传 request_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
+
+deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 和旧调用的兼容入口，修复组查询优先使用上述工具。

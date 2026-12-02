@@ -6,9 +6,8 @@ from afxx.afx import platform as p
 
 
 CASES = [
-    (["issue", "detail", "--issue-id", "F152"], "/api/issues/F152", {"issue_id": "F152", "rounds": [], "events": []}),
+    (["issue", "detail", "--issue-id", "F152", "--full"], "/api/issues/F152", {"issue_id": "F152", "rounds": [], "events": []}),
     (["verify", "tasks", "--issue-id", "F152", "--round-no", "2"], "/api/issues/F152/rounds/2/tasks", [{"task_id": 1, "result": "fail", "detail": "compile error"}]),
-    (["issue", "regression-preview", "--issue-id", "F152"], "/api/regression/preview?issue_id=F152", {"issue_id": "F152", "cases": [], "budget": 200}),
     (["case", "execution", "--exec-uuid", "exec-0001", "--full"], "/api/executions/exec-0001", {"exec_uuid": "exec-0001", "log": "failure", "log_truncated": True}),
 ]
 
@@ -71,7 +70,6 @@ def test_tasks_empty_and_execution_missing_log_preserved(platform_cfg, monkeypat
 @pytest.mark.parametrize("query,args,value", [
     (p.issue_detail, ("F152",), {"issue_id": "F153"}),
     (p.issue_tasks, ("F152", 1), {}),
-    (p.regression_preview, ("F152",), {"issue_id": "F153"}),
     (p.execution_detail, ("exec-0001",), {"exec_uuid": "exec-0002"}),
 ])
 def test_query_rejects_malformed_response(platform_cfg, monkeypatch, query, args, value):
@@ -81,9 +79,9 @@ def test_query_rejects_malformed_response(platform_cfg, monkeypatch, query, args
     assert error.value.code == "PLATFORM_RESPONSE_INVALID"
 
 
-@pytest.mark.parametrize("action,method", [("renew", "renew"), ("status", "poll"), ("wait", "wait")])
+@pytest.mark.parametrize("action,method", [("renew", "renew"), ("status", "poll")])
 def test_issue_control_commands_route_and_return_public_response(platform_cfg, monkeypatch, capsys, action, method):
-    args = ["afxx", "issue", action, "--issue-id", "F152"]
+    args = ["afxx", "issue" if action == "renew" else "verify", action, "--issue-id", "F152"]
     if action != "renew":
         args += ["--round-no", "2"]
     monkeypatch.setattr(sys, "argv", args)
@@ -100,7 +98,7 @@ def test_issue_control_commands_route_and_return_public_response(platform_cfg, m
     monkeypatch.setattr(p, method, handle)
     assert cli.cli() == 0
     response = json.loads(capsys.readouterr().out)
-    assert response["command"] == "issue " + action
+    assert response["command"] == ("issue " if action == "renew" else "verify ") + action
     assert response["data"] == {"issue_id": "F152"}
     assert len(calls) == 1 and calls[0][0] == platform_cfg
     assert calls[0][1] == (lease if action == "renew" else "F152")
@@ -110,7 +108,7 @@ def test_issue_control_commands_route_and_return_public_response(platform_cfg, m
 
 @pytest.mark.parametrize("args,path,data", [
     (["case", "spec", "--case-key", "seed"], "/api/cases/seed/spec", {}),
-    (["case", "history", "--case-key", "seed", "--after", "42", "--limit", "2"], "/api/cases/seed/history?limit=2&after=42", {"case": {"case_key": "seed"}, "executions": [], "total": 0, "next_cursor": None}),
+    (["case", "history", "--case-key", "seed", "--after", "42", "--limit", "2", "--full"], "/api/cases/seed/history?limit=2&after=42", {"case": {"case_key": "seed"}, "executions": [], "total": 0, "next_cursor": None}),
     (["retest", "list"], "/api/retests", []),
 ])
 def test_new_queries(platform_cfg, monkeypatch, capsys, args, path, data):
@@ -297,7 +295,7 @@ def test_round_summary_optional_tasks(platform_cfg, monkeypatch, regression):
 
 
 def test_cli_issue_status_include_tasks(platform_cfg, monkeypatch, capsys):
-    monkeypatch.setattr(sys,'argv',['afxx','issue','status','--issue-id','F152','--round-no','2','--include-tasks'])
+    monkeypatch.setattr(sys,'argv',['afxx','verify','status','--issue-id','F152','--round-no','2','--include-tasks'])
     monkeypatch.setattr(config,'config',lambda *args: platform_cfg)
     def poll(c,issue,number,*,include_tasks=False):
         assert issue=='F152' and number==2 and include_tasks
@@ -312,13 +310,13 @@ def test_claim_id_required(platform_cfg, monkeypatch, capsys):
 
 
 def test_verify_check_cli_readonly(platform_cfg,monkeypatch,capsys):
-    monkeypatch.setattr(sys,'argv',['afxx','issue','verify-check','--issue-id','F152','--round-no','1','--wait','--timeout','30'])
+    monkeypatch.setattr(sys,'argv',['afxx','verify','status','--issue-id','F152','--round-no','1'])
     monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:pytest.fail('no NPU'))
     def check(c,issue,n,**kw):
-        assert issue=='F152' and n==1 and kw==dict(wait=True,timeout=30)
+        assert issue=='F152' and n==1 and kw==dict(include_tasks=True)
         return dict(state='running',timed_out=True)
-    monkeypatch.setattr(p,'verify_check',check)
+    monkeypatch.setattr(p,'poll',check)
     assert cli.cli()==0
     assert json.loads(capsys.readouterr().out)['data']['timed_out']
 

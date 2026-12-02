@@ -51,7 +51,7 @@ def test_execution_cli_full_option(platform_cfg, monkeypatch, capsys, full):
 def test_issue_status_cli_full_option(platform_cfg, monkeypatch, capsys, full):
     monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
     monkeypatch.setattr(platform,'poll',lambda *a,**kw:dict(verification={'tasks':[{'result':'pass'}]},regression=None))
-    monkeypatch.setattr(sys,'argv',['afxx','issue','status','--issue-id','F001','--round-no','1','--include-tasks']+(['--full'] if full else []))
+    monkeypatch.setattr(sys,'argv',['afxx','verify','status','--issue-id','F001','--round-no','1','--include-tasks']+(['--full'] if full else []))
     assert cli.cli()==0
     data=json.loads(capsys.readouterr().out)['data']['verification']
     assert ('tasks' in data) == full
@@ -60,8 +60,8 @@ def test_issue_status_cli_full_option(platform_cfg, monkeypatch, capsys, full):
 def test_operation_summary_keeps_outcome_and_query_identity(tmp_path, monkeypatch):
     monkeypatch.setattr(op,'root',lambda:tmp_path)
     directory=tmp_path/hashlib.sha256(b'wait').hexdigest(); directory.mkdir()
-    op.write(directory/'request.json',{'command':'issue wait-for-verify','config':'/config'})
-    original={'schema_version':1,'ok':True,'command':'issue wait-for-verify',
+    op.write(directory/'request.json',{'command':'verify wait','config':'/config'})
+    original={'schema_version':1,'ok':True,'command':'verify wait',
               'data':{'issue_id':'F001','round_no':3,'passed':False,'state':'failed','failure_count':2137,
                       'verification':{'round_no':3,'counts':{'fail':2137},'tasks':['x'*10000]*2137}},'error':None}
     op.write(directory/'result.json',original)
@@ -201,6 +201,6 @@ def test_issue_status_fetches_tasks_by_default(platform_cfg, monkeypatch, capsys
         assert kwargs == {'include_tasks': True}
         return {'verification': {'tasks': [{'case_key': 'S', 'status': 'done', 'result': 'skip'}]}}
     monkeypatch.setattr(platform, 'poll', poll)
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'status', '--issue-id', 'F001', '--round-no', '1'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'verify', 'status', '--issue-id', 'F001', '--round-no', '1'])
     assert cli.cli() == 0
     assert json.loads(capsys.readouterr().out)['data']['verification']['non_pass_seeds'] == ['S']

@@ -202,25 +202,6 @@ def test_poll_tracks_verify_and_its_regression(
         p.poll(platform_cfg, REPAIR, 4)
 
 
-def test_wait_timeout_keeps_round_and_renews(platform_cfg, monkeypatch):
-    monkeypatch.setattr(p, "claimed", lambda *a: LEASE)
-    ticks = iter([0, 0, 0, 2])
-    monkeypatch.setattr(p.time, "monotonic", lambda: next(ticks))
-    monkeypatch.setattr(p.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(
-        p, "poll", lambda *a: dict(terminal=False, status="verifying", round_no=1)
-    )
-    renewals = []
-    monkeypatch.setattr(p, "renew", lambda *a: renewals.append(True))
-    with pytest.raises(workflow_common.WorkflowError) as error:
-        p.wait(platform_cfg, REPAIR, 1, 1)
-    assert (
-        error.value.code == "PLATFORM_WAIT_TIMEOUT"
-        and error.value.data["round_no"] == 1
-    )
-    assert error.value.data == {"issue_id": REPAIR, "round_no": 1, "event": "timeout"}
-    assert renewals == [True]
-
 
 def test_http_envelope_and_remote_token(platform_cfg, monkeypatch):
     import io
@@ -273,7 +254,7 @@ def test_deploy_does_not_require_issue_lease(platform_cfg, monkeypatch):
 
 def test_retry_cli_returns_remote_receipt(platform_cfg, monkeypatch):
     monkeypatch.setattr(
-        sys, "argv", ["afxx/cli.py", "issue", "verify", "--job", "a" * 32]
+        sys, "argv", ["afxx/cli.py", "verify", "submit", "--job", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
@@ -334,7 +315,7 @@ def test_issue_verify_propagates_remote_failure(
     platform_cfg, monkeypatch, capsys, failure, expected_code
 ):
     monkeypatch.setattr(
-        sys, "argv", ["workflow", "issue", "verify", "--job-id", "a" * 32]
+        sys, "argv", ["workflow", "verify", "submit", "--job-id", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
@@ -354,7 +335,7 @@ def test_issue_verify_propagates_remote_failure(
 
 def test_issue_verify_accepts_text_only_failure(platform_cfg, monkeypatch):
     monkeypatch.setattr(
-        sys, "argv", ["workflow", "issue", "verify", "--job-id", "a" * 32]
+        sys, "argv", ["workflow", "verify", "submit", "--job-id", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
@@ -419,16 +400,6 @@ def test_truncated_issue_preview_lists_all_active_seeds(platform_cfg, monkeypatc
     assert not pages
 
 
-@pytest.mark.parametrize("outcome", ["failed", "invalid"])
-def test_wait_returns_failed_round_details(platform_cfg, monkeypatch, outcome):
-    monkeypatch.setattr(p, "claimed", lambda *a: LEASE)
-    result = dict(terminal=True, outcome=outcome, round_no=1)
-    monkeypatch.setattr(p, "poll", lambda *a: result)
-    with pytest.raises(workflow_common.WorkflowError) as error:
-        p.wait(platform_cfg, REPAIR, 1, 30)
-    assert error.value.code == "PLATFORM_VERIFICATION_FAILED"
-    assert error.value.data == result
-
 
 def test_regression_must_match_candidate(platform_cfg, monkeypatch):
     verification = dict(round_no=1, kind="verify", fix_version="9.3", fix_sha256="a" * 64,
@@ -454,19 +425,6 @@ def test_verify_does_not_post_if_client_start_fails(platform_cfg, candidate, mon
     assert p.verify(platform_cfg, candidate)["body"] == saved["body"]
 
 
-def test_wait_unchanged_round_does_not_repeat_output(platform_cfg, monkeypatch, capsys):
-    ticks = [0]
-    monkeypatch.setattr(p.time, "monotonic", lambda: ticks[0])
-    monkeypatch.setattr(p.time, "sleep", lambda seconds: ticks.__setitem__(0, ticks[0]+seconds))
-    monkeypatch.setattr(p, "claimed", lambda *a: LEASE)
-    monkeypatch.setattr(p, "renew", lambda *a: None)
-    monkeypatch.setattr(p, "poll", lambda *a: dict(terminal=False, status="verifying", round_no=1,
-                                                  verification={"large": "payload"*1000}))
-    with pytest.raises(workflow_common.WorkflowError) as error:
-        p.wait(platform_cfg, REPAIR, 1, 65)
-    assert error.value.data == {"issue_id": REPAIR, "round_no": 1, "event": "timeout"}
-    assert capsys.readouterr().err == ""
-
 
 def test_verify_current_without_deployment_records(platform_cfg, candidate, monkeypatch, tmp_path):
     platform_cfg["remote"]["state_dir"] = str(tmp_path / "state")
@@ -486,7 +444,7 @@ def test_verify_current_without_deployment_records(platform_cfg, candidate, monk
 
 
 def test_verify_group_cli_requires_no_deploy(platform_cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "issue", "verify", "--issue-id", "F152", "--request-id", "repair"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152", "--request-id", "repair"])
     monkeypatch.setattr(workflow_config, "config", lambda *a: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: LEASE)

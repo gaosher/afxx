@@ -482,7 +482,7 @@ def test_init_response_leaves_detailed_dependency_report_for_status():
         ["issue", "claim", "--request-id", "claim", "--seed", "123"],
         ["deploy", "--no-upload"],
         [
-            "issue", "status",
+            "verify", "status",
             "--issue-id",
             "F152",
             "--round-no",

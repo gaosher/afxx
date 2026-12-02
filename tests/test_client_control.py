@@ -135,7 +135,7 @@ def test_status_without_credentials_or_cann(platform_cfg, monkeypatch):
 
 @pytest.mark.parametrize('action', ['start','status','stop','restart'])
 def test_cli_client_dispatch(platform_cfg, monkeypatch, action):
-    monkeypatch.setattr(cli.sys,'argv',['afxx','client',action,'--timeout','20'])
+    monkeypatch.setattr(cli.sys,'argv',['afxx','client',*action.split('-'),'--timeout','20'])
     monkeypatch.setattr(cli.workflow_config,'config',lambda p: platform_cfg)
     monkeypatch.setattr(cli.workflow_jobs,'client_control',lambda c,a,t: {'action':a,'timeout':t})
     assert cli.main()=={'action':action,'timeout':20}
@@ -385,3 +385,111 @@ def test_explicit_session_restore_preserves_previous_behavior(client):
     result = m.execute(dict(client, action='start', daemon_only=False), d.run, d.legacy)
     assert result['state'] == 'running'
     assert 'start' in d.calls
+
+
+def test_live_daemon_missing_endpoint_has_context(client, monkeypatch):
+    resident = dict(pid=123, home=client["home"], legacy=False)
+    monkeypatch.setattr(m, "selected_client", lambda: resident)
+    def unavailable(argv):
+        raise m.ClientError("FileNotFoundError", "missing")
+    with pytest.raises(m.ClientError) as exc:
+        m.execute(dict(client, action="status"), unavailable, unavailable)
+    assert exc.value.code == "PLATFORM_CLIENT_ENDPOINT_UNAVAILABLE"
+    assert '123' in str(exc.value) and 'manager-start.log' in str(exc.value)
+    assert client["home"] in str(exc.value)
+
+
+def test_client_view_hides_history_without_mutating_internal_state():
+    from afxx import query_views
+    raw = {"state": "running", "runs": [{"id": "active", "state": "running", "spec": "large"},
+           {"id": "old", "state": "stopped", "cleanup": {"bytes": 123}},
+           {"id": "broken", "state": "interrupted"}]}
+    assert query_views.client(raw)["runs"] == [{"id": "active", "state": "running"}]
+    assert query_views.client(raw, full=True) is raw
+    assert len(raw["runs"]) == 3
+
+
+
+@pytest.mark.parametrize('workload', ['fuzz', 'retest'])
+@pytest.mark.parametrize('action,desired', [('start','running'),('stop','stopped'),('status',None)])
+def test_platform_workload_targets_advertised_identity(client, workload, action, desired):
+    import sqlite3
+    home = Path(client['home'])
+    with sqlite3.connect(home/'manager.sqlite') as db:
+        db.execute('CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)')
+        db.execute('INSERT INTO metadata VALUES (?,?)', ('machine_id',json.dumps('actual-id')))
+    class API:
+        calls = []
+        def call(self, method, path, body=None, **kwargs):
+            self.calls.append((method,path,body))
+            if method == 'GET':
+                return {'clients': [
+                    {'client_id':1,'machine_id':'stable-identity','client_home':str(home)},
+                    {'client_id':2,'machine_id':'actual-id','client_home':str(home),'online':True,
+                     'workload_states':{'fuzz':{'state':'stopped'},'retest':{'state':'running'}}}]}
+            return dict(body,request_id='platform-control')
+    api = API()
+    result = m.platform_workload(home, workload+'-'+action, 30, api=api)
+    assert result['client_id'] == 2
+    assert 'home' not in result and 'log' not in result  # Added once by the launcher.
+    assert result['state'] == ('stopped' if workload == 'fuzz' else 'running')
+    if desired:
+        assert api.calls[1][1] == '/api/clients/daemon'
+        body = api.calls[1][2]
+        assert body['client_id'] == 2 and body['workload'] == workload and body['state'] == desired
+        assert body['request_key']
+        assert result['command_state'] == 'accepted'
+    else:
+        assert len(api.calls) == 1 and 'command_state' not in result
+
+
+def test_workload_missing_identity_does_not_submit(client):
+    class API:
+        def call(self,*a,**kw): pytest.fail('must not submit without advertised identity')
+    with pytest.raises(m.ClientError) as error:
+        m.platform_workload(Path(client['home']), 'fuzz-start', 30, api=API())
+    assert error.value.code == 'PLATFORM_CLIENT_IDENTITY_UNAVAILABLE'
+
+
+@pytest.mark.parametrize('action', ['fuzz-start','fuzz-stop','fuzz-status','retest-start','retest-stop','retest-status'])
+def test_cli_workload_control(platform_cfg, monkeypatch, action):
+    monkeypatch.setattr(cli.sys,'argv',['afxx','client',*action.split('-'),'--timeout','20'])
+    monkeypatch.setattr(cli.workflow_config,'config',lambda p:platform_cfg)
+    monkeypatch.setattr(cli.workflow_jobs,'client_control',lambda c,a,t: {'action':a})
+    assert cli.main() == {'action':action}
+
+
+def test_workload_needs_live_client(client):
+    d = Daemon(None)
+    with pytest.raises(m.ClientError) as error:
+        m.execute(dict(client, action='retest-start'),d.run,d.legacy)
+    assert error.value.code == 'PLATFORM_CLIENT_NOT_RUNNING'
+    assert 'daemon-start' not in d.calls
+
+
+@pytest.mark.parametrize('matches', [0,2])
+def test_workload_ambiguous_platform_identity_never_posts(client, matches):
+    import sqlite3
+    home=Path(client['home'])
+    with sqlite3.connect(home/'manager.sqlite') as db:
+        db.execute('CREATE TABLE metadata(key TEXT,value TEXT)')
+        db.execute('INSERT INTO metadata VALUES (?,?)',('machine_id',json.dumps('actual')))
+    class API:
+        def call(self,method,path,body=None,**kw):
+            assert method == 'GET'
+            return {'clients':[{'machine_id':'actual','client_home':str(home)}]*matches}
+    with pytest.raises(m.ClientError) as error:
+        m.platform_workload(home,'retest-stop',30,api=API())
+    assert error.value.code == 'PLATFORM_CLIENT_IDENTITY_UNAVAILABLE'
+
+
+@pytest.mark.parametrize('workload', ['fuzz','retest'])
+@pytest.mark.parametrize('action', ['start','stop','status'])
+def test_nested_client_response_name(workload, action):
+    assert cli.response('client-'+workload+'-'+action, {})['command'] == 'client '+workload+' '+action
+
+
+@pytest.mark.parametrize('old', ['fuzz-start','retest-stop'])
+def test_flat_workload_command_removed(monkeypatch, old):
+    monkeypatch.setattr(cli.sys,'argv',['afxx','client',old])
+    with pytest.raises(cli.workflow_common.WorkflowError): cli.parse_arguments()

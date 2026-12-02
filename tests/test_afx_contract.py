@@ -183,20 +183,18 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
     monkeypatch.setattr(jobs, "remote", remote)
     with pytest.raises(workflow_common.WorkflowError, match="response lost"):
-        cli("issue verify", "--job-id", "a" * 32)
-    submitted = cli("issue verify", "--job-id", "a" * 32)
+        cli("verify submit", "--job-id", "a" * 32)
+    submitted = cli("verify submit", "--job-id", "a" * 32)
     assert submitted["round_no"] == 1 and submitted["response"]["tasks"] == 1
-    assert cli("issue verify", "--job-id", "a" * 32) == submitted
+    assert cli("verify submit", "--job-id", "a" * 32) == submitted
     assert len(verify_keys) == 2 and verify_keys[0] == verify_keys[1]
 
-    pending = cli("issue status", "--round-no", "1")
+    pending = cli("verify status", "--round-no", "1")
     assert pending["terminal"] is False and pending["verification"]["kind"] == "verify"
 
     assert cli("issue detail")["issue_id"] == number
     tasks = cli("verify tasks", "--round-no", "1")
     assert len(tasks["tasks"]) == 1 and tasks["tasks"][0]["case_key"] == "E" + "0" * 25 + "1"
-    preview = cli("issue regression-preview")
-    assert preview["issue_id"] == number and "cases" in preview
     monkeypatch.setattr(sys, "argv", ["afxx", "case", "execution", "--exec-uuid", "exec-0001"])
     execution = afxx.cli.main()
     assert "log" not in execution and execution["log_available"]

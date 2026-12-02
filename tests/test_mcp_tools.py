@@ -204,6 +204,7 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
 @pytest.mark.parametrize('tool,arguments,tokens', [
     ('afxx_issue', {'action':'release','issue_id':'F152','request_key':'release-1'}, ['issue','release','--config','/config','--issue-id','F152','--request-key','release-1']),
     ('afxx_case', {'action':'spec','case_key':'seed'}, ['case','spec','--config','/config','--case-key','seed']),
+    ('afxx_case', {'action':'history','case_key':'seed','full':True}, ['case','history','--config','/config','--case-key','seed','--limit','10','--full']),
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
     ('afxx_evidence_list', {'request_id':'repair','run':2}, ['evidence','list','--config','/config','--request-id','repair','--offset','0','--run','2']),
     ('afxx_evidence_read', {'request_id':'repair','run':2,'path':'/remote/a'}, ['evidence','read','--config','/config','--request-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
@@ -229,7 +230,7 @@ def test_case_list_generic_mcp(monkeypatch):
 
 @pytest.mark.parametrize('tool,arguments,tokens', [
     ('afxx_case_execution', {'exec_uuid':'exec-0001'}, ['case','execution','--exec-uuid','exec-0001']),
-    ('afxx_issue_status', {'issue_id':'F152','round_no':2,'include_tasks':True}, ['issue','status','--issue-id','F152','--round-no','2','--include-tasks']),
+    ('afxx_verify', {'action':'status','issue_id':'F152','round_no':2}, ['verify','status','--issue-id','F152','--round-no','2']),
     ('afxx_evidence_list', {'request_id':'a'*32,'offset':10}, ['evidence','list','--request-id','a'*32,'--offset','10']),
     ('afxx_evidence_read', {'request_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['evidence','read','--request-id','a'*32,'--path','/remote/dump/a b.mlir','--offset','0','--limit','8192']),
     ('afxx_evidence_read', {'request_id':'a'*32,'path':'/remote/a','offset':8192,'limit':1024,'sha256':'b'*64}, ['evidence','read','--request-id','a'*32,'--path','/remote/a','--offset','8192','--limit','1024','--sha256','b'*64]),
@@ -246,8 +247,8 @@ def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
 
 @pytest.mark.parametrize('tool,args', [
     ('afxx_case_execution', {'exec_uuid':'123'}),
-    ('afxx_issue_status', {'issue_id':'F152','round_no':0}),
-    ('afxx_issue_status', {'issue_id':'../F152','round_no':1}),
+    ('afxx_verify', {'action':'status','issue_id':'F152','round_no':0}),
+    ('afxx_verify', {'action':'status','issue_id':'../F152','round_no':1}),
     ('afxx_evidence_list', {'request_id':'../bad'}),
     ('afxx_evidence_list', {'request_id':'a'*32,'offset':-1}),
     ('afxx_evidence_read', {'request_id':'a'*32,'path':'/remote/a','limit':65537}),
@@ -324,7 +325,9 @@ def test_issue_action_parameter_contract(monkeypatch,args):
     async def forbidden(*a): pytest.fail('must not execute')
     monkeypatch.setattr(m,'invoke',forbidden)
     monkeypatch.setattr(op,'submit',lambda *a: pytest.fail('must not submit'))
-    result=call(m.create_server(),'afxx_issue',dict(args,issue_id='F152'))
+    tool = 'afxx_verify' if args['action'] == 'verify' else 'afxx_issue'
+    args = dict(args, action='submit') if args['action'] == 'verify' else args
+    result=call(m.create_server(),tool,dict(args,issue_id='F152'))
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
@@ -337,8 +340,8 @@ def test_issue_claim_explicit_and_verify_async(monkeypatch):
     assert not call(server,'afxx_issue',{'action':'claim','issue_id':'F152','request_id':'r'}).isError
     seen=[]
     monkeypatch.setattr(op,'submit',lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
-    call(server,'afxx_issue',{'action':'verify','issue_id':'F152','request_id':'v'})
-    assert seen[0][:3]==('issue verify',['issue','verify','--config','/config','--issue-id','F152','--request-id','v'],'/config')
+    call(server,'afxx_verify',{'action':'submit','issue_id':'F152','request_id':'v'})
+    assert seen[0][:3]==('verify submit',['verify','submit','--config','/config','--issue-id','F152','--request-id','v'],'/config')
     assert seen[0][3] != 'v'
     names={t.name for t in asyncio.run(server.list_tools())}
     assert 'afxx_issue' in names
@@ -388,19 +391,19 @@ def test_consolidated_tool_inventory():
 
 def test_verify_check_mcp_is_direct_readonly(monkeypatch):
     async def invoke(args):
-        assert args==['issue','verify-check','--config','/config','--issue-id','F152','--round-no','1','--wait','--timeout','30.0']
+        assert args==['verify','status','--config','/config','--issue-id','F152','--round-no','1']
         return 0,json.dumps({'ok':True,'data':{'state':'running','timed_out':True},'error':None})
     monkeypatch.setattr(m,'invoke',invoke)
     monkeypatch.setattr(op,'submit',lambda *a:pytest.fail('must not submit'))
-    r=call(m.create_server('/config'),'afxx_issue',{'action':'verify-check','issue_id':'F152','round_no':1,'wait':True,'timeout':30})
+    r=call(m.create_server('/config'),'afxx_verify',{'action':'status','issue_id':'F152','round_no':1})
     assert r.structuredContent['data']['timed_out']
 
 
-@pytest.mark.parametrize('options',[{}, {'round_no':1,'request_id':'x'}, {'round_no':1,'timeout':10}, {'round_no':1,'full':False}])
+@pytest.mark.parametrize('options',[{}, {'round_no':1,'request_id':'x'}, {'round_no':1,'timeout':10}, {'round_no':1,'offset':0}])
 def test_verify_check_mcp_constraints(monkeypatch,options):
     async def invoke(*a): pytest.fail('must not execute')
     monkeypatch.setattr(m,'invoke',invoke)
-    r=call(m.create_server(),'afxx_issue',dict(action='verify-check',issue_id='F152',**options))
+    r=call(m.create_server(),'afxx_verify',dict(action='status',issue_id='F152',**options))
     assert r.isError
 
 
@@ -521,8 +524,8 @@ def test_group_status_parameters(monkeypatch):
     ('afxx_case_execution', {'exec_uuid':'exec-0001','full':True}, ['case','execution','--exec-uuid','exec-0001','--full']),
     ('afxx_case_execution', {'exec_uuid':'exec-0001','section':'logs','offset':10,'limit':20},
      ['case','execution','--exec-uuid','exec-0001','--section','logs','--offset','10','--limit','20']),
-    ('afxx_issue_status', {'issue_id':'F001','round_no':1,'include_tasks':True,'full':True},
-     ['issue','status','--issue-id','F001','--round-no','1','--include-tasks','--full']),
+    ('afxx_verify', {'action':'status','issue_id':'F001','round_no':1,'full':True},
+     ['verify','status','--issue-id','F001','--round-no','1','--full']),
 ])
 def test_query_full_tools_forward_option(monkeypatch,tool,arguments,expected):
     seen=[]
@@ -548,7 +551,7 @@ def test_operation_tool_full_option(monkeypatch):
 
 @pytest.mark.parametrize('tool,args', [
     ('afxx_issue', {'action':'claim', 'issue_id':'MF2768', 'request_id':'claim-mf'}),
-    ('afxx_issue_status', {'issue_id':'MF2768', 'round_no':1}),
+    ('afxx_verify', {'action':'status','issue_id':'MF2768', 'round_no':1}),
 ])
 def test_mcp_accepts_multiletter_issue_ids(monkeypatch, tool, args):
     seen=[]
@@ -642,3 +645,55 @@ def test_verify_tasks_mcp_migration(monkeypatch):
     with pytest.raises(ToolError):
         call(server, 'afxx_run', {'command': 'issue tasks', 'arguments': args})
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("kind", ["deploy", "replay"])
+@pytest.mark.parametrize("action", ["list", "status"])
+def test_group_queries_share_cli(monkeypatch, kind, action):
+    async def invoke(argv):
+        expected = [kind, action, "--config", "/config", "--request-id", "group"]
+        if action == "status": expected += ["--run", "2", "--full"]
+        assert argv == expected
+        return 0, json.dumps({"ok": True, "data": {"state": "running"}, "error": None})
+    monkeypatch.setattr(m, "invoke", invoke)
+    monkeypatch.setattr(op, "submit", lambda *a: pytest.fail("read must not submit operation"))
+    args = dict(action=action, request_id="group")
+    if action == "status": args.update(run=2, full=True)
+    assert not call(m.create_server("/config"), "afxx_" + kind, args).isError
+
+
+def test_group_list_rejects_status_options():
+    assert call(m.create_server(), "afxx_replay", dict(action="list", request_id="g", full=True)).isError
+
+
+@pytest.mark.parametrize("tool,args", [("afxx_deploy", {"source": "/src"}), ("afxx_replay", {"seed": "seed"})])
+def test_group_queries_reject_submit_options(tool, args):
+    assert call(m.create_server(), tool, dict(args, action="status", request_id="g")).isError
+
+
+
+def test_client_full_routes_to_cli(monkeypatch):
+    async def invoke(argv):
+        assert argv == ["client", "status", "--config", "/config", "--timeout", "30", "--full"]
+        return 0, json.dumps({"ok": True, "data": {}, "error": None})
+    monkeypatch.setattr(m, "invoke", invoke)
+    assert not call(m.create_server("/config"), "afxx_client", {"action": "status", "full": True}).isError
+
+
+
+@pytest.mark.parametrize('action', ['fuzz-start','fuzz-stop','retest-start','retest-stop'])
+def test_workload_mcp_forwards_control(monkeypatch, action):
+    seen = []
+    monkeypatch.setattr(op, 'submit', lambda *a,**kw: seen.append((a,kw)) or {'ok':True,'data':{'state':'pending'},'error':None})
+    assert not call(m.create_server(), 'afxx_client', {'action':action,'request_id':'control'}).isError
+    assert seen and ('client '+action.replace('-', ' ')) in str(seen)
+
+
+@pytest.mark.parametrize('action', ['fuzz-status','retest-status'])
+def test_workload_status_mcp_is_read_only(monkeypatch, action):
+    async def invoke(argv):
+        assert argv == ['client',*action.split('-'),'--config','/config','--timeout','30']
+        return 0,json.dumps({'ok':True,'data':{'state':'running'},'error':None})
+    monkeypatch.setattr(m,'invoke',invoke)
+    monkeypatch.setattr(op,'submit',lambda *a:pytest.fail('query must not submit operation'))
+    assert not call(m.create_server('/config'),'afxx_client',{'action':action}).isError

@@ -37,13 +37,13 @@ def client_home(c):
 
 def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=True, inspect=False, environment_override=None):
     """Control the one selected AFX home without replacing its identity."""
-    w.require_code(action in ("status", "start", "stop", "restart"), "INVALID_ARGUMENT", "invalid client action")
+    w.require_code(action in ("status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"), "INVALID_ARGUMENT", "invalid client action")
     try:
         selected = selected_client()
     except ClientError as error:
         raise w.WorkflowError(error.code, str(error)) from None
-    if not selected and action == "restart":
-        raise w.WorkflowError("PLATFORM_CLIENT_NOT_RUNNING", "no live client to restart; use client start")
+    if not selected and (action == "restart" or action.startswith(("fuzz-", "retest-"))):
+        raise w.WorkflowError("PLATFORM_CLIENT_NOT_RUNNING", "no live client for this operation; use client start")
     if not selected and action in ("status", "stop"):
         return dict(state="stopped", daemon_running=False, home=None, runs=[], conflicts=[], retest_readiness="not_checked")
     if home is not None:
@@ -55,9 +55,9 @@ def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=T
     initialize = action == "start" and not (home / "client.json").exists()
     settings = config.platform_settings(c) if initialize else {}
     token = settings.get("client_token_file")
-    if action != "status":
+    if not action.endswith("status"):
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with contextlib.nullcontext() if action == "status" or lock_held else w.lock(home / "launch.lock"):
+    with contextlib.nullcontext() if action.endswith("status") or lock_held else w.lock(home / "launch.lock"):
         # Migration guard only: managed process ownership belongs entirely to AFX.
         if action in ("start", "restart") and not (home / "client.json").exists():
             for name in ("launch.json", "platform-client.json"):
@@ -73,7 +73,7 @@ def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=T
         request = dict(home=str(home), token_file=token, endpoint=settings.get("url"), action=action, timeout=timeout, daemon_only=daemon_only, inspect=inspect)
         log_path = home / "client.log"
         try:
-            with contextlib.nullcontext(sys.stderr) if action == "status" else log_path.open("ab") as log:
+            with contextlib.nullcontext(sys.stderr) if action.endswith("status") else log_path.open("ab") as log:
                 response = json.loads(w.capture(
                     [runtime.python(c), "-c", MANAGED_START, json.dumps(request)],
                     env=env, cwd=home if home.exists() else None, stderr=log, timeout=timeout + 30,

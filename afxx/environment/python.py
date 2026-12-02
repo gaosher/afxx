@@ -768,6 +768,8 @@ def install(c, job):
 
 def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
+    workflow_common.require_code(bool(selection), "INVALID_ARGUMENT",
+                                 "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
     workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops"},
                                  "INVALID_ARGUMENT", "unknown update component")
     workflow_common.require_code(not selection.get("ops") or "cann" in selection,
@@ -938,9 +940,6 @@ def update(c, job, selection):
     actual = packages(c)
     workflow_common.update_record(job / "result.json", installed={
         "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex", "triton-ascend")}, "cann": before["cann"]})
-    if not selection:
-        print("No components selected. Use --torch-npu DATE|latest, --afx VERSION|latest, --triton-ascend VERSION|latest, --torch VERSION, --cann DATE|latest [--ops].", flush=True)
-        return
     python_update = bool(set(selection) & {"torch", "torch_npu", "afx", "triton_ascend"})
     if python_update:
         require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
@@ -1081,7 +1080,8 @@ def main():
 def execute(c, job, mode, component):
     try:
         # Fail before waiting for worker-held locks; never stop a client implicitly.
-        if mode == "update" and component:
+        if mode == "update":
+            component = validate_selection(component or {})
             workflow_runtime.check_idle(c["runtime"]["venv_dir"])
             if component.get("cann"):
                 workflow_runtime.check_idle(c["runtime"]["install_root"])
@@ -1103,16 +1103,6 @@ def execute_environment(c, job, mode, component):
         job / "result.json", state="running", mode=mode, component=component
     )
     print("Environment task: " + str(job), flush=True)
-    if mode == "update" and not component:
-        # A version query does not need the execution locks held by long-running fuzz.
-        with workflow_common.lock(state_path(c).with_suffix(".lock")):
-            try:
-                update(c, job, {})
-                workflow_common.update_record(job / "result.json", state="success")
-            except BaseException as error:
-                workflow_common.update_record(job / "result.json", state="failed", error=str(error))
-                raise
-        return 0
     # Same CANN lock as deployment/replay, plus a canonical venv lock independent of config.
     env_lock = workflow_runtime.venv_lock(c)
     with (
