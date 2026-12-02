@@ -1070,7 +1070,8 @@ def main():
         args.mode == "update" or not any(getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")), "init does not accept update options"
     )
     c = workflow_config.config(args.config)
-    selection = validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
+    selection = (validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
+                 if args.mode == "update" else {})
     if args.mode == "init":
         validate(c, args.mode, None)
     if args.dry_run:

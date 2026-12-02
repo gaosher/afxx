@@ -114,6 +114,6 @@ def test_cli_save_intent_dry_run_and_empty_selection(cfg, pending, monkeypatch):
     assert seen[0]['save_config']['path'] == str(path)
     assert path.read_bytes() == original
     monkeypatch.setattr(sys, 'argv', argv)
-    with pytest.raises(common.WorkflowError, match='requires an update component'):
+    with pytest.raises(common.WorkflowError, match='请指定具体组件'):
         cli.main()
     assert len(seen) == 1

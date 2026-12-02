@@ -27,6 +27,11 @@ def test_update_checks_selected_targets_without_client_control(cfg, tmp_path, mo
     monkeypatch.setattr(env.workflow_runtime, "check_idle", lambda path: paths.append(path))
     monkeypatch.setattr(env, "execute_environment", lambda *a: 0)
     monkeypatch.setattr(deploy_client, "coordinate", lambda *a, **kw: pytest.fail("unexpected client control"))
+    if not component:
+        with pytest.raises(ValueError, match="请指定具体组件"):
+            env.execute(cfg, tmp_path, "update", component)
+        assert paths == []
+        return
     assert env.execute(cfg, tmp_path, "update", component) == 0
     expected = [cfg["runtime"]["venv_dir"]] if component else []
     if "cann" in component:

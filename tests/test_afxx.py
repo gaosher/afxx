@@ -40,6 +40,7 @@ def cfg(tmp_path):
         },
         "build": {
             "enable_mlir": True,
+            "gcc_bin_dir": None,
             "jobs": None,
             "llvm_build_dir": str(tmp_path / "llvm"),
             "lld_bin": str(tmp_path / "llvm/bin/ld.lld"),
