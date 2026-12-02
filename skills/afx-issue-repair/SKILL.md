@@ -13,6 +13,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 - 本 Skill 可通过 CLI 或 MCP 执行，不依赖特定 agent。文中的 MCP 名称是 AFXX 发布的原始工具名；使用宿主实际提供的工具名称及参数，不硬编码服务器前缀。没有 MCP 时使用等价 CLI。等待操作使用宿主提供的进程/后台查询能力，沿用下述 AFXX 回执与恢复规则，不假设存在特定宿主工具。
 - AFXX 在本地调用，NPU 作为执行资源。使用已配置的 `afxx`，或对应的结构化 MCP 工具；只有缺少对应工具时才用 `afxx_run`，不熟悉参数先查 `afxx_help`；不要重写同步、编包、安装或客户端复测循环。
+- 需要核对平台接口参数、响应字段或未封装能力时，读取 [平台 API 参考](references/platform-api.md)，按需查询最新 OpenAPI；常规修复仍优先使用 AFXX CLI/MCP。
 - 开始时查 `afxx help` 及本次需要的子命令帮助，以已安装版本为准。环境命令可能分组为 `env init/update/check`；所有命令默认读取 `~/.config/afxx/config.yaml`，用户指定配置时使用该路径；不能因复现需要就擅自替换既有环境。
 - 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、workflow_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。示例使用默认配置。worktree 只通过 deploy 的 `--source` 选择源码，不复制配置；用户指定非默认环境配置时，CLI 追加 `--config <绝对路径>`，MCP 传 `config`。
 - 从配置定位 `local.source_dir`，在目标源码仓库读取 AGENTS.md，遵循其开发、测试、构建和提交要求。先记录原有修改，不覆盖或提交用户无关改动。
