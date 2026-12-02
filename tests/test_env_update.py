@@ -242,6 +242,8 @@ def test_save_resolves_actual_versions_and_blocks_mixed_cann(env_cfg, tmp_path, 
 @pytest.mark.parametrize('arguments,expected', [
     ([], {}),
     (['--afx'], {'afx': 'latest'}),
+    (['--triton-ascend'], {'triton_ascend': 'latest'}),
+    (['--triton-ascend', '3.2.0.dev20261201'], {'triton_ascend': '3.2.0.dev20261201'}),
     (['--torch-npu'], {'torch_npu': 'latest'}),
     (['--cann', '--ops'], {'cann': 'latest', 'ops': True}),
     (['--afx', '--torch-npu', '--cann'], {'afx': 'latest', 'torch_npu': 'latest', 'cann': 'latest'}),

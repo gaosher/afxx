@@ -68,6 +68,8 @@ def render(text, updates):
                 indices = [i for i, v in enumerate(requirements) if v.startswith('torch==')]
                 common.require_code(len(indices) == 1, 'CONFIG_SAVE_UNSUPPORTED', 'expected one torch requirement')
                 text = _replace(text, [section, 'stable_requirements', indices[0]], 'torch==' + value)
+            elif isinstance(value, dict) and raw.get(section, {}).get(name, object()) is None:
+                text = _replace(text, [section, name], value)
             elif isinstance(value, dict):
                 for field, item in value.items():
                     # Optional advanced pins must not be left stale, but need not be introduced.

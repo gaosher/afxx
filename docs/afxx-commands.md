@@ -165,7 +165,7 @@ afxx env init --config /path/config.yaml
 | 命令 | 作用 | 约束 |
 | --- | --- | --- |
 | `env init` | 准备 Python、CANN、venv 和平台凭据 | 目标 venv 必须不存在。已配置 platform 时，非交互调用需提前准备好本地 token |
-| `env update` | 更新显式指定的组件；无参数查询版本 | `--afx VERSION/latest`、`--torch-npu YYYYMMDD/latest`、`--torch VERSION`、`--cann YYYYMMDD/latest`、`--ops`、`--save-config`；afx、torch-npu、cann 省略值默认 latest；torch 必须带确切版本，变更时必须配 torch-npu；ops 必须配 cann |
+| `env update` | 更新显式指定的组件；无参数查询版本 | `--afx VERSION/latest`、`--triton-ascend VERSION/latest`、`--torch-npu YYYYMMDD/latest`、`--torch VERSION`、`--cann YYYYMMDD/latest`、`--ops`、`--save-config`；afx、triton-ascend、torch-npu、cann 省略值默认 latest；torch 必须带确切版本，变更时必须配 torch-npu；ops 必须配 cann |
 | `env check` | 检查远端环境及 Python 依赖 | 同步返回检查结果，不创建任务/ID，不支持 --dry-run 或 --detach |
 
 `env init` / `env update` 默认跟随日志，可用 `--detach` 提交即返回。update 读取实际环境和已有清单，版本漂移只记录；Python 更新先建立实际环境的回滚基线，不能恢复时在安装前报错。发现进程占用时退出并返回进程信息，不自动启停 client。未指定组件不更新，默认不改写配置。`--save-config` 在成功后回写实际版本，保留注释；异步任务在后续 status 查询终态时回写，配置被编辑则拒绝覆盖。CANN 默认仅 Toolkit，带 --ops 时使用同批次 OPS。Python 失败尝试回滚；CANN 安装开始后失败需检查现场恢复。详见 [更新规则](CONFIGURATION.md#初始化和更新环境)。

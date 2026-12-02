@@ -183,6 +183,8 @@ def frozen_config(c, manifest):
         torch_npu=daily["source"],
         afx={"version": afx["metadata"]["version"]},
     )
+    if "triton_ascend" in wheels:
+        p["triton_ascend"] = {"version": wheels["triton_ascend"]["metadata"]["version"]}
     locked = Path(manifest["lock"]["path"]).read_text()
     workflow_common.require(
         hashlib.sha256(locked.encode()).hexdigest() == manifest["lock"]["sha256"],

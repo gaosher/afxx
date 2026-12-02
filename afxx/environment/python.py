@@ -47,6 +47,9 @@ FIELDS = {
 }
 
 
+DISTRIBUTIONS = {"torch_npu": "torch-npu", "afx": "autofusex", "triton_ascend": "triton-ascend"}
+
+
 MANAGED_UV = "uv==" + bootstrap.UV_VERSION
 
 
@@ -71,7 +74,7 @@ def url(value):
 def validate(c, mode, target):
     p = c.get("python_env")
     require(
-        isinstance(p, dict) and set(p) == FIELDS,
+        isinstance(p, dict) and set(p) - {"triton_ascend"} == FIELDS,
         "fill the python_env configuration section",
     )
     # Resolve tools on the NPU host, after the configuration has been transferred.
@@ -119,7 +122,7 @@ def validate(c, mode, target):
         )
         require(
             re.split(r"[<>=!\[ ]", value)[0].lower().replace("_", "-")
-            not in {"torch-npu", "autofusex", "autofusedebugger"},
+            not in {"torch-npu", "autofusex", "autofusedebugger", "triton-ascend"},
             "frequently updated components cannot be stable requirements",
         )
     require(
@@ -175,6 +178,12 @@ def validate(c, mode, target):
                 r"[0-9]+(?:[.][0-9a-zA-Z]+)*(?:[a-zA-Z]+[0-9]+)?", version)),
             "afx.version must be latest or an exact release version",
         )
+    triton = p.get("triton_ascend")
+    if triton is not None:
+        require(isinstance(triton, dict) and set(triton) == {"version"}, "invalid triton_ascend configuration")
+        version = triton["version"]
+        require(isinstance(version, str) and re.fullmatch(r"latest|[0-9][A-Za-z0-9.+_-]*", version),
+                "triton_ascend.version must be latest or an exact version")
     return p
 
 
@@ -271,13 +280,15 @@ def resolve(c, artifacts, job, previous=None, changed=()):
     if previous:
         # Keep installed packages as roots, while constraints below protect only
         # packages outside the selected components' dependency closure.
-        roots = [name for name in read_lock(previous) if name not in ("torch", "torch-npu", "autofusex")]
+        roots = [name for name in read_lock(previous) if name not in ("torch", "torch-npu", "autofusex", "triton-ascend")]
         roots += [value for value in p["stable_requirements"] if value.startswith("torch==")]
     roots += [
         "torch-npu @ " + Path(artifacts["torch_npu"]["path"]).as_uri(),
         ("autofusex[execution]" if previous is None or "autofusex" in changed else "autofusex")
         + " @ " + Path(artifacts["afx"]["path"]).as_uri(),
     ]
+    if "triton_ascend" in artifacts:
+        roots.append("triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri())
     text = '[project]\nname = "afxx-environment"\nversion = "0.0.0"\nrequires-python = ">=3.11,<3.12"\n'
     text += "dependencies = " + json.dumps(roots) + "\n"
     if p["index_url"]:
@@ -469,15 +480,15 @@ def artifact(c, target, job):
                 "cached wheel checksum mismatch: " + path.name,
             )
             if compatible_wheels(c, [path.name]):
-                dist = "autofusex" if target == "afx" else "torch-npu"
+                dist = DISTRIBUTIONS[target]
                 metadata = wheel_info(path, dist)
-                if target == "afx" and c["python_env"]["afx"].get("version") not in (
+                if target in ("afx", "triton_ascend") and c["python_env"][target].get("version") not in (
                     None,
                     "latest",
                 ):
                     require(
-                        metadata["version"] == c["python_env"]["afx"]["version"],
-                        "cached AFX wheel version mismatch",
+                        metadata["version"] == c["python_env"][target]["version"],
+                        "cached wheel version mismatch",
                     )
                 return {
                     "path": str(path),
@@ -491,8 +502,9 @@ def artifact(c, target, job):
 
 def cache_wheel(c, target, job, staging, cache):
     p = c["python_env"]
-    if target == "afx":
-        version = p["afx"]["version"]
+    if target in ("afx", "triton_ascend"):
+        version = p[target]["version"]
+        distribution = DISTRIBUTIONS[target]
         # Ignore host pip configuration so the default official PyPI index is used.
         env = dict(clean_env(), PIP_CONFIG_FILE=os.devnull)
         workflow_common.run(
@@ -506,27 +518,29 @@ def cache_wheel(c, target, job, staging, cache):
                 "--only-binary=:all:",
                 "--dest",
                 staging,
-                "autofusex" if version == "latest" else "autofusex==" + version,
+                distribution if version == "latest" else distribution + "==" + version,
+                *(["--extra-index-url", workflow_config.package_source("triton_ascend_nightly_index")]
+                  if target == "triton_ascend" else []),
             ],
             env=env,
             stdout=sys.stderr,
         )
         candidates = list(staging.glob("*.whl"))
-        require(len(candidates) == 1, "expected one autofusex wheel from PyPI")
+        require(len(candidates) == 1, "expected one " + distribution + " wheel")
         path = candidates[0]
         name = path.name
         require(
             compatible_wheels(c, [name]) == [name],
-            "AFX wheel incompatible with this interpreter/platform",
+            distribution + " wheel incompatible with this interpreter/platform",
         )
-        info = wheel_info(path, "autofusex")
+        info = wheel_info(path, distribution)
         if version != "latest":
             require(
                 info["version"] == version,
-                "AFX wheel version differs from configured version",
+                distribution + " wheel version differs from configured version",
             )
         require(
-            "execution" in info["extras"],
+            target != "afx" or "execution" in info["extras"],
             "AFX wheel must provide execution dependencies",
         )
     else:
@@ -714,7 +728,8 @@ def install(c, job):
             ["pip", "install", "--python", workflow_runtime.python(c), "packaging"],
             job,
         )
-        artifacts = {name: artifact(c, name, job) for name in ("torch_npu", "afx")}
+        artifacts = {name: artifact(c, name, job) for name in DISTRIBUTIONS
+                     if name != "triton_ascend" or c["python_env"].get(name) is not None}
         pins = c.get("environment_lock")
         if pins:
             require(
@@ -753,7 +768,7 @@ def install(c, job):
 
 def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
-    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "cann", "ops"},
+    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops"},
                                  "INVALID_ARGUMENT", "unknown update component")
     workflow_common.require_code(not selection.get("ops") or "cann" in selection,
                                  "INVALID_ARGUMENT", "--ops requires --cann")
@@ -770,9 +785,10 @@ def validate_selection(selection):
     if "torch" in selection:
         workflow_common.require_code(bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\+[A-Za-z0-9.]+)?", selection["torch"])),
                                      "INVALID_ARGUMENT", "--torch requires an exact version")
-    if "afx" in selection:
-        workflow_common.require_code(bool(re.fullmatch(r"latest|[0-9][A-Za-z0-9.+_-]*", selection["afx"])),
-                                     "INVALID_ARGUMENT", "--afx requires a version or latest")
+    for name in ("afx", "triton_ascend"):
+        if name in selection:
+            workflow_common.require_code(bool(re.fullmatch(r"latest|[0-9][A-Za-z0-9.+_-]*", selection[name])),
+                                         "INVALID_ARGUMENT", "--" + name.replace("_", "-") + " requires a version or latest")
     return selection
 
 
@@ -784,6 +800,8 @@ def update_config(c, before, selection):
     p["stable_requirements"] = list(before["stable_requirements"])
     for name in ("torch_npu", "afx"):
         p[name] = dict(before["artifacts"][name]["source"])
+    p["triton_ascend"] = (dict(before["artifacts"]["triton_ascend"]["source"])
+                          if "triton_ascend" in before["artifacts"] else None)
     actual_torch = before["packages"]["torch"]
     target_torch = selection.get("torch", actual_torch)
     workflow_common.require_code(target_torch == actual_torch or "torch_npu" in selection,
@@ -797,16 +815,18 @@ def update_config(c, before, selection):
         p["torch_npu"].update(version=target_torch.split("+")[0], date=selection["torch_npu"], sha256=None)
     if "afx" in selection:
         p["afx"] = {"version": selection["afx"]}
+    if "triton_ascend" in selection:
+        p["triton_ascend"] = {"version": selection["triton_ascend"]}
     return result
 
 
 def planned_components(c, before, job, selection):
     plan = []
-    for name in ("torch_npu", "afx"):
+    for name in DISTRIBUTIONS:
         if name not in selection:
             continue
         candidate = artifact(c, name, job)
-        if candidate["sha256"] != before["artifacts"][name]["sha256"]:
+        if candidate["sha256"] != before["artifacts"].get(name, {}).get("sha256"):
             plan.append((name, candidate))
     return plan
 
@@ -821,6 +841,8 @@ def config_updates(selection, inventory, artifacts, cann):
         values["torch_npu"] = {k: source[k] for k in ("date", "version", "sha256")}
     if "afx" in selection:
         values["afx"] = {"version": inventory["autofusex"]}
+    if "triton_ascend" in selection:
+        values["triton_ascend"] = {"version": inventory["triton-ascend"]}
     return {**({"python_env": values} if values else {}),
             **({"cann": {"date": cann["date"]}} if "cann" in selection else {})}
 
@@ -835,18 +857,21 @@ def update_baseline(c, before, actual, job):
     baseline = copy.deepcopy(before)
     baseline.update(packages=actual, runtime=c["runtime"], connection=c["connection"])
     baseline["stable_requirements"] = [name + "==" + version for name, version in actual.items()
-                                       if name not in ("autofusex", "torch-npu")]
+                                       if name not in ("autofusex", "torch-npu", "triton-ascend")]
     baseline_config = update_config(c, baseline, {})
     drift = {name: {"recorded": before["packages"].get(name), "actual": actual.get(name)}
              for name in before["packages"].keys() | actual.keys()
              if before["packages"].get(name) != actual.get(name)}
     workflow_common.update_record(job / "result.json", environment_drift=drift)
     rebuilt = bool(drift)
-    for name, distribution in (("afx", "autofusex"), ("torch_npu", "torch-npu")):
-        item = baseline["artifacts"][name]
+    for name, distribution in DISTRIBUTIONS.items():
+        if name == "triton_ascend" and distribution not in actual:
+            baseline["artifacts"].pop(name, None)
+            continue
+        item = baseline["artifacts"].get(name, {})
         if actual.get(distribution) == before["packages"].get(distribution) and valid_artifact(item):
             continue
-        if name == "afx":
+        if name in ("afx", "triton_ascend"):
             baseline_config["python_env"][name] = {"version": actual[distribution]}
         elif actual.get(distribution) != before["packages"].get(distribution):
             match = re.fullmatch(r"(\d+\.\d+\.\d+).*\.dev(\d{8})", actual[distribution])
@@ -892,7 +917,7 @@ print(json.dumps(out))
                                              for value in info.get("requires", []))
     allowed = set(changed)
     pending = list(changed)
-    protected = {"torch", "torch-npu", "autofusex"} - allowed
+    protected = {"torch", "torch-npu", "autofusex", "triton-ascend"} - allowed
     while pending:
         for name in graph.get(pending.pop(), []):
             if name not in allowed and name not in protected:
@@ -912,11 +937,11 @@ def update(c, job, selection):
                 for key in targets), "environment paths differ from manifest")
     actual = packages(c)
     workflow_common.update_record(job / "result.json", installed={
-        "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex")}, "cann": before["cann"]})
+        "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex", "triton-ascend")}, "cann": before["cann"]})
     if not selection:
-        print("No components selected. Use --torch-npu DATE|latest, --afx VERSION|latest, --torch VERSION, --cann DATE|latest [--ops].", flush=True)
+        print("No components selected. Use --torch-npu DATE|latest, --afx VERSION|latest, --triton-ascend VERSION|latest, --torch VERSION, --cann DATE|latest [--ops].", flush=True)
         return
-    python_update = bool(set(selection) & {"torch", "torch_npu", "afx"})
+    python_update = bool(set(selection) & {"torch", "torch_npu", "afx", "triton_ascend"})
     if python_update:
         require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
                 "managed Python environment is missing a key component")
@@ -929,7 +954,7 @@ def update(c, job, selection):
         validate(c, "update", None)
     previous_lock = Path(before["lock"]["path"])
     plan = planned_components(c, before, job, selection)
-    changed = ["torch-npu" if name == "torch_npu" else "autofusex" for name, _ in plan]
+    changed = [DISTRIBUTIONS[name] for name, _ in plan]
     torch_changed = selection.get("torch", actual["torch"]) != actual["torch"]
     if torch_changed:
         changed.append("torch")
@@ -973,14 +998,14 @@ def update(c, job, selection):
             require(after == {name: row["version"] for name, row in read_lock(locked).items()},
                     "installed packages differ from resolved update plan")
         workflow_common.update_record(job / "result.json", installed={
-            "packages": {k: after.get(k) for k in ("torch", "torch-npu", "autofusex")},
+            "packages": {k: after.get(k) for k in ("torch", "torch-npu", "autofusex", "triton-ascend")},
             "cann": installed_cann(c, job) if cann_plan else before["cann"]})
         cann = installed_cann(c, job) if cann_plan else before["cann"]
         if save_requested:
             workflow_common.update_record(job / "result.json", config_updates=config_updates(selection, after, artifacts, cann))
         if python_update:
             c["python_env"]["stable_requirements"] = [name + "==" + version for name, version in after.items()
-                                                    if name not in ("autofusex", "torch-npu")]
+                                                    if name not in ("autofusex", "torch-npu", "triton-ascend")]
             manifest = ready(c, artifacts, locked, cann,
                              dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"])
         else:
@@ -1015,16 +1040,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["init", "update"])
     parser.add_argument("--config", required=True)
-    for name in ("torch", "torch-npu", "afx", "cann"):
+    for name in ("torch", "torch-npu", "afx", "triton-ascend", "cann"):
         parser.add_argument("--" + name)
     parser.add_argument("--ops", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     require(
-        args.mode == "update" or not any(getattr(args, k) for k in ("torch", "torch_npu", "afx", "cann", "ops")), "init does not accept update options"
+        args.mode == "update" or not any(getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")), "init does not accept update options"
     )
     c = workflow_config.config(args.config)
-    selection = validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "cann", "ops")})
+    selection = validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
     if args.mode == "init":
         validate(c, args.mode, None)
     if args.dry_run:
@@ -1104,7 +1129,7 @@ def execute_environment(c, job, mode, component):
                 if component and component.get("cann"):
                     workflow_runtime.check_idle(c["runtime"]["install_root"])
                 update(c, job, component or {})
-            if mode == "update" and not (set(component or {}) & {"torch", "torch_npu", "afx"}):
+            if mode == "update" and not (set(component or {}) & {"torch", "torch_npu", "afx", "triton_ascend"}):
                 # A CANN-only update must not require or claim a refreshed Python lock.
                 frozen = copy.deepcopy(c)
                 frozen.pop("environment_lock", None)

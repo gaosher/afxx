@@ -20,6 +20,9 @@ python_env:
   index_url: null       # 普通包 HTTPS 索引；null 使用 uv 默认索引
   torch_npu:
     date: "latest"     # 自动选最新 Daily；也可填带引号的 YYYYMMDD
+  # 可选：安装 Triton Ascend；取消注释后从 nightly 索引获取兼容 wheel
+  # triton_ascend:
+  #   version: latest
   afx:
     version: "latest"  # 默认从 PyPI 获取最新兼容正式版，也可指定精确版本
 

@@ -224,6 +224,7 @@ def normalize_config(raw):
                 "sha256": None,
             },
             "afx": {"version": "latest"},
+            "triton_ascend": None,
         }
     if "cann" in raw:
         defaults["cann"] = {

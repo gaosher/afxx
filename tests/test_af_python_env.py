@@ -224,9 +224,12 @@ def test_dependency_mismatch_does_not_mutate(env_cfg, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("triton", [False, True])
 def test_new_install_creates_ready_or_invalid_environment(
-    env_cfg, tmp_path, monkeypatch, failure
+    env_cfg, tmp_path, monkeypatch, failure, triton
 ):
+    if triton:
+        env_cfg["python_env"]["triton_ascend"] = {"version": "latest"}
     job = tmp_path / "install-job"
     job.mkdir()
     inventory = {"torch": "2.10.0"}
@@ -273,6 +276,8 @@ def test_new_install_creates_ready_or_invalid_environment(
         e.install(env_cfg, job)
     state = workflow_common.read(e.state_path(env_cfg))
     assert state["state"] == ("invalid" if failure else "ready")
+    if not failure:
+        assert ("triton_ascend" in state["artifacts"]) == triton
     assert locked.is_file()
 
 

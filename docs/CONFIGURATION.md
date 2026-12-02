@@ -72,6 +72,7 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post1`，venv 内使用 uv 0.11
 | --- | --- |
 | `torch_version` | 精确版本，默认 `2.10.0+cpu`；torch_npu 系列由此推导 |
 | `torch_npu.date` | latest 或 YYYYMMDD；latest 从 UTC 当天回查最多 31 天 |
+| `triton_ascend.version` | 可选，默认不安装；配置 `latest` 或精确版本，从华为云 nightly 额外索引获取兼容 wheel |
 | `afx.version` | 默认 `latest`，从 PyPI 获取最新兼容正式版；可指定精确发布版本 |
 | `index_url` | 普通 Python 包索引，null 使用 uv 默认索引 |
 | `torch_index_url` | torch 索引覆盖；带 +cpu 的版本默认使用 PyTorch CPU 索引 |
@@ -95,7 +96,9 @@ afxx env update --cann latest
 afxx env update --cann 20261123 --ops
 ```
 
-`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。Python 更新允许解析所选组件所需的依赖，未选择的 torch、torch-npu、AFX 保持版本不变，依赖冲突在安装前报错。选定包哈希未变化时跳过。无参数查询仍返回 job，可从日志和结果中的 installed 查看当前包版本及 CANN 清单。
+`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。Python 更新允许解析所选组件所需的依赖，未选择的 torch、torch-npu、AFX、Triton Ascend 保持版本不变，依赖冲突在安装前报错。选定包哈希未变化时跳过。无参数查询仍返回 job，可从日志和结果中的 installed 查看当前包版本及 CANN 清单。
+
+Triton Ascend 可通过 `python_env.triton_ascend: {version: latest}` 随 init 安装，或运行 `afxx env update --triton-ascend [VERSION]` 单独安装/更新。省略版本等同 `latest`；下载使用 `--extra-index-url=https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly`，沿用 pip 的兼容版本选择，不额外开启 `--pre`。实际版本和 wheel SHA 写入环境清单与依赖锁，`--save-config` 可回写精确版本；失败复用原有回滚流程。默认不安装该可选组件，也不会自动切换 replay 后端。
 
 CANN 更新只接受日期或 latest，不允许降级；`--ops` 必须同时提供 `--cann`。OPS 型号使用配置覆盖或自动探测，先确定 Toolkit 发布目录再查对应 OPS，缺包在安装前失败，不回退到其他批次。未指定 OPS 时保留现有 OPS 并记录其原批次，已知跨越不兼容主版本则要求一起更新。NNAL 不在本次更新范围内。Toolkit/OPS 使用官方升级接口，所有目标 run 包先下载并校验，成功后清理安装包，失败保留现场。跨版本组件兼容性仍需实际环境验证。
 

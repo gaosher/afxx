@@ -157,6 +157,9 @@ afxx env update
 # CANN 更新，不指定日期参数时默认latest；加 --ops 同时更新 OPS
 afxx env update --cann [YYYYMMDD] [--ops]
 
+# 可选安装或更新 Triton Ascend（nightly 索引）；也可指定精确版本
+afxx env update --triton-ascend
+
 # AFX 更新到最新版本
 afxx env update --afx
 

@@ -217,6 +217,7 @@ def parse_arguments():
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
             cmd.add_argument("--torch-npu", nargs="?", const="latest", help="Daily 日期 YYYYMMDD 或 latest；省略值默认 latest，匹配当前/目标 torch")
+            cmd.add_argument("--triton-ascend", nargs="?", const="latest", help="Triton Ascend 版本或 latest；省略值默认 latest，使用 nightly 索引")
             cmd.add_argument("--afx", nargs="?", const="latest", help="AFX 版本或 latest；省略值默认 latest")
             cmd.add_argument("--cann", nargs="?", const="latest", help="Toolkit 发布日期 YYYYMMDD 或 latest；省略值默认 latest")
             cmd.add_argument("--ops", action="store_true", help="同时更新同批次 OPS，必须与 --cann 一起使用")
@@ -596,7 +597,7 @@ def main():
     if args.command == "update":
         from afxx.environment.python import validate_selection
         request["updates"] = validate_selection({key: getattr(args, key) for key in
-                                                 ("torch", "torch_npu", "afx", "cann", "ops")})
+                                                 ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
         if args.save_config:
             from afxx.config_save import prepare
             request["save_config"] = prepare(args.config, request["updates"])
