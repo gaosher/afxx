@@ -24,6 +24,7 @@ def test_download_uses_nightly_and_records_exact_version(env_cfg, tmp_path, monk
     result = env.cache_wheel(env_cfg, "triton_ascend", tmp_path, staging, cache)
     assert calls[0][-2:] == ["--extra-index-url", config.package_source("triton_ascend_nightly_index")]
     assert ("triton-ascend" if version == "latest" else "triton-ascend==" + version) in calls[0]
+    assert calls[0][calls[0].index("--index-url") + 1] == config.package_source("triton_ascend_dependency_index")
     assert "--pre" not in calls[0]
     assert result["source"] == {"version": "3.2.0.dev20261201"}
     assert common.sha(Path(result["path"])) == result["sha256"]
@@ -103,6 +104,7 @@ def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, 
     previous = tmp_path / "previous.toml"
     previous.write_text('[[packages]]\nname="triton-ascend"\nversion="3.2.0"\n')
     artifacts = {name: {"path": str(tmp_path / (name + ".whl"))} for name in env.DISTRIBUTIONS}
+    artifacts["triton_ascend"]["metadata"] = {"requires": ["triton==3.6.0", "pandas>=2", "torch>=2"]}
     seen = {}
     def compile(c, args, job):
         seen["project"] = env.tomllib.loads((job / "pyproject.toml").read_text())
@@ -111,6 +113,15 @@ def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, 
     monkeypatch.setattr(env, "uv", compile)
     env.resolve(env_cfg, artifacts, tmp_path, previous=previous, changed=["autofusex"])
     project = seen["project"]
+    assert "triton==3.6.0" in project["project"]["dependencies"]
+    assert "pandas>=2" in project["project"]["dependencies"]
+    sources = project["tool"]["uv"]["sources"]
+    assert sources["triton"]["index"] == "triton-ascend-dependencies"
+    assert sources["pandas"]["index"] == "triton-ascend-dependencies"
+    assert "torch" not in sources  # fixture has no dedicated torch index
+    assert "numpy" not in sources
+    indexes = project["tool"]["uv"]["index"]
+    assert indexes[0]["explicit"] is True
     triton = [v for v in project["project"]["dependencies"] if v.startswith("triton-ascend")]
     assert triton == ["triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri()]
     assert "triton-ascend==3.2.0" in seen["constraints"]

@@ -289,6 +289,11 @@ def resolve(c, artifacts, job, previous=None, changed=()):
     ]
     if "triton_ascend" in artifacts:
         roots.append("triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri())
+        # uv source bindings apply to project dependencies; retain the wheel's
+        # specifiers and markers when promoting its direct requirements.
+        roots.extend(value for value in artifacts["triton_ascend"].get("metadata", {}).get("requires", [])
+                     if re.split(r"[ <>=!;\[(@]", value.strip())[0].lower().replace("_", "-")
+                     not in {"torch", *DISTRIBUTIONS.values()})
     text = '[project]\nname = "afxx-environment"\nversion = "0.0.0"\nrequires-python = ">=3.11,<3.12"\n'
     text += "dependencies = " + json.dumps(roots) + "\n"
     if p["index_url"]:
@@ -297,13 +302,29 @@ def resolve(c, artifacts, job, previous=None, changed=()):
             + json.dumps(p["index_url"])
             + "\n"
         )
+    sources = {}
+    triton = artifacts.get("triton_ascend")
+    if triton:
+        # Bind only this wheel's declared dependencies, not the global package index.
+        dependencies = {
+            re.split(r"[ <>=!;\[(@]", value.strip())[0].lower().replace("_", "-")
+            for value in triton.get("metadata", {}).get("requires", [])
+        } - {"torch", *DISTRIBUTIONS.values()}
+        if dependencies:
+            text += ('\n[[tool.uv.index]]\nname = "triton-ascend-dependencies"\nexplicit = true\nurl = '
+                     + json.dumps(workflow_config.package_source("triton_ascend_dependency_index")) + "\n")
+            sources.update({name: "triton-ascend-dependencies" for name in dependencies})
     if p["torch_index_url"]:
         text += (
             '\n[[tool.uv.index]]\nname = "torch-cpu"\nexplicit = true\nurl = '
             + json.dumps(p["torch_index_url"])
             + "\n"
         )
-        text += '\n[tool.uv.sources]\ntorch = { index = "torch-cpu" }\n'
+        sources["torch"] = "torch-cpu"
+    if sources:
+        text += "\n[tool.uv.sources]\n"
+        text += "".join(json.dumps(name) + " = { index = " + json.dumps(index) + " }\n"
+                        for name, index in sorted(sources.items()))
     project = job / "pyproject.toml"
     project.write_text(text)
     locks = Path(p["state_dir"]) / "locks"
@@ -519,7 +540,8 @@ def cache_wheel(c, target, job, staging, cache):
                 "--dest",
                 staging,
                 distribution if version == "latest" else distribution + "==" + version,
-                *(["--extra-index-url", workflow_config.package_source("triton_ascend_nightly_index")]
+                *(["--index-url", workflow_config.package_source("triton_ascend_dependency_index"),
+                   "--extra-index-url", workflow_config.package_source("triton_ascend_nightly_index")]
                   if target == "triton_ascend" else []),
             ],
             env=env,

@@ -6,5 +6,6 @@
     "Ascend910_9362": "A3"
   },
   "uv_metadata": "https://pypi.org/pypi/uv/{version}/json",
-  "triton_ascend_nightly_index": "https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly"
+  "triton_ascend_nightly_index": "https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly",
+  "triton_ascend_dependency_index": "https://repo.huaweicloud.com/repository/pypi/simple"
 }
