@@ -423,3 +423,14 @@ def test_real_afx_dump_manifest_is_readable(afx, tmp_path):
         assert d.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
     finally:
         lease.close()
+
+
+@pytest.mark.parametrize('scope', ['full', 'replay'])
+def test_environment_replay_cli_probe_contract(afx, scope):
+    from afxx.environment.runtime import dependency_checks
+    checks = dict(dependency_checks('autofusex', scope))
+    assert 'fuzz-cli' not in checks
+    command = checks['replay-cli']
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '--request-id' in result.stdout and '--no-upload' in result.stdout

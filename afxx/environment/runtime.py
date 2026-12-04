@@ -109,7 +109,7 @@ def dependency_checks(module, scope):
         )
         checks.append((name, [sys.executable, "-c", script]))
     if scope in ("replay", "full"):
-        checks.append(("fuzz-cli", [sys.executable, "-m", "afx", "fuzz", "replay", "--help"]))
+        checks.append(("replay-cli", [sys.executable, "-m", "afx", "replay", "--help"]))
         checks.append(("afx-contracts", [sys.executable, "-m", "afx", "results", "list", "--help"]))
         checks.append(("afx>=0.4.1", [sys.executable, "-c",
             "from importlib.metadata import version; from packaging.version import Version; "
