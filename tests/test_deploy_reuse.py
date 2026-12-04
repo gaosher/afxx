@@ -1,5 +1,7 @@
 """Reuse requires exact source bytes and verified installed provenance."""
 import copy
+import subprocess
+import sys
 from pathlib import Path
 import pytest
 from afxx import source, common, execution, jobs
@@ -90,6 +92,44 @@ def test_installed_reuse_records_current_run_without_installing(cfg, installed, 
     assert record['installation_state'] == 'reused'
     assert record['reused_from'] == str((previous/'result.json').resolve())
     assert 'client_coordination' not in record
+
+
+def test_failed_reuse_probe_keeps_traceback_in_file(cfg, installed, monkeypatch, capfd):
+    job, manifest, _, previous = installed
+    reference = (runtime.registry(cfg).with_suffix('.json')).read_bytes()
+
+    def probe(c, env, job, *, stderr):
+        return common.capture(
+            [sys.executable, '-c', "raise ValueError('loaded codegen was built without the MLIR bridge')"],
+            stderr=stderr,
+        )
+
+    monkeypatch.setattr(runtime, 'probe', probe)
+    assert not execution.reuse_installed(cfg, job, manifest, {})
+    output = capfd.readouterr()
+    assert 'continuing with build' in output.out
+    assert str(job / 'reuse-probe.log') in output.out
+    assert 'Traceback' not in output.out + output.err
+    assert 'Traceback' in (job / 'reuse-probe.log').read_text()
+    assert 'without the MLIR bridge' in (job / 'reuse-probe.log').read_text()
+    assert runtime.registry(cfg).with_suffix('.json').read_bytes() == reference
+    assert 'installation_state' not in common.read(job / 'result.json')
+
+
+@pytest.mark.parametrize('redirect', [False, True])
+def test_runtime_probe_stderr_is_redirected_only_when_requested(cfg, tmp_path, monkeypatch, capfd, redirect):
+    capture = common.capture
+
+    def failing_capture(argv, **kwargs):
+        return capture([sys.executable, '-c', "raise ValueError('probe failure')"], **kwargs)
+
+    monkeypatch.setattr(common, 'capture', failing_capture)
+    with (tmp_path / 'probe.log').open('w') as diagnostics:
+        with pytest.raises(subprocess.CalledProcessError):
+            runtime.probe(cfg, {}, tmp_path, stderr=diagnostics if redirect else None)
+    output = capfd.readouterr()
+    assert ('Traceback' in output.err) == (not redirect)
+    assert ('Traceback' in (tmp_path / 'probe.log').read_text()) == redirect
 
 
 @pytest.mark.parametrize('change', ['source','config','path','hash','failed','old_record','receipt'])

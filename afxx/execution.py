@@ -35,7 +35,15 @@ def reuse_installed(c, job, manifest, env):
         if (previous.get('build_identity') != build_identity(c)
                 or previous['source']['snapshot_sha256'] != manifest['sha256']):
             return False
-        evidence = workflow_runtime.probe(c, env, job)
+        probe_log = job / 'reuse-probe.log'
+        with probe_log.open('w') as diagnostics:
+            try:
+                evidence = workflow_runtime.probe(c, env, job, stderr=diagnostics)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                diagnostics.write('\n' + str(exc) + '\n')
+                print('[deploy] installed AF reuse check failed; continuing with build '
+                      f'(details: {probe_log})', flush=True)
+                return False
         if any(evidence[k] != previous['runtime'][k] for k in ('pyautofuse', 'adapter', 'codegen')):
             return False
     except (OSError, ValueError, subprocess.SubprocessError):

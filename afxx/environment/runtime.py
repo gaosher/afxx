@@ -238,7 +238,7 @@ def venv_preflight(c, env, job, scope):
     return report
 
 
-def probe(c, env, job, *, interpreter=None):
+def probe(c, env, job, *, interpreter=None, stderr=None):
     code = (
         'import json,sys,importlib\n'
         + """
@@ -250,7 +250,8 @@ print(json.dumps({'pyautofuse':p.__file__,'adapter':m.verify_compile_adapter(),'
     )
     paths = json.loads(
         workflow_common.capture(
-            [interpreter or python(c), "-c", code, "autofusex"], env=env, cwd=job
+            [interpreter or python(c), "-c", code, "autofusex"], env=env, cwd=job,
+            stderr=stderr,
         ).splitlines()[-1]
     )
     root = Path(c["runtime"]["install_root"]).resolve()
