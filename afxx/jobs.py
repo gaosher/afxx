@@ -636,7 +636,7 @@ def client_control(c, action, timeout=300):
     """Ship the adapter only; no remote AFXX installation or workflow job required."""
     local_preflight("status")
     modules = ("__init__.py", "common.py", "config.py", "environment/__init__.py",
-               "environment/runtime.py", "afx/__init__.py", "afx/replay.py", "afx/launcher.py",
+               "environment/runtime.py", "environment/cann.py", "afx/__init__.py", "afx/replay.py", "afx/launcher.py",
                "afx/managed_client.py")
     bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib
 with tempfile.TemporaryDirectory(prefix='afxx-client-control-') as directory:
