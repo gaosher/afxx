@@ -40,7 +40,7 @@ afxx env init --config /path/config.yaml
 | `help` | 查看顶层命令 | 本地 |
 | `doctor` | 检查配置、本地工具、npussh 登录 | 本地检查 |
 | `deploy` | 同步源码，构建并安装 AF | 默认跟随日志，可 `--detach` |
-| `replay` | 通过 afx fuzz replay 复跑 seed | 异步，每次返回 request_id/run |
+| `replay` | 通过 afx replay 复跑 seed | 异步，每次返回 request_id/run |
 | `status` | 查询任务状态 / 单次执行 / 等待变化 | 查询 |
 
 ### `config`
@@ -177,7 +177,7 @@ afxx env init --config /path/config.yaml
 
 ## 7. 部署与复跑
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：结果仅保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不进入 client 队列，也不执行平台同步。MCP 对应 `afxx_replay(no_upload=true)`。省略该选项仍默认上传；平台 verify 不受影响。独立复跑不使用 client 队列优先级调度。
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(no_upload=true)`；平台 verify 不受影响。
 
 ### `deploy`
 
@@ -202,7 +202,7 @@ afxx env init --config /path/config.yaml
 
 ### `replay`
 
-统一调用 `afx fuzz replay`，使用配置的 Python/CANN 和设备参数，默认复用 AFX 队列和结果库，不需要 seed 历史。每次调用都新建 run，返回 request_id/run。无需部署记录或 --new-run。
+AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。 每次 AFXX 提交新建 run，返回 request_id/run；不需要部署记录。
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
@@ -408,7 +408,7 @@ start（无存活 daemon）、restart 及部署后恢复通过 `afx env replace-
 
 --timeout 范围为 (0,3600] 秒，默认 300，控制等待期限；SSH、准备和单次 AFX 请求另有开销。中断本地命令不意味着远端已取消，先查询 status。MCP 使用同名 `client status/start/stop/restart`，参数与 CLI 一致。
 
-平台派发、runner 环境和结果身份问题仍待定位；这些接口只管理生命周期，不保证复测已领取或使用了正确候选包。默认 replay 使用 AFX 队列入口；--no-upload 仍显式独立执行。
+平台派发、runner 环境和结果身份问题仍待定位；这些接口只管理生命周期，不保证复测已领取或使用了正确候选包。默认 replay 使用 AFX 队列入口；--no-upload 也复用 client 共享复测队列。
 
 ### 平台查询与释放租约
 
@@ -612,9 +612,9 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 
 ### 多后端复跑
 
-`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内分别提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时沿用 AFX 默认 CPU + AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
+`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 CPU + AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
 
-AFX 每次接受一个目标后端，AFXX 逐 seed、逐后端提交；staged 执行由 AFX 生成 CPU 参考。结果覆盖按所选后端检查；显式多后端时，batch.total 和 pass/fail/skip 按 seed × 后端统计，references 记录各项 backend，单个目标失败不阻断其他目标。设备、并发与编译线程由 AFX 管理。
+AFX 一次接收全部 seed（最多 1000 个）和后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。AFXX 默认显式选择 CPU + AF-MLIR；指定 --backend 时采用所选后端。batch.total 按 seed × 后端统计，references 记录各项 backend。
 
 ### 查询摘要与完整内容
 

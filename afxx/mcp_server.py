@@ -299,10 +299,10 @@ def create_server(default_config=None):
                          run: Annotated[int, Field(ge=1)] | None = None, full: bool = False) -> CallToolResult:
         """submit (default) runs replay; list/status read existing runs without submitting.
         status accepts run (omitted selects latest) and full; list accepts neither.
-        Run afx fuzz replay using the current AFX queue; specify exactly one of seed or local seeds_file.
+        Submit one afx replay batch to the client shared retest queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in request_id, without a deployment reference.
         backends selects one or more targets; omitted defaults to CPU + AF-MLIR.
-        Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results upload by default. no_upload=True uses an isolated local result database, bypasses the client queue and never syncs results.
+        AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics; upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
         Query with afxx_replay(action="list|status"), optionally run.
         Returns request_id, run and submission state; not an MCP operation receipt.
         """

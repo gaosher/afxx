@@ -66,7 +66,7 @@ WORKTREE="/absolute/path/to/repair-worktree"
 
 以下示例使用默认环境配置。用户指定非默认配置时，继续传该配置，不为 worktree 另建副本。status、show、wait 和 evidence 从本地索引及冻结配置定位已有任务；自定义 local.state_dir 时仍需提供包含该路径的配置。replay、verify、client 使用选定的当前环境配置，不传源码位置。
 
-基线和候选复现均使用 `replay --dump --no-upload`，通过 `afx fuzz replay` 在 NPU 本地执行，结果写入本轮独立数据库，不进入 client 上传队列。读取 [复现证据清单](references/replay-evidence.md)，优先按 AFX manifest 关联本轮 seed/task/attempt/backend，缺失关联时不凭目录时间猜测归属；不自动重启 client 开启全局 dump。
+基线和候选复现均使用 `replay --dump --no-upload`，通过 `afx replay` 一次将整批任务提交到 client 共享复测队列，复用资源调度；结果写入本轮独立数据库、不上传。读取 [复现证据清单](references/replay-evidence.md)，按 AFX manifest 关联 seed/task/attempt/backend，缺少关联时不凭时间猜测；不重启 client 开启全局 dump。
 
 ### 2.1 Deploy 主线基线
 

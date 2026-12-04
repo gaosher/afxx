@@ -310,9 +310,9 @@ afxx replay --request-id repair-F001 --seed <seed> --backend af-legacy --backend
 afxx replay --request-id repair-F001 --seeds-file /absolute/path/seeds.txt
 ```
 
-replay 会校验当前环境中的 afx client 唯一性，多个存活 client 时直接报错。进入 client 队列的结果由 client 上传；独立执行的结果由 AFXX 调用 `afx sync once`。默认上传；现有会话关闭上传时，先启用会话上传再复跑。
+replay 会校验存活 client 的唯一性，多个存活 client 时直接报错。AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。 上传由 client 按其配置负责，AFXX 不补传；实际策略见结果中的 upload 字段。
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：结果仅保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不进入 client 队列，也不执行平台同步。MCP 对应 `afxx_replay(no_upload=true)`。省略该选项仍默认上传；平台 verify 不受影响。独立复跑不使用 client 队列优先级调度。
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(no_upload=true)`；平台 verify 不受影响。
 
 多轮复跑需要归为同一组时，每次显式传入相同的 --request-id，工具自动新增 run 序号。省略该参数则每次创建新分组。断线后先查询记录，重复执行 replay 会重新提交用例。
 

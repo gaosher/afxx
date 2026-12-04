@@ -203,7 +203,9 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
                            **{f"afx_dump_{'batch' if str(root) in known else 'candidate'}_{i}": root for i, root in enumerate(shared_dump_roots(job))}}.items():
         info = {"path": str(root.absolute()), "exists": root.is_dir(), "files_returned": 0}
         evidence["directories"][category] = info
-        if evidence["truncated"] or root.is_symlink() or not root.is_dir():
+        if (evidence["truncated"] or root.is_symlink() or not root.is_dir()
+                or (category == "results" and root == job)):
+            # A batch database lives in the job; bundled source/config are not evidence.
             continue
         before = len(evidence["files"])
         def onerror(error):

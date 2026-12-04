@@ -134,7 +134,7 @@ def parse_arguments():
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
-        "replay": "远端工作流：通过 afx fuzz replay 复跑 seed，按 request_id 归组",
+        "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 request_id 归组",
         "status": "远端工作流：查询 workflow 任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
         "issue-preview": "问题验证：查看复现用例和失败摘要",

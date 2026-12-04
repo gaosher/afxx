@@ -43,6 +43,8 @@ def _view(c, entry, full=False, *, overview=False):
     tasks = {(row.get("receipt", {}).get("queue"), task["id"]): task
              for row in references for task in row.get("tasks", [])}
     attempts = {attempt["id"]: attempt for attempt in report.get("attempts", [])}
+    if report.get("afx_request_id"):
+        out["afx_request_id"] = report["afx_request_id"]
     out["counts"] = {
         "task_state": dict(Counter(task.get("state", "unknown") for task in tasks.values())),
         "execution_status": dict(Counter(attempt.get("status", "unknown") for attempt in attempts.values())),
@@ -78,7 +80,7 @@ def _view(c, entry, full=False, *, overview=False):
     evidence = report.get("evidence", {})
     files = [row for row in evidence.get("files", [])
              if row.get("category") in ("af_dump", "torch_debug")
-             or row.get("category", "").startswith("afx_dump_candidate_")]
+             or row.get("category", "").startswith(("afx_dump_candidate_", "afx_dump_batch_"))]
     referenced = sum(bool(row.get("associations")) for row in files)
     out["dump"] = {
         "state": "available" if referenced else "candidates" if files else "not_collected",

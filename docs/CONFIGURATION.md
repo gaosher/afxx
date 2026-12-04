@@ -168,9 +168,9 @@ MCP 默认读取同一固定配置；需要覆盖时，通过调用的 `config` 
 
 ## Fuzz replay 与定位证据
 
-AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数据库。有存活 client 时复用其 home 和队列，无 client 时由 AFX 独立执行；无需本机 seed 历史。默认上传本轮明确关联的 attempt；现有会话关闭上传时返回 UPLOAD_POLICY_CONFLICT，需先启用会话上传。
+AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。
 
-AFXX request_id/run 保存队列路径、task ID、attempt ID、结果摘要和日志，不复制共享数据库。结果通过 `afx results list <database> --attempt <id>` 精确读取；task→attempt 尚无公开查询接口，仅在适配层只读查询队列表。队列任务由 client 上传，AFXX 标记 upload.owner=client、state=delegated，不再执行整批补传；delegated 不等于服务端已确认。仅独立执行的 attempt 由 AFXX 通过临时数据库调用 `afx sync once`，结束即清理。
+AFXX request_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
 
 `--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
@@ -192,13 +192,13 @@ seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay
 
 成功结果的 auth.state 为 ready。凭据同步失败时返回 PLATFORM_CREDENTIAL_SYNC_FAILED 或 PLATFORM_CREDENTIAL_CONFLICT，并保留 job_id、environment_state=success；修正文件/权限后查询同一 init job 重试，不重新初始化 venv。续查使用本地 job 的冻结配置定位凭据文件，重复同步不会重写相同内容。不要把另一环境的配置用于恢复本任务。
 
-### Replay 一次性上传
+### Replay 结果与上传
 
-复跑默认上传；`--no-upload` 使用本轮独立数据库且不执行同步，不进入 client 队列。仍不接受 `upload` 配置节或 `--upload` 参数。已有配置中的 `upload` 节需删除。
+默认沿用 client 上传配置；`--no-upload` 明确禁止本批上传，并使用独立数据库。两种模式都由共享复测队列调度。不接受 `upload` 配置节或 `--upload` 参数。
 
-进入 client 队列的结果由 client 上传，AFXX 不重复补传；`delegated` 表示已委托 client，不代表服务端已确认。现有会话关闭上传时，复跑会报 `UPLOAD_POLICY_CONFLICT`。
+允许上传时由 client 同步，AFXX 不重复补传；`upload.state=delegated` 表示委托 client，不代表服务端已确认。client 配置禁止上传时，回执会明确记录 `upload.state=disabled`。
 
-独立执行时，AFXX 将本轮 attempt 写入临时数据库并调用 `afx sync once`，结束后清理临时数据库。凭据使用远端 `platform.client_token_file`，未指定时回退到 `platform.remote_token_file`。上传失败会使任务失败，复跑结果仍保留。
+AFXX 不创建独立执行调度器，也不调用 `afx sync once` 补传。独立结果库只改变数据保存位置，不改变调度路径。
 
 AFX 仅接受 `python_env.afx.version`（默认 `latest`），不再接受 wheel 路径、URL 或用户配置的 sha256。下载包的实际哈希仍自动记录在环境清单与 environment_lock 中，用于缓存校验和冻结恢复；冻结配置将 latest 展开为实际版本。
 

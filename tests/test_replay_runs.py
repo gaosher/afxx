@@ -163,14 +163,16 @@ def test_diagnostic_status_separates_outcome_and_process(cfg, monkeypatch, case_
     assert runs.status(cfg, 'repair', full=True)['result']['references'] == report['references']
 
 
+@pytest.mark.parametrize('category', ['afx_dump_candidate_0', 'afx_dump_batch_0'])
 @pytest.mark.parametrize('associated,expected', [(False, 'candidates'), (True, 'available')])
-def test_dump_summary_requires_explicit_association(cfg, monkeypatch, associated, expected):
+def test_dump_summary_requires_explicit_association(cfg, monkeypatch, associated, expected, category):
     monkeypatch.setattr(jobs, 'query_job', lambda *a: {
-        'state': 'success', 'result.json': {'evidence': {'files': [
-            {'category': 'afx_dump_candidate_0', 'associations': [{'attempt_id': 'a'}] if associated else []}
+        'state': 'success', 'result.json': {'afx_request_id': 'afx-batch', 'evidence': {'files': [
+            {'category': category, 'associations': [{'attempt_id': 'a'}] if associated else []}
         ]}}})
     result = runs._view(cfg, {'run': 1, 'execution': 'e', 'dry_run': False})
     assert result['dump']['state'] == expected
+    assert result['afx_request_id'] == 'afx-batch'
 
 
 def test_status_full_cli_and_removed_show(monkeypatch):

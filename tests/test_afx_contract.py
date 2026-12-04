@@ -229,17 +229,19 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
 
 
-@pytest.mark.parametrize("backend", [None, "af-legacy", "af-mlir"])
-def test_fuzz_replay_command_contract(afx, tmp_path, backend):
-    from autofusex.workloads.fuzz.cli import replay_parser
+@pytest.mark.parametrize("backends", [None, ["af-legacy"], ["af-mlir","af-legacy"]])
+def test_batch_replay_command_contract(afx, tmp_path, backends):
+    from autofusex.client.modern_cli import parser
     from afxx.afx.fuzz_replay import command
-    argv = command(sys.executable, "arbitrary-seed", dump=True, backend=backend)
-    args = replay_parser().parse_args(argv[5:])
-    assert args.seed == "arbitrary-seed" and args.save
-    assert args.scheduling == "staged" and args.backend == backend
-    assert args.database is None and args.dump
-    assert args.device is None
-    assert "--compile-threads" not in argv
+    argv = command(sys.executable, ["seed1", "seed2"], dump=True, backends=backends,
+                   database=tmp_path/'results.sqlite', no_upload=True)
+    args = parser().parse_args(argv[3:])
+    assert args.seeds == ["seed1", "seed2"]
+    assert args.backends == (backends or ['cpu','af-mlir'])
+    assert args.no_upload and args.dump and not args.wait
+    assert args.database == str(tmp_path/'results.sqlite')
+    waiting = parser().parse_args(['replay','--request-id','request','--wait','--timeout','60'])
+    assert waiting.request_id == 'request' and waiting.wait
 
 
 def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
@@ -298,38 +300,32 @@ def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["error"] == "PLATFORM_CLIENT_START_FAILED"
 
 
-@pytest.mark.parametrize('rejected', [False, True])
-def test_selected_upload_preserves_content_and_excludes_history(afx, tmp_path, platform_cfg, monkeypatch, rejected):
-    import sqlite3
+def test_batch_private_retest_receipt_contract(afx, tmp_path):
+    import json
+    from autofusex.client.daemon import Manager
+    from autofusex.client.modern_cli import _default_task
+    from autofusex.client.replay import submit, status
+    from autofusex.execution.scheduling.budgets import Budget, write_policy
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
-    from autofusex.execution.storage import ResultRepository
-    from afxx.afx import fuzz_replay
-    seed = SamplingConfig().seed(42)
-    repo = ResultRepository(tmp_path / 'shared.sqlite')
-    ids = [repo.save(dict(seed=str(seed), workload_id='a'*64, oracle_id='cpu/1', backend='af-mlir',
-                         status='ok', execution={'backend':'af-mlir', 'dump':True}, shape_results=[
-                         dict(shape_index=0, correctness='pass', performance='not_requested')])) for _ in range(2)]
-    selected = repo.detail(ids[0])
-    destinations = []
-    def sync(args):
-        database = Path(args[args.index('--results')+1]); destinations.append(database)
-        staged = ResultRepository(database)
-        assert [row['id'] for row in staged.list()['items']] == [ids[0]]
-        detail = staged.detail(ids[0])
-        assert detail['result_hash'] == selected['result_hash']
-        assert detail['created_at'] == selected['created_at']
-        with sqlite3.connect(args[args.index('--state')+1]) as db:
-            db.execute('CREATE TABLE rejected(attempt_id, reason)')
-            if rejected: db.execute('INSERT INTO rejected VALUES (?,?)',(ids[0],'rejected'))
-        return {'uploaded':1}
-    monkeypatch.setattr(fuzz_replay,'public',sync)
-    if rejected:
-        with pytest.raises(workflow_common.WorkflowError, match='did not accept'):
-            fuzz_replay.upload_results(platform_cfg,[selected])
-    else:
-        assert fuzz_replay.upload_results(platform_cfg,[selected])['attempt_ids']==[ids[0]]
-    assert not destinations[0].exists()
-    assert len(repo.list()['items'])==2
+    from afxx.afx.fuzz_replay import validate_receipt
+    manager = Manager(tmp_path)
+    try:
+        (tmp_path/'task.json').write_text(json.dumps(_default_task()))
+        (tmp_path/'client.json').write_text(json.dumps({'mode':'local'}))
+        (tmp_path/'retest/shared').mkdir(parents=True)
+        write_policy(TaskLedger(tmp_path/'retest/shared/tasks.sqlite'), Budget(cpu_workers=1,compile_threads=1))
+        seeds = [str(SamplingConfig().seed(i)) for i in (3,4)]
+        receipt = submit(manager.store,seeds,backends=['cpu'],database=str(tmp_path/'private/results.sqlite'),
+                         no_upload=True,dump=True)
+        validate_receipt(receipt,[(s,'cpu') for s in seeds])
+        assert receipt['queue']==str(tmp_path/'retest/shared/tasks.sqlite')
+        assert receipt['database']==str(tmp_path/'private/results.sqlite') and receipt['no_upload']
+        assert len(receipt['debug_directories'])==1
+        assert status(tmp_path,receipt['request_id'])==receipt
+        assert manager.processes == {}
+    finally:
+        manager.pool.shutdown()
 
 
 def test_busy_daemon_error_contract(afx, tmp_path, monkeypatch):

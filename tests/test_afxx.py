@@ -430,12 +430,12 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
     monkeypatch.setattr(workflow_common, "run", run)
     if failure:
         with pytest.raises((ValueError, OSError)):
-            workflow_execution.replay(cfg, job, {})
+            workflow_execution.replay(cfg, job, {"seeds": ["123"]})
     else:
-        workflow_execution.replay(cfg, job, {})
+        workflow_execution.replay(cfg, job, {"seeds": ["123"]})
     report = workflow_common.read(job / "result.json")
     assert report["state"] == ("failed" if failure else "success")
-    assert report["execution_mode"] == "fuzz_replay"
+    assert report["execution_mode"] == "client_replay"
     assert "runtime" not in report  # submitting interpreter is not the execution identity
     assert "evidence" in report
 
@@ -446,7 +446,7 @@ def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
         raise RuntimeError("actual environment capture reached")
     monkeypatch.setattr(workflow_execution, "record_environment", capture)
     with pytest.raises(RuntimeError, match="actual environment capture reached"):
-        workflow_execution.replay(cfg, tmp_path, {"request_id": "repair", "run": 1})
+        workflow_execution.replay(cfg, tmp_path, {"request_id": "repair", "run": 1, "seeds": ["123"]})
 
 
 def test_dependency_report_collects_import_failures_and_prefix(cfg, monkeypatch):

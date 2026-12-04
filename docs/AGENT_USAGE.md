@@ -67,17 +67,17 @@ afxx status --request-id <job-id>
 
 提交前生成并保存 request-id，允许 1–128 位字母、数字、下划线、点或连字符。init/update/deploy/replay/check 支持此参数。省略时自动生成，但若整个响应丢失，将无法从响应取回该值。
 
-任务状态包括 prepared、queued、running、success、failed、unknown。prepared 为 dry-run 本地产物。非 replay 终态的 status 返回概要；replay 终态自动下载全量证据，单个执行使用 status --attempt --fields。等待任务使用 status --wait --since，避免重复概要进入上下文；阶段变化或到达终态时汇报。unknown 时检查进程和日志。
+任务状态包括 prepared、queued、running、success、failed、unknown。prepared 为 dry-run 本地产物。非 replay 终态的 status 返回概要；replay 终态下载报告和日志，dump 按需通过 evidence list/read 读取。等待任务使用 status --wait --since，避免重复概要进入上下文；阶段变化或到达终态时汇报。unknown 时检查进程和日志。
 
 init/update 默认跟随远端日志，Ctrl+C 停止本地查看，任务仍可通过 status 查询。
 
 ## Replay 分组
 
-AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数据库。有存活 client 时复用其 home 和队列，无 client 时由 AFX 独立执行；无需本机 seed 历史。默认上传本轮明确关联的 attempt；现有会话关闭上传时返回 UPLOAD_POLICY_CONFLICT，需先启用会话上传。
+AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。使用 AFX 回执的 debug_directories 和 manifest.json，按 seed/task/attempt/backend 精确关联证据；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
-`replay --request-id repair-F152 --seed <seed>` 每次通过 afx fuzz replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/status --request-id repair-F152`；status 默认最近一次，可指定 `--run 1`。MCP 的 afxx_replay(action="submit") 每次提交，直接返回 request_id/run；查询使用 action="list|status"，status 可指定 run/full，不查询 operation_status。deploy 同样使用 afxx_deploy(action="list|status")。
+`replay --request-id repair-F152 --seed <seed>` 每次通过 afx replay 提交，自动递增 run。无部署引用或 `--new-run`。查询使用 `replay list/status --request-id repair-F152`；status 默认最近一次，可指定 `--run 1`。MCP 的 afxx_replay(action="submit") 每次提交，直接返回 request_id/run；查询使用 action="list|status"，status 可指定 run/full，不查询 operation_status。deploy 同样使用 afxx_deploy(action="list|status")。
 
 每次执行冻结提交配置并从本次 attempt 保存执行环境；组索引保存在 local.state_dir/replay-groups/。提交中断后用 list/status 确认远端状态，重新 replay 会创建新 run。对比区分变化、缺失、新增和无法对齐，不将未执行判为通过。
 
