@@ -749,7 +749,7 @@ def submit_environment(c, request, dry_run):
                 continue
             if not dry_run:
                 code = "import json,sys; from pathlib import Path; print(json.dumps({'state':'success' if Path(sys.argv[1]).exists() else 'not_found'}))"
-                base = c['remote']['workspace'] if request['command'] == 'update' else c['remote']['state_dir']
+                base = workflow_common.remote_workspace(c) if request['command'] == 'update' else c['remote']['state_dir']
                 existing = remote(c, ['python3', '-c', code, str(Path(base) / relative)])
                 if existing['state'] != 'not_found':
                     continue

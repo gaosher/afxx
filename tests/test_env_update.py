@@ -521,3 +521,33 @@ def test_update_preserves_custom_torch_index(env_cfg, tmp_path):
     env_cfg['python_env']['torch_index_url'] = 'https://download.pytorch.org/whl/cpu'
     result = env.update_config(env_cfg, before, {'torch_npu': 'latest'})
     assert result['python_env']['torch_index_url'] == env_cfg['python_env']['torch_index_url']
+
+
+@pytest.mark.parametrize('dry_run', [True, False])
+@pytest.mark.parametrize('explicit_root', [True, False])
+def test_update_uses_normalized_workspace_and_freezes_paths(cfg, tmp_path, monkeypatch, dry_run, explicit_root):
+    from pathlib import Path
+    from afxx import config, jobs
+    raw = dict(cfg)
+    if explicit_root:
+        raw['afxx_root'] = str(tmp_path/'afxx-root')
+    normalized = config.validate_config(config.normalize_config(raw))
+    assert config.normalize_config(normalized) == normalized
+    root = Path(raw['afxx_root']) if explicit_root else Path(normalized['remote']['state_dir']).parent
+    probes = []
+    monkeypatch.setattr(jobs, 'remote', lambda c, args: probes.append(args[-1]) or {'state':'not_found'})
+    submit = jobs.submit
+    monkeypatch.setattr(jobs, 'submit', lambda c, request, key, dry: submit(c, request, key, True))
+    result = jobs.submit_environment(normalized, {'command':'update', 'updates':{'triton_ascend':'latest'}}, dry_run)
+    relative = common.grouped_path({'command':'update'}, result['request_id'])
+    assert result['remote'] == str(root/relative)
+    assert probes == ([] if dry_run else [result['remote']])
+    frozen = config.frozen_config(normalized, result['request_id'])
+    assert common.remote_job(frozen, result['request_id']) == root/relative
+    if not explicit_root:
+        assert 'workspace' not in frozen['remote']
+
+
+def test_legacy_workspace_can_be_tmp():
+    from pathlib import Path
+    assert common.remote_workspace({'remote':{'state_dir':'/tmp/state'}}) == Path('/tmp')

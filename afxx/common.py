@@ -44,6 +44,15 @@ def grouped_path(request, execution):
     return f"{group}/{kind}/run-{run}"
 
 
+def remote_workspace(c):
+    """Preserve the explicit root; old frozen configs only retain state_dir."""
+    value = c['remote'].get('workspace', str(Path(c['remote']['state_dir']).parent))
+    require_code(isinstance(value, str) and value.startswith('/') and '\x00' not in value
+                 and '..' not in Path(value).parts and len(Path(value).parts) > 1,
+                 'INVALID_ARGUMENT', 'invalid remote workspace')
+    return Path(value)
+
+
 def task_directory(c, execution, location):
     validate_job_id(execution)
     record = Path(c["local"]["state_dir"]) / "requests" / (digest(execution) + ".json")
@@ -58,7 +67,8 @@ def task_directory(c, execution, location):
                  "INVALID_ARGUMENT", "invalid task path")
     base = saved.get("remote_base", "state_dir") if location == "remote" else "state_dir"
     require_code(base in ("state_dir", "workspace"), "INVALID_ARGUMENT", "invalid task base")
-    return Path(c[location][base]) / relative
+    root = remote_workspace(c) if base == "workspace" else Path(c[location][base])
+    return root / relative
 
 
 def local_job(c, execution):

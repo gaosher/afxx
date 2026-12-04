@@ -250,7 +250,8 @@ def normalize_config(raw):
         if c["python_env"]["python_dir"] is None:
             c["python_env"]["python_dir"] = str(Path(c["runtime"]["venv_dir"]).parent / "python")
     c.pop("afxx_root")
-    c["remote"].pop("workspace")
+    if c["remote"]["workspace"] is None:
+        c["remote"].pop("workspace")
 
     if "platform" in c:
         p = c["platform"]
@@ -396,9 +397,11 @@ def validate_config(c):
         platform_settings(c)
     for section, keys in FIELDS.items():
         workflow_common.require(
-            isinstance(c[section], dict) and set(c[section]) == keys,
+            isinstance(c[section], dict)
+            and set(c[section]) - ({"workspace"} if section == "remote" else set()) == keys,
             "invalid fields: " + section,
         )
+    workflow_common.remote_workspace(c)
     workflow_common.require(type(c["build"]["enable_mlir"]) is bool, "build.enable_mlir must be boolean")
     jobs = c["build"]["jobs"]
     workflow_common.require(jobs is None or (type(jobs) is int and jobs > 0),
