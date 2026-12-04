@@ -230,7 +230,7 @@ def normalize_config(raw):
                 "sha256": None,
             },
             "afx": {"version": "latest"},
-            "triton_ascend": None,
+            "triton_ascend": None if raw["python_env"].get("triton_ascend", {}) is None else {"version": "latest"},
         }
     if "cann" in raw:
         defaults["cann"] = {
@@ -592,6 +592,7 @@ def write_template(source, output, *, environment=None, afxx_root=None,
                 return value
             mirrors[key] = _prompt(label, package_source("uv_download_mirror") if key == "uv_download_mirror" else "", validate) or None
     overrides = {}
+    install_triton = True
     if interactive:
         def matching(pattern, message):
             def validate(value):
@@ -612,7 +613,8 @@ def write_template(source, output, *, environment=None, afxx_root=None,
         overrides["python_env.torch_npu.date"] = _prompt("Torch NPU Daily 日期", "latest", date)
         version = matching(r"latest|[0-9][A-Za-z0-9.!+_-]*", "请输入 latest 或具体版本")
         overrides["python_env.afx.version"] = _prompt("AFX 版本", "latest", version)
-        if _prompt("是否安装 Triton Ascend？(y/n)", "n", _yes_no):
+        install_triton = _prompt("是否安装 Triton Ascend？(y/n)", "y", _yes_no)
+        if install_triton:
             overrides["python_env.triton_ascend.version"] = _prompt("Triton Ascend 版本", "latest", version)
         overrides["cann.install_root"] = _prompt("CANN 安装根目录", str(Path(afxx_root) / "Ascend"), _remote_path)
         overrides["cann.date"] = _prompt("CANN 发布日期", "latest", date)
@@ -647,8 +649,8 @@ def write_template(source, output, *, environment=None, afxx_root=None,
     for key, value in mirrors.items():
         if value is not None:
             text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
-    if "python_env.triton_ascend.version" in overrides:
-        text = text.replace("  # triton_ascend:\n  #   version: latest", "  triton_ascend:\n    version: latest")
+    if not install_triton:
+        text = text.replace("  triton_ascend:\n    version: latest", "  triton_ascend: null")
     # Replace values by YAML key path, preserving the annotated template.
     parents = []
     lines = []

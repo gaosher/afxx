@@ -17,7 +17,7 @@ class Terminal(io.StringIO):
 @pytest.mark.parametrize('mlir', [True, False])
 def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir):
     output = tmp_path / 'config.yaml'
-    answers = f'{tmp_path}\nDevEnv_test\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n') + 'n\n' + '\n' * 10 + 'n\n'
+    answers = f'{tmp_path}\nDevEnv_test\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n') + 'n\n' + '\n' * 11 + 'n\n'
     monkeypatch.setattr(sys, 'stdin', Terminal(answers))
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--output', str(output)])
     assert cli.cli() == 0
@@ -27,6 +27,7 @@ def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir
     loaded = config.config(output)
     assert loaded['build']['enable_mlir'] is mlir
     assert loaded['connection']['environment'] == 'DevEnv_test'
+    assert loaded['python_env']['triton_ascend'] == {'version': 'latest'}
     if not mlir:
         assert 'llvm_build_dir' not in yaml.safe_load(output.read_text())['build']
         assert loaded['build']['llvm_build_dir'] is None
@@ -34,7 +35,7 @@ def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir
 
 def test_interactive_retries_invalid_input_and_eof_leaves_no_file(tmp_path, monkeypatch):
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('bad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\nn\n' + '\n' * 10))
+    monkeypatch.setattr(sys, 'stdin', Terminal('bad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\nn\n' + '\n' * 11))
     result = config.write_template(tmp_path, output, interactive=True)
     assert result['ready']
     monkeypatch.setattr(sys, 'stdin', Terminal(''))
@@ -52,6 +53,7 @@ def test_noninteractive_complete_config_does_not_prompt(tmp_path, monkeypatch, c
     assert cli.cli() == 0
     assert json.loads(capsys.readouterr().out)['data']['ready']
     assert not config.config(output)['build']['enable_mlir']
+    assert config.config(output)['python_env']['triton_ascend'] == {'version': 'latest'}
 
 
 def test_existing_config_checked_before_prompt_and_no_mlir_conflict(tmp_path, monkeypatch):
@@ -79,7 +81,7 @@ def test_disabled_mlir_clears_inherited_toolchain(cfg, monkeypatch):
 
 def test_mirror_prompt_accepts_custom_and_default(tmp_path, monkeypatch):
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('y\nhttps://mirror.example/pypi\n\n' + '\n' * 10))
+    monkeypatch.setattr(sys, 'stdin', Terminal('y\nhttps://mirror.example/pypi\n\n' + '\n' * 11))
     config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/work',
                           mlir=False, interactive=True)
     settings = config.config(output)['python_env']
@@ -89,7 +91,7 @@ def test_mirror_prompt_accepts_custom_and_default(tmp_path, monkeypatch):
 
 def test_config_init_offers_login_by_default(tmp_path, monkeypatch, capsys):
     from afxx import credentials
-    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 11))
+    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 12))
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
         '--environment', 'test', '--afxx-root', '/mnt/work', '--no-mlir',
         '--output', str(tmp_path / 'config.yaml')])
@@ -145,7 +147,7 @@ def test_root_legacy_compatibility_and_conflict(tmp_path):
 
 def test_displayed_defaults_and_saved_cann_path(tmp_path, monkeypatch, capsys):
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('y\n' + '\n' * 12))
+    monkeypatch.setattr(sys, 'stdin', Terminal('y\n' + '\n' * 13))
     config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/custom', mlir=False, interactive=True)
     text = capsys.readouterr().err
     assert 'uv wheel 镜像根地址（默认华为云） [https://repo.huaweicloud.com/repository/pypi]' in text
@@ -156,7 +158,7 @@ def test_displayed_defaults_and_saved_cann_path(tmp_path, monkeypatch, capsys):
 def test_config_token_failure_preserves_config_and_retry(tmp_path, monkeypatch, capsys):
     from afxx import credentials
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 11))
+    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 12))
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
         '--environment', 'test', '--afxx-root', '/mnt/work', '--no-mlir', '--output', str(output)])
     def fail(*args, **kwargs):
@@ -168,3 +170,13 @@ def test_config_token_failure_preserves_config_and_retry(tmp_path, monkeypatch, 
     assert result['data']['config'] == str(output)
     assert 'platform login --sync --config' in result['data']['auth']['retry_command']
     assert '配置文件已保存' in result['error']['message']
+
+
+def test_interactive_can_disable_triton_ascend(tmp_path, monkeypatch):
+    output = tmp_path / 'config.yaml'
+    answers = ['n', '', '', '', '', 'n', '', '', '', '', '']
+    monkeypatch.setattr(sys, 'stdin', Terminal('\n'.join(answers) + '\n'))
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/work',
+                          mlir=False, interactive=True)
+    assert yaml.safe_load(output.read_text())['python_env']['triton_ascend'] is None
+    assert config.config(output)['python_env']['triton_ascend'] is None
