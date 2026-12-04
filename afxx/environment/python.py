@@ -207,20 +207,22 @@ def clean_env():
     return env
 
 
-def ordinary_indexes(c):
+def ordinary_indexes(c, *, fallback=False):
     primary = c['python_env'].get('index_url') or workflow_config.package_source('python_index')
-    fallback = workflow_config.package_source('python_fallback_index')
-    indexes = []
-    if primary.rstrip('/') != fallback.rstrip('/'):
-        indexes.append({'name': 'primary', 'url': primary})
-    return indexes + [{'name': 'pypi', 'url': fallback, 'default': True}]
+    official = workflow_config.package_source('python_fallback_index')
+    if primary.rstrip('/') == official.rstrip('/'):
+        return [{'name': 'pypi', 'url': official, 'default': True}]
+    if fallback:
+        return [{'name': 'primary', 'url': primary},
+                {'name': 'pypi', 'url': official, 'default': True}]
+    return [{'name': 'primary', 'url': primary, 'default': True}]
 
 
-def uv_env(c):
+def uv_env(c, *, fallback=False):
     env = clean_env()
     env["UV_CACHE_DIR"] = str(Path(c["python_env"]["state_dir"]) / "uv-cache")
     env["UV_PYTHON_DOWNLOADS"] = "never"
-    indexes = ordinary_indexes(c)
+    indexes = ordinary_indexes(c, fallback=fallback)
     env['UV_DEFAULT_INDEX'] = indexes[-1]['url']
     if len(indexes) > 1:
         env['UV_INDEX'] = indexes[0]['url']
@@ -238,16 +240,43 @@ def uv(c, args, job):
         # Named project indexes must remain authoritative for dedicated packages.
         env.pop('UV_INDEX', None)
         env.pop('UV_DEFAULT_INDEX', None)
-    with (job / "uv.log").open("a") as log:
-        return workflow_common.run(
-            [c["python_env"]["uv_bin"],
-             *(["--config-file", str(job / "uv.toml")]
-               if configured
-               else ["--no-config"]), *args],
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
+    config_path = job / "uv.toml"
+    log_path = job / "uv.log"
+
+    def run():
+        with log_path.open("a") as log:
+            return workflow_common.run(
+                [c["python_env"]["uv_bin"],
+                 *(["--config-file", str(config_path)] if configured else ["--no-config"]), *args],
+                env=env, stdout=log, stderr=subprocess.STDOUT,
+            )
+
+    offset = log_path.stat().st_size if log_path.exists() else 0
+    try:
+        return run()
+    except subprocess.CalledProcessError:
+        with log_path.open("rb") as log:
+            log.seek(offset)
+            diagnostic = log.read().decode(errors="replace")
+        missing = re.search(
+            r"there (?:is|are) no (?:version|versions)|was not found in the package registry",
+            diagnostic, re.IGNORECASE,
         )
+        if (args[:2] != ["pip", "compile"] or "No solution found" not in diagnostic
+                or not missing or len(ordinary_indexes(c, fallback=True)) == 1):
+            raise
+    print("[python] 主源缺少所需包或版本，启用 PyPI 备用源重试依赖解析；详情见 "
+          + str(log_path), flush=True)
+    if configured:
+        indexes = tomllib.loads(config_path.read_text())["index"]
+        indexes = ordinary_indexes(c, fallback=True) + [i for i in indexes if i.get("explicit")]
+        config_path = job / "uv-fallback.toml"
+        config_path.write_text('index-strategy = "unsafe-first-match"\n' + ''.join(
+            '\n[[index]]\n' + ''.join(k + ' = ' + json.dumps(v) + '\n' for k, v in i.items())
+            for i in indexes))
+    else:
+        env = uv_env(c, fallback=True)
+    return run()
 
 
 def packages(c):

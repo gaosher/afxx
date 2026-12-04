@@ -281,4 +281,4 @@ python_env:
 
 CANN 准备耗时细分为 `cann_hardware_detect`（硬件/OPS 探测）、`cann_release_select`（版本及包选择）、`cann_download_<组件>`（下载）、`cann_check_<组件>`（哈希与安装包自校验），组件为 toolkit、ops、nnal；未执行的组件不显示。
 
-普通 Python 包以 `python_env.index_url` 为首选源（默认华为镜像），固定使用 PyPI 官方源作为备用；首选源没有满足约束的版本时再查备用源，不跨源追求最新版本。uv 使用 `unsafe-first-match` 实现版本级回退；Torch 和 Triton Ascend 依赖的显式专用源绑定保持不变。精确版本约束不放宽，最终下载地址及哈希仍由 uv 写入锁文件。此策略不保证绕过网络错误，也不能恢复所有源都已不可获取的版本。
+普通 Python 包以 `python_env.index_url` 为首选源（默认华为镜像），第一轮仅访问主源；只有 uv 明确报告包不存在或所需版本不可用时，才加入 PyPI 官方源重试一次，并在主日志说明回退原因。网络错误、认证错误及其他依赖冲突直接报错，不触发回退。重试使用 `unsafe-first-match`，仍优先选择主源的兼容版本；Torch 和 Triton Ascend 依赖的显式专用源绑定保持不变。精确版本约束不放宽，最终下载地址及哈希仍由 uv 写入锁文件。此策略不保证绕过网络错误，也不能恢复所有源都已不可获取的版本。

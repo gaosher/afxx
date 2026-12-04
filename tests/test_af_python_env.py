@@ -644,8 +644,8 @@ def test_uv_receives_configured_default_index(env_cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow_common, 'run', lambda args, **kwargs: calls.append((args, kwargs)))
     e.uv(env_cfg, ['pip', 'compile', 'pyproject.toml'], tmp_path)
     assert '--no-config' in calls[0][0]
-    assert calls[0][1]['env']['UV_INDEX'] == 'https://mirror.example/simple'
-    assert calls[0][1]['env']['UV_DEFAULT_INDEX'] == 'https://pypi.org/simple'
+    assert 'UV_INDEX' not in calls[0][1]['env']
+    assert calls[0][1]['env']['UV_DEFAULT_INDEX'] == 'https://mirror.example/simple'
     assert calls[0][1]['env']['UV_INDEX_STRATEGY'] == 'unsafe-first-match'
 
 
