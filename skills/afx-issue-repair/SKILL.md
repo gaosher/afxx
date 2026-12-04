@@ -15,14 +15,14 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 - AFXX 在本地调用，NPU 作为执行资源。使用已配置的 `afxx`，或对应的结构化 MCP 工具；只有缺少对应工具时才用 `afxx_run`，不熟悉参数先查 `afxx_help`；不要重写同步、编包、安装或客户端复测循环。
 - 需要核对平台接口参数、响应字段或未封装能力时，读取 [平台 API 参考](references/platform-api.md)，按需查询最新 OpenAPI；常规修复仍优先使用 AFXX CLI/MCP。
 - 开始时查 `afxx help` 及本次需要的子命令帮助，以已安装版本为准。环境命令可能分组为 `env init/update/check`；所有命令默认读取 `~/.config/afxx/config.yaml`，用户指定配置时使用该路径；不能因复现需要就擅自替换既有环境。
-- 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、workflow_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。示例使用默认配置。worktree 只通过 deploy 的 `--source` 选择源码，不复制配置；用户指定非默认环境配置时，CLI 追加 `--config <绝对路径>`，MCP 传 `config`。
+- 启动时将选定配置展开为绝对路径，展示配置路径、connection.environment、afxx_root、local.source_dir 和平台地址（不输出 token）。默认配置不存在时提示 `afxx config init --source <源码目录>` 或请求已有配置路径，不搜索环境变量或当前目录。示例使用默认配置。worktree 只通过 deploy 的 `--source` 选择源码，不复制配置；用户指定非默认环境配置时，CLI 追加 `--config <绝对路径>`，MCP 传 `config`。
 - 从配置定位 `local.source_dir`，在目标源码仓库读取 AGENTS.md，遵循其开发、测试、构建和提交要求。先记录原有修改，不覆盖或提交用户无关改动。
 ### 授权与凭据
 
 - 用户要求执行完整修复流程时，按授权范围领取、部署、verify 和本地 commit；已有授权不重复询问。只做诊断或讨论时不发起这些写操作。不自动 push、合并或关闭 issue。
 - 开始修复时说明本次配置的平台地址和数据范围：定位复跑使用 --no-upload，不上传执行结果及相关诊断；后续 verify 才提交平台验证；dump 在远端采集、按需读取，不自动上传整个 dump 目录。
 - 用户已明确授权同一平台及数据范围后，后续修复轮次沿用授权，不重复询问；目标平台或数据范围扩大时重新核对。重试前先核对是否已提交，避免重复复跑。
-- 远端 verify 使用 `platform.remote_token_file`，AFX client 使用 `platform.client_token_file`。配置 platform 后，env init 会复用或隐藏输入本地 token，并在环境成功后同步；异步 init 用 status/wait 完成同步。修复时复用已有凭据，遇到缺失或鉴权错误报告具体字段；不要为领取问题重建环境或重新签发 token。
+- 远端 verify 使用 `platform.remote_token_file`，AFX client 使用 `platform.client_token_file`。`config init` 提供 token 后校验并同步到 NPU；`afxx platform login` 可单独准备本地 token；env init 不询问 token，仅在环境成功后同步已有凭据。已有环境可用 `afxx platform login --sync` 同步；异步 init 用 status/wait 完成同步。修复时复用已有凭据，遇到缺失或鉴权错误报告具体字段；不要为领取问题重建环境或重新签发 token。
 ### 客户端与任务记录
 
 - 每个目标 NPU 环境只维护一个 AFX client，跨 issue、worktree 和部署轮次复用同一 client home 与身份。不要为单个问题初始化新 client、生成新 source_id 或另起旧版客户端；发现重复身份时先核对已有进程和平台记录，不自动删除平台记录。
@@ -32,7 +32,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 - 使用 MCP 时优先调用结构化工具。deploy、client start/stop/restart 和 verify submit 等长操作先选定工具级 request_id，提交后用 afxx_operation_status 查询返回的回执 ID（deploy/verify 自动分配，区别于修复分组）；data.state=completed 只表示 CLI 调用结束；必须检查 data.result.ok/error 和 data.result.data.state/passed，后者才是远端或业务状态。从 data.result.data 取得 request_id/run 或 issue_id/round_no 继续追踪；具体诊断转到对应任务或执行查询。MCP 断开后继续查询原 request_id；unknown 时先核对远端，不换键盲目重试。restart 的调用记录成功后才进入 verify，不因收到 pending 回执就继续。
 - 部署断线后先查询 deploy list/status，不盲目重复提交；源码/配置改变后继续使用同一修复 request-id，每次 deploy 自动新增 run。同组、同租约、同包的 verify 重试取回原回执，包变化后生成新验证。
 
-首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务用 verify tasks，操作回执只用于获取状态、错误及后续查询标识。
+首次查询使用默认摘要。仅在具体诊断问题无法由摘要回答时，按 available_sections 读取对应 section 并分页；只有需要核对跨 section 信息且分项读取不足时才使用 --full/full=True。不得为确认进度、计数或操作成功使用 full。逐条平台任务读取 verify status 返回的 verification.tasks / regression.tasks，操作回执只用于获取状态、错误及后续查询标识。
 
 ## 1. 领取 issue
 
@@ -40,7 +40,6 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 afxx doctor
 afxx client status
 afxx issue claim --issue-id <issue-id> --request-id <本次领取请求ID>
-# 指定问题时增加 --issue-id F152
 ```
 
 保存实际返回的 issue_id，不固定使用示例编号。data=null 表示暂无任务，正常结束并报告，不循环刷 claim。继续已有任务时先读取其领取记录和租约，不重复领取。
@@ -49,7 +48,7 @@ afxx issue claim --issue-id <issue-id> --request-id <本次领取请求ID>
 afxx issue preview --issue-id <issue-id>
 ```
 
-读取复现信息、失败摘要和 related_knowledge。preview 是受影响用例，不等于平台回归候选集。不另安排定时续租；恢复搁置任务或遇到租约错误时核对所有权和到期时间，必要时执行 `issue renew`。租约失效或被接管后停止写操作。
+读取复现信息、失败摘要和 related_knowledge。不另安排定时续租；恢复搁置任务或遇到租约错误时核对所有权和到期时间，必要时执行 `issue renew`。租约失效或被接管后停止写操作。
 
 ## 2. 复现并收集定位信息
 
@@ -192,7 +191,7 @@ afxx verify wait --issue-id <issue-id> --round-no <verify-round-no>
 - state=invalid：优先排查包身份、结果缺失和执行环境，不等同于代码缺陷。
 - verification.outcome=passed：转第 6 步；不能提前 commit 为已验证修复。
 
-失败任务优先使用 `verify tasks` 返回的非空 exec_uuid 查询 execution；历史环境对比使用 `case history` 各记录自身的 env，不按 seed 猜测本轮执行。失败任务查询、环境阻塞和客户端身份处理按 [平台定位参考](references/platform-evidence.md)。尤其第二轮 deploy 后可能遇到存活客户端的旧 AF 身份：先调用 `client status`，在已有客户端协调授权范围内使用 `client stop/restart`，不绕过检查或误报循环成功。
+验证失败后，已有本轮失败任务的非空 `exec_uuid` 就直接查询 execution；等待结果只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <verify-round-no>`，从 `verification.tasks` 或 `regression.tasks` 中读取失败任务的 `exec_uuid`，在已返回的任务中筛选 `result=fail` 且 `exec_uuid` 非空的项，无需额外查询或从 history 寻找 UUID。历史环境对比使用 `case history` 各记录自身的 env，不按 seed 猜测本轮执行。失败任务查询、环境阻塞和客户端身份处理按 [平台定位参考](references/platform-evidence.md)。尤其第二轮 deploy 后可能遇到存活客户端的旧 AF 身份：先调用 `client status`，在已有客户端协调授权范围内使用 `client stop/restart`，不绕过检查或误报循环成功。
 
 deploy 默认协调 client；`--ignore-client` 跳过启停但不绕过库占用检查。协调失败必须先处理，不用该参数绕过恢复检查。
 
