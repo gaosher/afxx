@@ -32,7 +32,8 @@ def test_round_summary_counts_all_tasks_without_mutating_internal_result():
     assert result['verification']['task_count'] == 2137
     assert result['verification']['task_counts']['fail_stage'] == {'compile':2137}
     assert result['regression']['task_counts']['result'] == {'unknown':1}
-    assert 'tasks' not in result['verification'] and len(json.dumps(result)) < 1500
+    assert len(result['verification']['tasks']) == 2137
+    assert all('detail' not in task and task['exec_uuid'] is None for task in result['verification']['tasks'])
     assert len(v.issue_status(raw, full=True)['verification']['tasks']) == 2137
     assert len(raw['verification']['tasks']) == 2137
 
@@ -50,11 +51,12 @@ def test_execution_cli_full_option(platform_cfg, monkeypatch, capsys, full):
 @pytest.mark.parametrize('full', [False, True])
 def test_issue_status_cli_full_option(platform_cfg, monkeypatch, capsys, full):
     monkeypatch.setattr(config,'config',lambda *args:platform_cfg)
-    monkeypatch.setattr(platform,'poll',lambda *a,**kw:dict(verification={'tasks':[{'result':'pass'}]},regression=None))
+    monkeypatch.setattr(platform,'poll',lambda *a,**kw:dict(verification={'tasks':[{'result':'pass', 'exec_uuid':'exec-0001', 'detail':'diagnostic'}]},regression=None))
     monkeypatch.setattr(sys,'argv',['afxx','verify','status','--issue-id','F001','--round-no','1','--include-tasks']+(['--full'] if full else []))
     assert cli.cli()==0
     data=json.loads(capsys.readouterr().out)['data']['verification']
-    assert ('tasks' in data) == full
+    assert data['tasks'][0]['exec_uuid'] == 'exec-0001'
+    assert ('detail' in data['tasks'][0]) == full
 
 
 def test_operation_summary_keeps_outcome_and_query_identity(tmp_path, monkeypatch):
@@ -192,7 +194,7 @@ def test_issue_status_non_pass_seeds_are_complete_and_deduplicated():
     assert result['verification']['non_pass_seeds'] == ['A', 'B', 'C', 'D']
     assert result['verification']['task_count'] == 8
     assert result['verification']['task_counts']['result']['fail'] == 1
-    assert 'tasks' not in result['verification']
+    assert len(result['verification']['tasks']) == len(tasks)
 
 
 def test_issue_status_fetches_tasks_by_default(platform_cfg, monkeypatch, capsys):
@@ -204,3 +206,22 @@ def test_issue_status_fetches_tasks_by_default(platform_cfg, monkeypatch, capsys
     monkeypatch.setattr(sys, 'argv', ['afxx', 'verify', 'status', '--issue-id', 'F001', '--round-no', '1'])
     assert cli.cli() == 0
     assert json.loads(capsys.readouterr().out)['data']['verification']['non_pass_seeds'] == ['S']
+
+
+def test_verify_summary_keeps_execution_identity_in_both_rounds():
+    tasks = [
+        dict(task_id=1, case_key='A', backend='af-mlir', npu_arch='arch', status='done', result='fail',
+             exec_uuid='exec-0001', detail='large diagnostic', attempts=[{'log': 'large'}]),
+        dict(task_id=2, case_key='A', backend='af-legacy', status='pending', result=None, exec_uuid=None),
+        dict(task_id=3, case_key='B', status='done', result='pass', exec_uuid='exec-0002'),
+    ]
+    raw = dict(verification=dict(round_no=1, tasks=tasks), regression=dict(round_no=2, tasks=tasks[:1]))
+    before = copy.deepcopy(raw)
+    result = v.issue_status(raw)
+    for name in ('verification', 'regression'):
+        assert result[name]['round_no'] == raw[name]['round_no']
+        assert [(t['task_id'], t['exec_uuid'], t['result']) for t in result[name]['tasks']] == [
+            (t['task_id'], t['exec_uuid'], t['result']) for t in raw[name]['tasks']]
+        assert all('detail' not in t and 'attempts' not in t for t in result[name]['tasks'])
+    assert raw == before
+    assert v.issue_status(raw, full=True) == before

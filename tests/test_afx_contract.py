@@ -193,7 +193,7 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
     assert pending["terminal"] is False and pending["verification"]["kind"] == "verify"
 
     assert cli("issue detail")["issue_id"] == number
-    tasks = cli("verify tasks", "--round-no", "1")
+    tasks = cli("verify status", "--round-no", "1")["verification"]
     assert len(tasks["tasks"]) == 1 and tasks["tasks"][0]["case_key"] == "E" + "0" * 25 + "1"
     monkeypatch.setattr(sys, "argv", ["afxx", "case", "execution", "--exec-uuid", "exec-0001"])
     execution = afxx.cli.main()
@@ -403,6 +403,7 @@ def test_replace_local_public_cli_preserves_client_state(afx, tmp_path):
     assert selected['revision']
     assert store.get('execution_facts') is None
     assert {key: store.get(key) for key in retained} == retained
+
 
 def test_real_afx_dump_manifest_is_readable(afx, tmp_path):
     import json

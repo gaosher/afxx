@@ -80,9 +80,10 @@ def submit(command, arguments, config, request_id):
     with (base/'.lock').open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
         if request_id is None:
+            from afxx.common import timestamp_id
             prefix = 'ENV-' + command.split()[1].upper() + '-'
             while True:
-                request_id = prefix + uuid.uuid4().hex[:12]
+                request_id = prefix + timestamp_id()
                 identity = hashlib.sha256(request_id.encode()).hexdigest()
                 directory = base / identity
                 if not directory.exists():

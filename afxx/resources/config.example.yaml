@@ -3,7 +3,7 @@ local:
   source_dir: null  # 本地 graph-autofusion 源码仓库绝对路径，不再按脚本位置推导
 connection:
   environment: "DevEnv_**"  # npussh 环境名或 ID
-workflow_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
+afxx_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 # 自动派生 python/、venv/、Ascend/cann/、graph-autofusion/ 及任务/结果目录。
 # build 位于 graph-autofusion/build/，沿用 build.sh 的目录约定。
 build:
@@ -15,9 +15,12 @@ build:
 
 # 日常 Python 环境初始化与更新；稳定依赖由脚本提供。
 python_env:
-  # 自动准备 workflow_root/python/ 内的 Python 3.11，检查合格后创建 venv；无需填写 base_python 或 uv_bin。
+  # 自动准备 afxx_root/python/ 内的 Python 3.11，检查合格后创建 venv；无需填写 base_python 或 uv_bin。
   torch_version: "2.10.0+cpu"  # 示例版本；按此安装 torch 并选择同系列 torch_npu Daily
-  index_url: null       # 普通包 HTTPS 索引；null 使用 uv 默认索引
+  torch_index_url: null # +cpu 默认使用阿里云 Torch CPU 镜像；可覆盖为其他 Simple 索引
+  index_url: null       # 普通包 HTTPS 索引；null 使用华为云 PyPI 镜像
+  uv_download_mirror: null  # uv wheel HTTPS 镜像根地址，后接 /packages/...；null 使用华为云 PyPI 镜像
+  python_install_mirror: null  # CPython 发布镜像根地址，后接 /<发布日期>/<归档文件名>；null 使用 uv 默认源
   torch_npu:
     date: "latest"     # 自动选最新 Daily；也可填带引号的 YYYYMMDD
   # 可选：安装 Triton Ascend；取消注释后从 nightly 索引获取兼容 wheel
@@ -28,7 +31,7 @@ python_env:
 
 # init 在 CANN 安装根目录为空时自动安装；完整环境直接复用。
 cann:
-  install_root: null  # 可填远端安装根目录，如 "/mnt/workspace/pkg/Ascend"；默认 <workflow_root>/Ascend
+  install_root: null  # 可填远端安装根目录，如 "/mnt/workspace/pkg/Ascend"；默认 <afxx_root>/Ascend
   ops: null  # 留空按设备型号查映射(package_sources.json)；指定包系列如 "A3"、"910b"、"950"，或用 "none" 跳过 OPS
   date: "latest"  # 最新完整发布，或指定日期如 "20261116"；仅在安装缺失的 CANN 时使用
   nnal: false          # 需要 ATB/SiP 时开启
@@ -40,10 +43,10 @@ cann:
 platform:
   url: "https://autofuse.online"
   agent_id: "af-repair-agent"
-  # init 复用本地 Bearer token；缺失时终端隐藏输入，成功后同步到 NPU（0600）。
+  # config init 提供 token 后同步到 NPU（0600）；独立登录同步用 platform login --sync。
   # 当前不支持无 token 的游客初始化；非交互运行需提前准备 token 文件。
   token_file: null # 默认 ~/.config/afxx/auth/afx.token
-  remote_token_file: null # 默认 <workflow_root>/auth/afx.token
+  remote_token_file: null # 默认 <afxx_root>/auth/afx.token
   client_token_file: null # 首次创建 client 时默认复用 remote_token_file，需 upload/retest 权限
 
-# replay 统一上传本轮结果；不提供上传开关。
+# replay 默认上传；单次本地诊断可通过 CLI --no-upload 关闭上传。

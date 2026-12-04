@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shared errors, filesystem operations, locking and subprocess helpers."""
 
+from datetime import datetime, timezone
 import contextlib
 import hashlib
 import json
@@ -10,12 +11,18 @@ import re
 from pathlib import Path
 import signal
 import subprocess
+import time
 import uuid
 
 
 # Safe single directory component; exclude shared state namespaces.
 ISSUE_ID_PATTERN = r"^[A-Z]{1,8}[0-9]{1,9}$"
 JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!(?:requests|issues|verification|deploy-groups|replay-groups|mcp-operations)$)[A-Za-z0-9_.-]{1,128}$"
+
+
+def timestamp_id():
+    """UTC wall-clock timestamp with microseconds, safe in paths and request IDs."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
 def validate_job_id(value):
@@ -27,6 +34,8 @@ def validate_job_id(value):
 def grouped_path(request, execution):
     """Shared task layout; allocation remains protected by the local group lock."""
     kind = request.get("command")
+    if kind == "update" and execution.startswith("ENV-UPDATE-"):
+        return "ENV-UPDATE/" + validate_job_id(execution.removeprefix("ENV-UPDATE-"))
     if kind not in ("deploy", "replay") or "run" not in request:
         return validate_job_id(execution)
     group = validate_job_id(request.get("request_id"))
@@ -40,13 +49,16 @@ def task_directory(c, execution, location):
     record = Path(c["local"]["state_dir"]) / "requests" / (digest(execution) + ".json")
     # Records created before grouped local paths retain their flat directory.
     field = "local_relative" if location == "local" else "remote_relative"
-    relative = read(record).get(field, execution) if record.exists() else execution
+    saved = read(record) if record.exists() else {}
+    relative = saved.get(field, execution)
     require_code(isinstance(relative, str), "INVALID_ARGUMENT", "invalid task path")
     parts = Path(relative).parts
     require_code(bool(parts) and not Path(relative).is_absolute()
                  and all(part not in (".", "..") for part in parts),
                  "INVALID_ARGUMENT", "invalid task path")
-    return Path(c[location]["state_dir"]) / relative
+    base = saved.get("remote_base", "state_dir") if location == "remote" else "state_dir"
+    require_code(base in ("state_dir", "workspace"), "INVALID_ARGUMENT", "invalid task base")
+    return Path(c[location][base]) / relative
 
 
 def local_job(c, execution):
@@ -208,7 +220,31 @@ def lock(path, shared=False):
         yield
 
 
+def task_timing(job, name=None, *, start=False, finish=False, task="init"):
+    """Track sequential task phases across bootstrap and installer processes."""
+    path = job / "timing.json"
+    if not start and not path.is_file():
+        return
+    now = time.monotonic()
+    record = {"task": task, "started": now, "since": now, "phases": []} if start else read(path)
+    if record.get("finished"):
+        return
+    if record.get("phase"):
+        record["phases"].append({"phase": record["phase"], "seconds": round(now - record["since"], 3)})
+    record.update(phase=name, since=now)
+    if finish:
+        record.update(finished=True, total_seconds=round(now - record["started"], 3))
+    write(path, record)
+    if finish:
+        label = "[" + record.get("task", "init") + "]"
+        print(label + " 耗时摘要（远端任务执行，含等待锁；不含本地提交和凭据同步）", flush=True)
+        for row in record["phases"]:
+            print(label + "   " + row["phase"] + ": " + format(row["seconds"], ".1f") + " 秒", flush=True)
+        print(label + " 总耗时: " + format(record["total_seconds"], ".1f") + " 秒", flush=True)
+
+
 def phase(job, name, **extra):
+    task_timing(job, name)
     write(
         job / "status.json",
         {

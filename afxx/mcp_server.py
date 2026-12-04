@@ -58,7 +58,6 @@ Command = Literal[
     "case history",
     "retest list",
     "issue detail",
-    "verify tasks",
     "issue submit-summary",
     "case execution",
     "case compare",
@@ -245,6 +244,7 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_deploy(request_id: RequestId, source: str | None = None,
                           config: str | None = None, dry_run: bool = False, ignore_client: bool = False,
+                          force: bool = False, clean: bool = False,
                           action: Literal["submit", "list", "status"] = "submit",
                           run: Annotated[int, Field(ge=1)] | None = None, full: bool = False) -> CallToolResult:
         """submit (default) creates a new deploy run; list/status read existing runs.
@@ -253,17 +253,22 @@ def create_server(default_config=None):
         source overrides local.source_dir for this deploy only (for example a worktree).
         Deployment records do not select the package used by replay or verify.
         By default stop and restore the unique compatible client around installation.
+        force resyncs source and rebuilds; clean deletes remote source/build and rebuilds.
         ignore_client skips lifecycle coordination, but never bypasses library occupancy checks.
         """
         if action != "submit":
-            if source is not None or dry_run or ignore_client:
-                return tool_result(envelope("deploy", "INVALID_ARGUMENT", "source/dry_run/ignore_client require submit"))
+            if source is not None or dry_run or ignore_client or force or clean:
+                return tool_result(envelope("deploy", "INVALID_ARGUMENT", "source/dry_run/ignore_client/force/clean require submit"))
             return await group_query("deploy", action, request_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("deploy", "INVALID_ARGUMENT", "run/full require status"))
         args = ["--dry-run"] if dry_run else []
         if source is not None:
             args += ["--source", source]
+        if force:
+            args += ["--force"]
+        if clean:
+            args += ["--clean"]
         if ignore_client:
             args += ["--ignore-client"]
         return await dispatch("deploy",args,config,request_id)
@@ -397,38 +402,28 @@ def create_server(default_config=None):
         return await dispatch(command, args, config)
 
     @server.tool()
-    async def afxx_verify(action: Literal["submit", "status", "wait", "tasks"],
+    async def afxx_verify(action: Literal["submit", "status", "wait"],
                           issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                           round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
                           request_id: RequestId | None = None,
                           timeout: Annotated[float, Field(gt=0)] | None = None,
                           full: bool | None = None,
-                          offset: Annotated[int, Field(ge=0)] | None = None,
-                          limit: Annotated[int, Field(ge=1, le=100)] | None = None,
-                          task_id: Annotated[int, Field(ge=1)] | None = None,
-                          status: str | None = None, result: str | None = None,
-                          function_status: str | None = None, fail_stage: str | None = None,
                           config: str | None = None) -> CallToolResult:
         """Submit, inspect or wait for platform verification and its associated regression.
         submit requires repair request_id; uses the currently installed NPU package, returns an operation receipt.
-        status requires round_no; returns platform states, task counts and non-pass seeds; full expands tasks.
+        status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
         wait requires round_no and request_id (local operation key); polls every 120s without renewing leases.
         It returns on failure/invalid/cancelled, attention or completion; skip alone continues. Optional timeout.
         submit/wait receipts are queried with afxx_operation_status.
-        tasks requires round_no; filters status/result/function_status/fail_stage by exact value,
-        paginates with offset/limit (default 0/20), optionally selects task_id. full expands only that page.
         Each task's exec_uuid identifies its latest linked target-backend execution; null means no linked execution.
         Use non-null UUIDs with afxx_case_execution (exec_uuids for batch). Never replace null with latest seed history.
         Parameters belonging to other actions are rejected.
         """
         command = "verify " + action
-        values = dict(round_no=round_no, request_id=request_id, timeout=timeout, full=full,
-                      offset=offset, limit=limit, task_id=task_id, status=status, result=result,
-                      function_status=function_status, fail_stage=fail_stage)
+        values = dict(round_no=round_no, request_id=request_id, timeout=timeout, full=full)
         supplied = {k for k, v in values.items() if v is not None}
         allowed = {"submit": {"request_id"}, "status": {"round_no", "full"},
-                   "wait": {"round_no", "request_id", "timeout"},
-                   "tasks": {"round_no", "full", "offset", "limit", "task_id", "status", "result", "function_status", "fail_stage"}}[action]
+                   "wait": {"round_no", "request_id", "timeout"}}[action]
         required = {"request_id"} if action == "submit" else {"round_no", "request_id"} if action == "wait" else {"round_no"}
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",

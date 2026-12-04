@@ -17,7 +17,7 @@ class Terminal(io.StringIO):
 @pytest.mark.parametrize('mlir', [True, False])
 def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir):
     output = tmp_path / 'config.yaml'
-    answers = f'{tmp_path}\nDevEnv_test\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n')
+    answers = f'{tmp_path}\nDevEnv_test\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n') + 'n\n' + '\n' * 10 + 'n\n'
     monkeypatch.setattr(sys, 'stdin', Terminal(answers))
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--output', str(output)])
     assert cli.cli() == 0
@@ -34,7 +34,7 @@ def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir
 
 def test_interactive_retries_invalid_input_and_eof_leaves_no_file(tmp_path, monkeypatch):
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('bad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\n'))
+    monkeypatch.setattr(sys, 'stdin', Terminal('bad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\nn\n' + '\n' * 10))
     result = config.write_template(tmp_path, output, interactive=True)
     assert result['ready']
     monkeypatch.setattr(sys, 'stdin', Terminal(''))
@@ -47,7 +47,7 @@ def test_noninteractive_complete_config_does_not_prompt(tmp_path, monkeypatch, c
     monkeypatch.setattr(sys, 'stdin', Terminal(''))
     output = tmp_path / 'config.yaml'
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
-        '--environment', 'DevEnv_ok', '--workflow-root', '/mnt/workflow', '--no-mlir',
+        '--environment', 'DevEnv_ok', '--afxx-root', '/mnt/workflow', '--no-mlir',
         '--non-interactive', '--output', str(output)])
     assert cli.cli() == 0
     assert json.loads(capsys.readouterr().out)['data']['ready']
@@ -75,3 +75,96 @@ def test_disabled_mlir_clears_inherited_toolchain(cfg, monkeypatch):
     cfg['build']['enable_mlir'] = True
     with pytest.raises(ValueError):
         config.validate_config(cfg)
+
+
+def test_mirror_prompt_accepts_custom_and_default(tmp_path, monkeypatch):
+    output = tmp_path / 'config.yaml'
+    monkeypatch.setattr(sys, 'stdin', Terminal('y\nhttps://mirror.example/pypi\n\n' + '\n' * 10))
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/work',
+                          mlir=False, interactive=True)
+    settings = config.config(output)['python_env']
+    assert settings['uv_download_mirror'] == 'https://mirror.example/pypi'
+    assert settings['python_install_mirror'] is None
+
+
+def test_config_init_offers_login_by_default(tmp_path, monkeypatch, capsys):
+    from afxx import credentials
+    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 11))
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
+        '--environment', 'test', '--afxx-root', '/mnt/work', '--no-mlir',
+        '--output', str(tmp_path / 'config.yaml')])
+    calls = []
+    monkeypatch.setattr(credentials, 'login', lambda c, *, sync_remote=False: calls.append((c, sync_remote)) or {'state': 'ready'})
+    assert cli.cli() == 0
+    assert len(calls) == 1
+    assert calls[0][1] is True
+    assert calls[0][0]['connection']['environment'] == 'test'
+    assert '是否提供平台 token？(y/n) [y]' in capsys.readouterr().err
+
+
+def test_all_component_overrides(tmp_path, monkeypatch):
+    output = tmp_path / 'custom.yaml'
+    answers = ['n', '/mnt/gcc/bin', '2.9.0+cpu', '20261120', '0.12.0',
+               'y', '3.2.0', '/mnt/custom/Ascend', '20261125', 'A3', 'y', 'my-agent']
+    monkeypatch.setattr(sys, 'stdin', Terminal('\n'.join(answers) + '\n'))
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/work', mlir=False, interactive=True)
+    c = config.config(output)
+    assert c['build']['gcc_bin_dir'] == '/mnt/gcc/bin'
+    assert 'torch==2.9.0+cpu' in c['python_env']['stable_requirements']
+    assert c['python_env']['torch_npu']['date'] == '20261120'
+    assert c['python_env']['afx']['version'] == '0.12.0'
+    assert c['python_env']['triton_ascend']['version'] == '3.2.0'
+    assert yaml.safe_load(output.read_text())['cann']['install_root'] == '/mnt/custom/Ascend'
+    assert c['runtime']['install_root'] == '/mnt/custom/Ascend'
+    assert c['cann']['date'] == '20261125'
+    assert c['cann']['ops'] == 'A3' and c['cann']['nnal'] is True
+    assert c['platform']['agent_id'] == 'my-agent'
+    assert c['platform']['url'] == 'https://autofuse.online'
+
+
+def test_new_and_null_config_defaults_use_huawei(tmp_path):
+    output = tmp_path / 'config.yaml'
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/work', mlir=False)
+    c = config.config(output)
+    assert c['python_env']['index_url'] == config.package_source('python_index')
+    assert c['python_env']['uv_download_mirror'] == config.package_source('uv_download_mirror')
+
+
+def test_root_legacy_compatibility_and_conflict(tmp_path):
+    output = tmp_path / 'config.yaml'
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/custom', mlir=False)
+    raw = yaml.safe_load(output.read_text())
+    current = config.normalize_config(raw)
+    legacy = dict(raw)
+    legacy['workflow_root'] = legacy.pop('afxx_root')
+    assert config.normalize_config(legacy) == current
+    legacy['afxx_root'] = '/mnt/another'
+    with pytest.raises(ValueError, match='not both'):
+        config.normalize_config(legacy)
+
+
+def test_displayed_defaults_and_saved_cann_path(tmp_path, monkeypatch, capsys):
+    output = tmp_path / 'config.yaml'
+    monkeypatch.setattr(sys, 'stdin', Terminal('y\n' + '\n' * 12))
+    config.write_template(tmp_path, output, environment='test', afxx_root='/mnt/custom', mlir=False, interactive=True)
+    text = capsys.readouterr().err
+    assert 'uv wheel 镜像根地址（默认华为云） [https://repo.huaweicloud.com/repository/pypi]' in text
+    assert 'CANN 安装根目录 [/mnt/custom/Ascend]' in text
+    assert yaml.safe_load(output.read_text())['cann']['install_root'] == '/mnt/custom/Ascend'
+
+
+def test_config_token_failure_preserves_config_and_retry(tmp_path, monkeypatch, capsys):
+    from afxx import credentials
+    output = tmp_path / 'config.yaml'
+    monkeypatch.setattr(sys, 'stdin', Terminal('n\n' + '\n' * 11))
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
+        '--environment', 'test', '--afxx-root', '/mnt/work', '--no-mlir', '--output', str(output)])
+    def fail(*args, **kwargs):
+        raise common.WorkflowError('PLATFORM_UNAVAILABLE', '平台连接或响应异常')
+    monkeypatch.setattr(credentials, 'login', fail)
+    assert cli.cli() == 2
+    result = json.loads(capsys.readouterr().out)
+    assert output.is_file()
+    assert result['data']['config'] == str(output)
+    assert 'platform login --sync --config' in result['data']['auth']['retry_command']
+    assert '配置文件已保存' in result['error']['message']

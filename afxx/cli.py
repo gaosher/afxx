@@ -113,14 +113,14 @@ def parse_arguments():
         "issue-renew",
         "issue-release",
         "issue-detail",
-        "verify-tasks",
         "issue-submit-summary",
     )
     clients = tuple("client-" + action for action in ("status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"))
-    queries = ("platform-me", "platform-summary", "case-list", "case-spec", "case-history", "case-execution", "case-compare", "retest-list")
+    queries = ("platform-login", "platform-me", "platform-summary", "case-list", "case-spec", "case-history", "case-execution", "case-compare", "retest-list")
     descriptions = {
         "issue-list": "分页查询平台问题",
         "issue-cases": "分页查询问题关联用例",
+        "platform-login": "隐藏输入或复用本地 token，校验并保存；可同步到 NPU",
         "platform-me": "查询当前 token 的用户身份",
         "platform-summary": "查询平台运行概况",
         "issue-release": "释放已领取问题的租约",
@@ -143,7 +143,6 @@ def parse_arguments():
         "verify-submit": "问题验证：针对已部署的 AF 提交验证",
         "issue-renew": "问题验证：续期已领取问题的租约",
         "issue-detail": "问题查询：查看生命周期、租约和历史轮次",
-        "verify-tasks": "查询指定轮次任务及关联执行 UUID；无执行记录时为 null",
         "issue-submit-summary": "问题归档：提交已检视的本地修复总结",
         "case-execution": "执行查询：查看执行详情、Shape 和日志",
         "evidence-list": "定位证据：分页列出远端复测产物与失败关联",
@@ -185,6 +184,8 @@ def parse_arguments():
         cmd = parent.add_parser(leaf, help=descriptions[name], description=descriptions[name], allow_abbrev=False)
         cmd.set_defaults(command=name)
         if name == "deploy":
+            cmd.add_argument("--force", action="store_true", help="强制同步源码并重新构建安装")
+            cmd.add_argument("--clean", action="store_true", help="删除远端源码 build 目录并重新构建安装")
             cmd.add_argument("--source", help="本次部署的源码目录，默认 local.source_dir；不回写配置")
         cmd.add_argument(
             "--config",
@@ -240,17 +241,9 @@ def parse_arguments():
         if name in ("verify-status", "case-execution", "case-history", "issue-detail"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "verify-status":
-            cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；明细用 verify tasks 或追加 --full")
+            cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；默认返回精简任务，追加 --full 展开完整字段")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
-        if name == "verify-tasks":
-            cmd.add_argument("--round-no", type=int, required=True, help="verify or regression round number")
-            cmd.add_argument("--offset", type=int, default=0)
-            cmd.add_argument("--limit", type=int, default=20, help="任务页大小，1..100，默认 20")
-            cmd.add_argument("--full", action="store_true", help="仅展开当前页任务的完整字段")
-            cmd.add_argument("--task-id", type=int, help="只查询指定任务")
-            for option in ("status", "result", "function-status", "fail-stage"):
-                cmd.add_argument("--" + option, help="按平台字段精确筛选")
         if name in ("case-spec", "case-history"):
             cmd.add_argument("--case-key", required=True)
         if name == "case-list":
@@ -270,6 +263,8 @@ def parse_arguments():
         if name == "issue-cases":
             cmd.add_argument("--role", choices=("affected", "regression"), default="affected")
             cmd.add_argument("--after", type=int)
+        if name == "platform-login":
+            cmd.add_argument("--sync", action="store_true", help="将已验证的 token 同步到配置的 NPU")
         if name == "platform-summary":
             cmd.add_argument("--scope", choices=("mine", "all"), default="mine")
         if name == "case-compare":
@@ -331,7 +326,7 @@ def parse_arguments():
     template.set_defaults(command="config-init")
     template.add_argument("--source", help="local graph-autofusion repository")
     template.add_argument("--environment", help="npussh NPU 环境名或 ID")
-    template.add_argument("--workflow-root", help="远端工作目录")
+    template.add_argument("--afxx-root", "--workflow-root", dest="afxx_root", help="远端工作目录")
     template.add_argument("--mlir", action=argparse.BooleanOptionalAction, default=None,
                           help="启用 MLIR；--no-mlir 不要求 LLVM/LLD")
     template.add_argument("--llvm-build-dir", help="远端 LLVM/MLIR 根目录")
@@ -344,10 +339,13 @@ def parse_arguments():
     skills_commands = skills_parser.add_subparsers(dest="action", required=True)
     skill_install = skills_commands.add_parser("install", help="安装随 AFXX 发布的 skills", allow_abbrev=False)
     skill_install.set_defaults(command="skills-install")
-    skill_install.add_argument("--agent", choices=AGENTS, required=True)
-    skill_upgrade = skills_commands.add_parser("upgrade", help="同步当前 AFXX 自带的 skills，备份旧内容", allow_abbrev=False)
+    skill_install.add_argument("--agent", choices=AGENTS, default="codex",
+                                   help="安装目标（默认 codex：~/.agents/skills/）")
+    skill_upgrade = skills_commands.add_parser("upgrade", help="同步当前 AFXX 自带的 skills", allow_abbrev=False)
     skill_upgrade.set_defaults(command="skills-upgrade")
-    skill_upgrade.add_argument("--agent", choices=AGENTS, required=True)
+    skill_upgrade.add_argument("--backup", action="store_true", help="保留被替换的旧 Skill 备份（默认不保留）")
+    skill_upgrade.add_argument("--agent", choices=AGENTS, default="codex",
+                                   help="安装目标（默认 codex：~/.agents/skills/）")
     mcp_parser = commands.add_parser("mcp", help="启动 stdio MCP 服务", allow_abbrev=False)
     mcp_parser.add_argument("--config", help="默认配置文件覆盖路径")
     mcp_commands = mcp_parser.add_subparsers(dest="action")
@@ -393,15 +391,26 @@ def main():
                                       ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
     if args.command in ("skills-install", "skills-upgrade"):
         from afxx.skills import install
-        return install(upgrade=args.command == "skills-upgrade", agent=args.agent)
+        return install(upgrade=args.command == "skills-upgrade", agent=args.agent,
+                       backup=getattr(args, "backup", False))
     if args.command == "mcp-upgrade":
         from afxx.integration import upgrade_mcp
         return upgrade_mcp()
     if args.command == "config-init":
-        return workflow_config.write_template(args.source, args.output,
-            environment=args.environment, workflow_root=args.workflow_root, mlir=args.mlir,
+        result = workflow_config.write_template(args.source, args.output,
+            environment=args.environment, afxx_root=args.afxx_root, mlir=args.mlir,
             llvm_build_dir=args.llvm_build_dir, lld_bin=args.lld_bin,
             interactive=sys.stdin.isatty() and not args.non_interactive)
+        if sys.stdin.isatty() and not args.non_interactive:
+            if workflow_config._prompt("是否提供平台 token？(y/n)", "y", workflow_config._yes_no):
+                try:
+                    result["auth"] = credentials.login(workflow_config.config(result["config"]), sync_remote=True)
+                except workflow_common.WorkflowError as error:
+                    retry = "afxx platform login --sync --config " + shlex.quote(result["config"])
+                    raise workflow_common.WorkflowError(error.code,
+                        str(error) + "；配置文件已保存，无需再次 config init；请运行 " + retry + " 重试登录及同步。",
+                        dict(result, auth={"state": "failed", "retry_command": retry})) from None
+        return result
     if args.issue_id is not None:
         platform.validate_issue_id(args.issue_id)
     if args.job is not None:
@@ -419,6 +428,8 @@ def main():
             scope = "platform"
         elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
             scope = "history"
+        if args.command == "platform-login" and args.sync:
+            scope = "full"
         if args.command == "deploy" and args.source is not None:
             c = workflow_config.config(args.config, "full", args.source)
         else:
@@ -427,7 +438,7 @@ def main():
         raise
     except FileNotFoundError as error:
         raise workflow_common.WorkflowError(
-            "CONFIG_INVALID", f"配置文件不存在：{args.config}；请运行 afxx config init --source <源码目录>，或用 --config 指定已有配置。"
+            "CONFIG_INVALID", f"配置文件不存在：{args.config}；请在终端运行 afxx config init 交互式创建配置，完成后重试；或用 --config <配置文件路径> 指定已有配置。"
         ) from error
     except (ValueError, OSError, TypeError) as error:
         raise workflow_common.WorkflowError("CONFIG_INVALID", str(error)) from error
@@ -459,6 +470,8 @@ def main():
         workflow_common.require_code(math.isfinite(args.timeout) and 0 < args.timeout <= 3600,
                                      "INVALID_ARGUMENT", "client timeout must be in (0, 3600]")
         return query_views.client(workflow_jobs.client_control(c, args.command.split("-", 1)[1], args.timeout), full=args.full)
+    if args.command == "platform-login":
+        return credentials.login(c, sync_remote=args.sync)
     if args.command == "platform-me":
         return platform.platform_me(c)
     if args.command == "platform-summary":
@@ -501,11 +514,6 @@ def main():
             return platform.summarize(c, args.issue_id, args.summary_file, args.request_key)
         if args.command == "issue-detail":
             return query_views.issue_detail(platform.issue_detail(c, args.issue_id), full=args.full)
-        if args.command == "verify-tasks":
-            query_views.validate_tasks_query(args.offset, args.limit, args.task_id)
-            return query_views.issue_tasks(platform.issue_tasks(c, args.issue_id, args.round_no),
-                offset=args.offset, limit=args.limit, full=args.full, task_id=args.task_id,
-                **{key: getattr(args, key) for key in ("status", "result", "function_status", "fail_stage")})
         if args.command == "issue-renew":
             return platform.renew(c, platform.claimed(c, args.issue_id))
         if args.command == "issue-preview":
@@ -598,20 +606,24 @@ def main():
             request["no_upload"] = True
         if args.backends:
             request["backends"] = args.backends
-        return replay_runs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
+        from afxx.run_groups import auto_request_id
+        return replay_runs.submit(c, request, args.request_id or auto_request_id(c, "replay"), args.dry_run)
     if args.command == "deploy":
         request["ignore_client"] = args.ignore_client
+        if args.force:
+            request["force"] = True
+        if args.clean:
+            request["clean"] = True
     if args.command == "update":
         request["updates"] = updates
         if args.save_config:
             from afxx.config_save import prepare
             request["save_config"] = prepare(args.config, request["updates"])
-    if args.command == "init" and not args.dry_run:
-        credentials.prepare(c)
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
     elif args.command == "deploy":
-        data = deploy_runs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
+        from afxx.run_groups import auto_request_id
+        data = deploy_runs.submit(c, request, args.request_id or auto_request_id(c, "deploy"), args.dry_run)
     else:
         data = workflow_jobs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
     if (
@@ -705,6 +717,11 @@ def cli():
         )
         return 0
     except workflow_common.WorkflowError as error:
+        if command == "env" and error.code not in {"INVALID_ARGUMENT", "CONFIG_INVALID"}:
+            error = workflow_common.WorkflowError(error.code, str(error) +
+                "；如需调整环境，请手动编辑本次 --config 指定的配置（默认 ~/.config/afxx/config.yaml）："
+                "Python/uv 路径、下载源、CANN/驱动库等高级字段见 docs/CONFIGURATION.md 的“环境异常时手动配置”。",
+                error.data)
         print(
             json.dumps(response(command, error.data, error), ensure_ascii=False, indent=indent),
             flush=True,

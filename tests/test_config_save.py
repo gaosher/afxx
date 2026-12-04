@@ -7,9 +7,9 @@ from afxx import common, config_save, jobs
 
 
 @pytest.mark.parametrize('text', [
-    '# header\nlocal: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nworkflow_root: /mnt/remote\npython_env:\n  afx:\n    version: latest # keep comment\n# footer\n',
-    'local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nworkflow_root: /mnt/remote\npython_env: {afx: {version: latest}} # keep comment\n',
-    'local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nworkflow_root: /mnt/remote # keep comment\n',
+    '# header\nlocal: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nafxx_root: /mnt/remote\npython_env:\n  afx:\n    version: latest # keep comment\n# footer\n',
+    'local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nafxx_root: /mnt/remote\npython_env: {afx: {version: latest}} # keep comment\n',
+    'local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nafxx_root: /mnt/remote # keep comment\n',
 ])
 def test_render_preserves_comments_and_unrelated_values(text):
     result = config_save.render(text, {'python_env': {'afx': {'version': '0.3.0'}}})
@@ -24,7 +24,7 @@ def test_torch_pin_in_explicit_requirements_and_advanced_daily_fields():
     text = '''local: {source_dir: /local/source}
 build: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}
 connection: {environment: test}
-workflow_root: /mnt/remote
+afxx_root: /mnt/remote
 python_env:
   stable_requirements:
     - torch==2.10.0+cpu # torch
@@ -51,7 +51,7 @@ def test_ambiguous_yaml_rejected_before_submission(tmp_path, text):
 @pytest.fixture
 def pending(cfg, tmp_path):
     path=tmp_path/'user.yaml'
-    path.write_text('local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nworkflow_root: /mnt/remote\npython_env: {afx: {version: latest}} # keep\n')
+    path.write_text('local: {source_dir: /local/source}\nbuild: {lld_bin: /usr/bin/ld.lld, llvm_build_dir: /mnt/llvm}\nconnection: {environment: test}\nafxx_root: /mnt/remote\npython_env: {afx: {version: latest}} # keep\n')
     job=Path(cfg['local']['state_dir'])/'update-job'
     job.mkdir(parents=True)
     common.write(job/'config.yaml', cfg)

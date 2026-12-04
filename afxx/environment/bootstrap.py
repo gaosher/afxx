@@ -7,12 +7,18 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
+from urllib.parse import urlsplit
 
 from afxx import common as common
 
 UV_VERSION = "0.11.32"
+
+
+def progress(message):
+    print("[python] " + message, file=sys.stderr, flush=True)
 
 
 def clean_env():
@@ -67,6 +73,7 @@ print(json.dumps(dict(passed=all(row["passed"] for row in checks), version=sys.v
 
 
 def check_python(path, job=None, expected=None):
+    progress("检查 Python 能力（版本、SSL、SQLite、临时 venv 和 pip，最长 180 秒）: " + str(path))
     try:
         result = subprocess.run(
             [str(path), "-I", "-c", PROBE],
@@ -108,6 +115,7 @@ def check_python(path, job=None, expected=None):
         "基础 Python 能力检查失败（尚未安装 CANN 或创建目标 venv）："
         + "; ".join(failures),
     )
+    progress("Python 检查通过: " + str(path) + " (" + report["version"] + ")")
     return report
 
 
@@ -122,7 +130,6 @@ def download(url, destination):
             curl,
             "--fail",
             "--location",
-            "--silent",
             "--show-error",
             "--proto",
             "=https",
@@ -141,9 +148,23 @@ def download(url, destination):
     )
 
 
-def bootstrap_uv(directory):
+def validate_mirrors(settings):
+    for key in ("uv_download_mirror", "python_install_mirror"):
+        value = settings.get(key)
+        if value is None:
+            continue
+        common.require(isinstance(value, str), "invalid python_env." + key)
+        parsed = urlsplit(value)
+        common.require(parsed.scheme == "https" and parsed.hostname
+                       and not parsed.username and not parsed.password
+                       and not parsed.query and not parsed.fragment,
+                       "python_env." + key + " must be HTTPS without credentials/query/fragment")
+
+
+def bootstrap_uv(directory, mirror=None):
     binary = directory / "uv"
     if binary.is_file():
+        progress("检查已有 uv 引导工具: " + str(binary))
         common.require(
             common.capture([binary, "--version"]).split()[:2] == ["uv", UV_VERSION],
             "bootstrap uv version mismatch",
@@ -158,6 +179,7 @@ def bootstrap_uv(directory):
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         tmp = Path(tmp)
+        progress("下载 uv " + UV_VERSION + " 的包信息")
         download(
             sources["uv_metadata"].format(version=UV_VERSION), tmp / "metadata.json"
         )
@@ -171,7 +193,15 @@ def bootstrap_uv(directory):
         ]
         common.require(len(wheels) == 1, "no unique compatible uv bootstrap wheel")
         item = wheels[0]
-        download(item["url"], tmp / "uv.whl")
+        progress("下载 uv 引导工具: " + item["filename"])
+        wheel_url = item["url"]
+        if mirror:
+            validate_mirrors({"uv_download_mirror": mirror})
+            parsed = urlsplit(wheel_url)
+            common.require(parsed.path.startswith("/packages/"), "unexpected uv wheel URL layout")
+            wheel_url = mirror.rstrip("/") + parsed.path
+        download(wheel_url, tmp / "uv.whl")
+        progress("校验并解压 uv 引导工具")
         common.require(
             common.sha(tmp / "uv.whl") == item["digests"]["sha256"],
             "uv wheel checksum mismatch",
@@ -192,11 +222,13 @@ def bootstrap_uv(directory):
 
 def prepare(c, job):
     settings = c["python_env"]
+    validate_mirrors(settings)
     expected = (
         c.get("environment_lock", {}).get("python", "").removeprefix("Python ") or None
     )
     if settings.get("base_python"):
         path = settings["base_python"]
+        progress("使用配置指定的基础 Python: " + str(path))
         check_python(path, job, expected)
         return str(path)
     directory = Path(settings["python_dir"])
@@ -217,10 +249,14 @@ def prepare(c, job):
             "managed Python directory overlaps source, venv or CANN",
         )
     path = directory / "bin/python3.11"
-    with common.lock(directory / ".bootstrap.lock"):
+    lock_path = directory / ".bootstrap.lock"
+    progress("等待获取 Python 初始化锁: " + str(lock_path))
+    with common.lock(lock_path):
+        progress("已获取 Python 初始化锁")
         # Never silently switch an existing environment to a newly downloaded interpreter.
         target = Path(c["runtime"]["venv_dir"])
         if target.exists():
+            progress("检查已有 venv 使用的基础 Python: " + str(target / "bin/python"))
             result = common.capture(
                 [
                     target / "bin/python",
@@ -233,19 +269,25 @@ def prepare(c, job):
             check_python(result, job, expected)
             return result
         if path.exists():
+            progress("检查已有托管 Python: " + str(path))
             check_python(path, job, expected)
             return str(path)
-        print("[python] 准备 workflow 专用 Python 3.11: " + str(directory), flush=True)
-        uv = settings.get("uv_bin") or bootstrap_uv(directory / "bootstrap")
+        progress("未发现可复用的 Python，准备 uv 引导工具: " + str(directory))
+        uv = settings.get("uv_bin") or bootstrap_uv(directory / "bootstrap", settings.get("uv_download_mirror"))
         env = clean_env()
         env.update(
             UV_PYTHON_INSTALL_DIR=str(directory / "installations"),
             UV_CACHE_DIR=str(directory / "cache"),
         )
+        if settings.get("python_install_mirror"):
+            env["UV_PYTHON_INSTALL_MIRROR"] = settings["python_install_mirror"].rstrip("/")
+        progress("uv 已就绪: " + str(uv))
+        progress("下载并安装 Python " + (expected or "3.11") + ": " + str(directory / "installations"))
         common.run(
             [uv, "python", "install", expected or "3.11", "--no-bin", "--no-config"],
             env=env,
         )
+        progress("Python 安装命令完成，定位解释器")
         resolved = common.capture(
             [
                 uv,
@@ -268,4 +310,5 @@ def prepare(c, job):
         check_python(resolved, job, expected)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.symlink_to(Path(resolved).resolve())
+        progress("托管 Python 已就绪: " + str(path))
         return str(path)

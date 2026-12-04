@@ -168,7 +168,10 @@ def test_missing_default_config_guidance(tmp_path, monkeypatch, capsys):
     assert cli.cli() == 2
     result = json.loads(capsys.readouterr().out)
     assert result["error"]["code"] == "CONFIG_INVALID"
-    assert "afxx config init" in result["error"]["message"]
+    message = result["error"]["message"]
+    assert "afxx config init 交互式创建配置" in message
+    assert "--source" not in message
+    assert "--config <配置文件路径>" in message
 
 
 def test_mcp_missing_dependency_guidance(monkeypatch, capsys):

@@ -1,13 +1,12 @@
 import json
 import sys
 import pytest
-from afxx import cli, config, jobs, common, query_views
+from afxx import cli, config, jobs, common
 from afxx.afx import platform as p
 
 
 CASES = [
     (["issue", "detail", "--issue-id", "F152", "--full"], "/api/issues/F152", {"issue_id": "F152", "rounds": [], "events": []}),
-    (["verify", "tasks", "--issue-id", "F152", "--round-no", "2"], "/api/issues/F152/rounds/2/tasks", [{"task_id": 1, "result": "fail", "detail": "compile error"}]),
     (["case", "execution", "--exec-uuid", "exec-0001", "--full"], "/api/executions/exec-0001", {"exec_uuid": "exec-0001", "log": "failure", "log_truncated": True}),
 ]
 
@@ -26,7 +25,7 @@ def test_queries_are_local_read_only_without_claim(platform_cfg, monkeypatch, ca
     assert cli.cli() == 0
     result = json.loads(capsys.readouterr().out)
     assert result["command"] == " ".join(args[:2])
-    assert result["data"] == (query_views.issue_tasks(dict(issue_id="F152", round_no=2, tasks=data)) if args[1] == "tasks" else data)
+    assert result["data"] == data
 
 
 @pytest.mark.parametrize("args", [
@@ -398,19 +397,3 @@ def test_old_issue_tasks_entry_removed(monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'tasks', '--issue-id', 'F001', '--round-no', '1'])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
-
-
-def test_verify_tasks_uses_platform_scope(platform_cfg, monkeypatch):
-    scopes = []
-    def load(path, scope):
-        scopes.append(scope)
-        return platform_cfg
-    monkeypatch.setattr(config, 'config', load)
-    monkeypatch.setattr(p, 'issue_tasks', lambda *a: {'issue_id': 'F001', 'round_no': 1, 'tasks': [
-        {'task_id': 1, 'case_key': 'S', 'status': 'done', 'result': 'skip'},
-        {'task_id': 2, 'case_key': 'F', 'status': 'done', 'result': 'fail'}]})
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'verify', 'tasks', '--issue-id', 'F001',
-                                    '--round-no', '1', '--result', 'skip'])
-    result = cli.main()
-    assert scopes == ['platform']
-    assert [task['result'] for task in result['tasks']] == ['skip']

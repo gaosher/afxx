@@ -259,3 +259,16 @@ def test_deploy_show_removed(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "show", "--request-id", "repair"])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
+
+
+def test_automatic_timestamp_group_reservation(cfg, monkeypatch):
+    from afxx import run_groups, common
+    import re
+    assert re.fullmatch(r'[0-9]{8}T[0-9]{12}Z', common.timestamp_id())
+    stamps = iter(['20261203T120000000001Z', '20261203T120000000001Z', '20261203T120000000002Z'])
+    monkeypatch.setattr(common, 'timestamp_id', lambda: next(stamps))
+    first = run_groups.auto_request_id(cfg, 'deploy')
+    second = run_groups.auto_request_id(cfg, 'deploy')
+    assert first == 'DEPLOY-20261203T120000000001Z'
+    assert second == 'DEPLOY-20261203T120000000002Z'
+    assert run_groups.load(cfg, first, 'deploy')['runs'] == []

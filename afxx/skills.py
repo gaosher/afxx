@@ -34,7 +34,7 @@ def contents(root):
     return result
 
 
-def install(*, upgrade=False, agent="codex"):
+def install(*, upgrade=False, agent="codex", backup=False):
     common.require_code(agent in AGENTS, "INVALID_ARGUMENT", f"Unsupported skill agent: {agent}")
     source = bundled_skills()
     if agent == "opencode":
@@ -58,7 +58,8 @@ def install(*, upgrade=False, agent="codex"):
         for name, payload in payloads.items():
             target = destination / name
             reused = target.exists() and contents(target) == payload
-            backup = None
+            backup_path = None
+            backup_root = None
             if not reused:
                 staging = Path(tempfile.mkdtemp(prefix=".afxx-", dir=destination))
                 try:
@@ -68,16 +69,20 @@ def install(*, upgrade=False, agent="codex"):
                         path.write_bytes(content)
                     if target.exists():
                         backup_root = Path(tempfile.mkdtemp(prefix='afxx-skills-', dir=destination.parent))
-                        backup = backup_root / name
-                        target.rename(backup)
+                        backup_path = backup_root / name
+                        target.rename(backup_path)
                     try:
                         staging.rename(target)
                     except BaseException:
-                        if backup is not None:
-                            backup.rename(target)
+                        if backup_path is not None:
+                            backup_path.rename(target)
+                            backup_root.rmdir()
                         raise
+                    if backup_root is not None and not backup:
+                        shutil.rmtree(backup_root)
+                        backup_path = None
                 finally:
                     if staging.exists():
                         shutil.rmtree(staging)
-            installed.append({"name": name, "path": str(target), "reused": reused, "backup": str(backup) if backup else None})
+            installed.append({"name": name, "path": str(target), "reused": reused, "backup": str(backup_path) if backup_path else None})
     return {"agent": agent, "skills": installed}

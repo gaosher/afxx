@@ -82,6 +82,9 @@ def status_view(data, full=False, attempt_id=None, fields=None):
         out["client_coordination"] = {k: coordination[k] for k in
             ("state", "restore_mode", "execution_environment_state", "error", "reason") if k in coordination}
         out["installation_state"] = report.get("state", "not_verified")
+    for key in ("installation_state", "source_sync", "reused_from"):
+        if key in report:
+            out[key] = report[key]
     checks = data.get("environment.json", {}).get("dependencies")
     if checks is not None:
         out["dependencies"] = {"passed": checks.get("passed"),

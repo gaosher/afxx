@@ -399,7 +399,7 @@ def test_verify_check_mcp_is_direct_readonly(monkeypatch):
     assert r.structuredContent['data']['timed_out']
 
 
-@pytest.mark.parametrize('options',[{}, {'round_no':1,'request_id':'x'}, {'round_no':1,'timeout':10}, {'round_no':1,'offset':0}])
+@pytest.mark.parametrize('options',[{}, {'round_no':1,'request_id':'x'}, {'round_no':1,'timeout':10}])
 def test_verify_check_mcp_constraints(monkeypatch,options):
     async def invoke(*a): pytest.fail('must not execute')
     monkeypatch.setattr(m,'invoke',invoke)
@@ -630,21 +630,6 @@ def test_deploy_status_full_and_removed_show(monkeypatch):
         call(server, "afxx_run", {"command": "deploy show", "request_id": "repair"})
 
 
-def test_verify_tasks_mcp_migration(monkeypatch):
-    calls = []
-    async def invoke(args):
-        calls.append(args)
-        return 0, '{"ok":true,"command":"verify tasks","data":{"tasks":[]},"error":null}'
-    monkeypatch.setattr(m, 'invoke', invoke)
-    server = m.create_server('/config')
-    args = ['--issue-id', 'F001', '--round-no', '1', '--result', 'skip']
-    result = call(server, 'afxx_run', {'command': 'verify tasks', 'arguments': args})
-    assert not result.isError
-    assert calls == [['verify', 'tasks', '--config', '/config', *args]]
-    from mcp.server.fastmcp.exceptions import ToolError
-    with pytest.raises(ToolError):
-        call(server, 'afxx_run', {'command': 'issue tasks', 'arguments': args})
-    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("kind", ["deploy", "replay"])

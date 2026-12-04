@@ -63,8 +63,8 @@ def test_mcp_check_has_no_operation_receipt(monkeypatch):
 
 def test_short_id_skips_local_and_remote_collisions(tmp_path, monkeypatch):
     state = tmp_path/'state'
-    keys = iter(['a'*32, 'b'*32, 'c'*32])
-    monkeypatch.setattr(jobs.uuid, 'uuid4', lambda: SimpleNamespace(hex=next(keys)))
+    keys = iter(['a'*12, 'b'*12, 'c'*12])
+    monkeypatch.setattr(common, 'timestamp_id', lambda: next(keys))
     common.write(state/'requests'/(common.digest('ENV-INIT-'+'a'*12)+'.json'), {})
     observed = []
     def query(c, argv):
@@ -80,8 +80,8 @@ def test_short_id_skips_local_and_remote_collisions(tmp_path, monkeypatch):
 def test_mcp_short_id_collision(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_operations, 'root', lambda: tmp_path)
     monkeypatch.setattr(mcp_operations, '_CHILDREN', [])
-    keys = iter(['a'*32, 'b'*32])
-    monkeypatch.setattr(mcp_operations.uuid, 'uuid4', lambda: SimpleNamespace(hex=next(keys)))
+    keys = iter(['a'*12, 'b'*12])
+    monkeypatch.setattr(common, 'timestamp_id', lambda: next(keys))
     (tmp_path/hashlib.sha256(('ENV-UPDATE-'+'a'*12).encode()).hexdigest()).mkdir()
     monkeypatch.setattr(mcp_operations, 'write', lambda p,v: p.write_text(json.dumps(v)))
     monkeypatch.setattr(mcp_operations.subprocess, 'Popen', lambda *a, **kw: SimpleNamespace(pid=1))
@@ -148,3 +148,19 @@ def test_mcp_check_full_returns_directly(monkeypatch):
     monkeypatch.setattr(mcp_server, 'invoke', invoke)
     result = call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env check', 'arguments': ['--full']})
     assert 'python' in result.structuredContent['data']
+
+
+def test_update_grouped_paths_keep_legacy_records(cfg):
+    from afxx import common
+    from pathlib import Path
+    cfg['remote']['workspace'] = str(Path(cfg['remote']['state_dir']).parent)
+    identity = 'ENV-UPDATE-AFX-012345abcdef'
+    relative = common.grouped_path({'command': 'update'}, identity)
+    assert relative == 'ENV-UPDATE/AFX-012345abcdef'
+    record = Path(cfg['local']['state_dir']) / 'requests' / (common.digest(identity) + '.json')
+    common.write(record, {'local_relative': relative, 'remote_relative': relative, 'remote_base': 'workspace'})
+    assert common.local_job(cfg, identity) == Path(cfg['local']['state_dir']) / relative
+    assert common.remote_job(cfg, identity) == Path(cfg['remote']['workspace']) / relative
+    common.write(record, {'remote_relative': identity})
+    assert common.remote_job(cfg, identity) == Path(cfg['remote']['state_dir']) / identity
+    assert common.local_job(cfg, identity) == Path(cfg['local']['state_dir']) / identity

@@ -9,22 +9,24 @@ from afxx.afx import platform
 
 
 @pytest.mark.parametrize('full', [False, True])
-def test_verify_tasks_preserve_uuid_and_null(platform_cfg, monkeypatch, capsys, full):
+def test_verify_status_preserves_uuid_and_null(platform_cfg, monkeypatch, capsys, full):
     rows=[dict(task_id=1,case_key='same-seed',backend='af-mlir',status='done',result='fail',exec_uuid='target-execution-0001'),
           dict(task_id=2,case_key='same-seed',backend='af-legacy',status='done',result='invalid',exec_uuid=None)]
     calls=[]
     def request(c, method, path):
         calls.append((method,path))
+        if path == "/api/issues/MF2768":
+            return {"issue_id":"MF2768", "status":"verifying", "rounds":[dict(round_no=1, kind="verify", outcome=None, finished_at=None)]}
         return copy.deepcopy(rows)
     monkeypatch.setattr(platform,'call',request)
     monkeypatch.setattr(config,'config',lambda path,scope:platform_cfg if scope=='platform' else pytest.fail('platform only'))
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:pytest.fail('must not contact NPU'))
     monkeypatch.setattr(platform,'case_history',lambda *a,**kw:pytest.fail('must not infer UUID from history'))
-    monkeypatch.setattr(sys,'argv',['afxx','verify','tasks','--issue-id','MF2768','--round-no','1']+(['--full'] if full else []))
+    monkeypatch.setattr(sys,'argv',['afxx','verify','status','--issue-id','MF2768','--round-no','1']+(['--full'] if full else []))
     assert cli.cli()==0
     value=json.loads(capsys.readouterr().out)['data']
-    assert [t['exec_uuid'] for t in value['tasks']]==['target-execution-0001',None]
-    assert calls==[('GET','/api/issues/MF2768/rounds/1/tasks')]
+    assert [t['exec_uuid'] for t in value['verification']['tasks']]==['target-execution-0001',None]
+    assert calls==[('GET','/api/issues/MF2768'), ('GET','/api/issues/MF2768/rounds/1/tasks')]
 
 
 @pytest.mark.parametrize('full', [False, True])
@@ -51,11 +53,6 @@ def test_history_each_execution_keeps_own_environment(platform_cfg,monkeypatch,c
     assert value['executions'][2]['env']=={}
 
 
-def test_task_filter_pagination_keeps_exact_execution_identity():
-    rows=[dict(task_id=i,case_key='same-seed',result='fail',exec_uuid=f'exec-{i:04d}') for i in range(5)]
-    value=query_views.issue_tasks(dict(issue_id='F001',round_no=2,tasks=rows),offset=2,limit=2,result='fail')
-    assert [row['exec_uuid'] for row in value['tasks']]==['exec-0002','exec-0003']
-    assert value['next_offset']==4
 
 
 def test_history_compact_bounds_payload_and_preserves_page():

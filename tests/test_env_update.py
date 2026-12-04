@@ -289,7 +289,7 @@ def test_environment_ids_are_automatic(env_cfg, monkeypatch, action):
     cli.main()
     cli.main()
     assert keys[0] != keys[1]
-    assert all(__import__('re').fullmatch(r'ENV-' + action.upper() + r'-[0-9a-f]{12}', key) for key in keys)
+    assert all(__import__('re').fullmatch(r'ENV-' + action.upper() + ('-AFX' if action == 'update' else '') + r'-[0-9]{8}T[0-9]{12}Z', key) for key in keys)
 
 
 @pytest.mark.parametrize('action', ['init', 'update', 'check'])
@@ -496,3 +496,28 @@ def test_mcp_bare_update_rejected_without_operation(monkeypatch):
     result=call(mcp_server.create_server(),'afxx_run',{'command':'env update'})
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
     assert '请指定具体组件' in result.structuredContent['error']['message']
+
+
+@pytest.mark.parametrize('updates,component', [
+    ({'afx': 'latest'}, 'AFX'),
+    ({'torch_npu': '20261127'}, 'TORCH-NPU'),
+    ({'cann': 'latest', 'ops': True}, 'CANN-OPS'),
+    ({'torch_npu': 'latest', 'torch': '2.10.0+cpu'}, 'TORCH-TORCH-NPU'),
+    ({'afx': 'latest', 'triton_ascend': 'latest'}, 'AFX-TRITON-ASCEND'),
+])
+def test_update_id_contains_selected_components(env_cfg, monkeypatch, updates, component):
+    from afxx import jobs
+    import re
+    monkeypatch.setattr(jobs, 'submit', lambda c, r, key, dry: key)
+    request = {'command': 'update', 'updates': updates}
+    key = jobs.submit_environment(env_cfg, request, True)
+    assert re.fullmatch('ENV-UPDATE-' + component + '-[0-9]{8}T[0-9]{12}Z', key)
+    reverse = dict(request, updates=dict(reversed(list(updates.items()))))
+    assert jobs.submit_environment(env_cfg, reverse, True).startswith('ENV-UPDATE-' + component + '-')
+
+
+def test_update_preserves_custom_torch_index(env_cfg, tmp_path):
+    before, _ = managed(env_cfg, tmp_path)
+    env_cfg['python_env']['torch_index_url'] = 'https://download.pytorch.org/whl/cpu'
+    result = env.update_config(env_cfg, before, {'torch_npu': 'latest'})
+    assert result['python_env']['torch_index_url'] == env_cfg['python_env']['torch_index_url']

@@ -53,6 +53,7 @@ def cleanup_after_status(c, job_id, status):
 
 def worker(job):
     job = Path(job).resolve()
+    timed_job = False
     os.umask(0o077)
 
     def interrupted(signum, frame):
@@ -63,6 +64,9 @@ def worker(job):
     try:
         c = workflow_config.validate_config(workflow_common.read(job / "config.yaml"))
         request = workflow_common.read(job / "request.json")
+        if request.get("command") in ("init", "deploy"):
+            workflow_common.task_timing(job, start=True, task=request["command"])
+            timed_job = True
         workflow_common.require_code(
             request.get("command") in ("deploy", "init", "update", "replay", "check"),
             "INVALID_ARGUMENT", "unsupported worker command",
@@ -169,6 +173,9 @@ def worker(job):
         )
         print(str(exc), file=sys.stderr)
         return 1
+    finally:
+        if timed_job:
+            workflow_common.task_timing(job, finish=True)
 
 
 def local_preflight(command, dry_run=False):
@@ -280,6 +287,8 @@ def local_preflight(command, dry_run=False):
 
 
 def phase_error(phase):
+    if phase in {"cann_hardware_detect", "cann_release_select"} or (phase or "").startswith(("cann_download_", "cann_check_")):
+        return "CANN_PREPARE_FAILED"
     return {
         "platform_verify": "PLATFORM_VERIFY_FAILED",
         "environment_snapshot": "ENVIRONMENT_SNAPSHOT_FAILED",
@@ -447,6 +456,7 @@ def submit(c, request, request_id, dry_run):
                 "job": request_id,
                 "fingerprint": fingerprint,
                 "remote_relative": relative,
+                "remote_base": "workspace" if relative.startswith("ENV-UPDATE/") else "state_dir",
                 "local_relative": relative,
                 "prepared": False,
             }
@@ -497,12 +507,14 @@ def submit(c, request, request_id, dry_run):
                     workflow_source.verify(
                         local / "snapshot", workflow_common.read(local / "source.json")
                     )
+                source_reused = (request["command"] == "deploy" and not request.get("force") and prepare_source_reuse(c, local, Path(data["remote"])))
                 try:
                     workflow_common.run(
                         [
                             "npursync",
                             "-a",
                             "--checksum",
+                            *(["--exclude=/snapshot/"] if source_reused else []),
                             str(local) + "/",
                             c["connection"]["environment"] + ":" + data["remote"] + "/",
                         ],
@@ -673,6 +685,30 @@ def adapter_call(c, modules, bootstrap, arguments, timeout, unavailable):
     return result["data"]
 
 
+
+def prepare_source_reuse(c, local, remote_job):
+    modules = ('__init__.py', 'common.py', 'source.py', 'environment/__init__.py', 'environment/runtime.py')
+    bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib
+from pathlib import Path
+with tempfile.TemporaryDirectory(prefix='afxx-source-check-') as directory:
+    zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.argv[1]))).extractall(directory)
+    sys.path.insert(0,directory)
+    from afxx.source import prepare_reuse
+    from afxx.common import WorkflowError
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            data=prepare_reuse(json.loads(sys.argv[2]),Path(sys.argv[3]),json.loads(sys.argv[4]),json.loads(sys.argv[5]))
+        result={'data':data}
+    except WorkflowError as error:
+        result={'error':{'code':error.code,'message':str(error)}}
+    print(json.dumps(result))
+"""
+    return adapter_call(c, modules, bootstrap,
+                        [json.dumps(c), str(remote_job), json.dumps(workflow_common.read(local/'source.json')),
+                         json.dumps(workflow_common.read(local/'request.json'))],
+                        600, 'remote source comparison failed; retry the same request')
+
+
 def environment_check(c):
     local_preflight("status")
     modules = ("__init__.py", "common.py", "environment/__init__.py",
@@ -698,15 +734,23 @@ with tempfile.TemporaryDirectory(prefix='afxx-env-check-') as directory:
 def submit_environment(c, request, dry_run):
     """Allocate short IDs under a local lock; never reuse existing task records."""
     prefix = 'ENV-' + request['command'].upper() + '-'
+    if request['command'] == 'update':
+        from afxx.environment.python import validate_selection
+        updates = validate_selection(request.get('updates', {}))
+        components = [name.replace('_', '-').upper() for name in
+                      ('torch', 'torch_npu', 'afx', 'triton_ascend', 'cann', 'ops') if name in updates]
+        prefix += '-'.join(components) + '-'
     state = Path(c['local']['state_dir'])
     with workflow_common.lock(state / 'environment-id.lock'):
         while True:
-            key = prefix + uuid.uuid4().hex[:12]
-            if (state / 'requests' / (workflow_common.digest(key) + '.json')).exists() or (state / key).exists():
+            key = prefix + workflow_common.timestamp_id()
+            relative = workflow_common.grouped_path(request, key)
+            if (state / 'requests' / (workflow_common.digest(key) + '.json')).exists() or (state / relative).exists() or (state / key).exists():
                 continue
             if not dry_run:
                 code = "import json,sys; from pathlib import Path; print(json.dumps({'state':'success' if Path(sys.argv[1]).exists() else 'not_found'}))"
-                existing = remote(c, ['python3', '-c', code, str(Path(c['remote']['state_dir']) / key)])
+                base = c['remote']['workspace'] if request['command'] == 'update' else c['remote']['state_dir']
+                existing = remote(c, ['python3', '-c', code, str(Path(base) / relative)])
                 if existing['state'] != 'not_found':
                     continue
             return submit(c, request, key, dry_run)

@@ -14,7 +14,7 @@ def test_skills_upgrade_backups_and_removes_obsolete_files(tmp_path, monkeypatch
     target = tmp_path/'.agents/skills/afx-issue-repair'
     (target/'SKILL.md').write_text('old')
     (target/'obsolete.txt').write_text('old resource')
-    result = skills.install(upgrade=True)
+    result = skills.install(upgrade=True, backup=True)
     entry = result['skills'][0]
     assert Path(entry['backup'], 'SKILL.md').read_text() == 'old'
     assert not (target/'obsolete.txt').exists()

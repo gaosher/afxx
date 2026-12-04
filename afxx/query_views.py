@@ -155,45 +155,6 @@ def task_summary(tasks):
     }
 
 
-def validate_tasks_query(offset, limit, task_id=None):
-    from afxx.common import require
-    require(type(offset) is int and offset >= 0, "offset must be nonnegative")
-    require(type(limit) is int and 1 <= limit <= 100, "limit must be 1..100")
-    require(task_id is None or (type(task_id) is int and task_id > 0), "task-id must be positive")
-
-
-def issue_tasks(value, *, offset=0, limit=20, full=False, task_id=None, **filters):
-    validate_tasks_query(offset, limit, task_id)
-    tasks = value["tasks"]
-    selected = [t for t in tasks if (task_id is None or t.get("task_id") == task_id)
-                and all(expected is None or t.get(field) == expected for field, expected in filters.items())]
-    page = selected[offset:offset + limit]
-    fields = ("task_id", "case_key", "npu_arch", "backend", "status", "result", "function_status",
-              "fail_stage", "accuracy_status", "accuracy_ref", "attempts", "finished_at", "exec_uuid")
-    if not full:
-        rows = []
-        for task in page:
-            row = {key: bounded(task[key]) for key in fields if key in task}
-            for key in ("detail", "invalid_reason"):
-                if key in task:
-                    text = task[key]
-                    if isinstance(text, str):
-                        row[key] = text[:400]
-                        row[key + "_truncated"] = len(text) > 400
-                    elif text is None:
-                        row[key] = None
-                    else:
-                        row[key] = bounded(text)
-                        row[key + "_truncated"] = row[key] != text
-            rows.append(row)
-        page = rows
-    next_offset = offset + len(page) if offset + len(page) < len(selected) else None
-    return {"issue_id": value["issue_id"], "round_no": value["round_no"], **task_summary(tasks),
-            "matched_count": len(selected), "returned_count": len(page), "offset": offset,
-            "next_offset": next_offset, "has_more": next_offset is not None,
-            "tasks": page, "full_available": True}
-
-
 def issue_status(value, full=False):
     if full:
         return value
@@ -210,7 +171,12 @@ def issue_status(value, full=False):
             and ((task.get("result") and task["result"] != "pass")
                  or (not task.get("result") and task.get("status") in ("invalid", "cancelled")))
         })
-        out[name]["tasks_omitted"] = True
+        fields = ("task_id", "case_key", "npu_arch", "backend", "status", "result", "function_status", "fail_stage")
+        out[name]["tasks"] = [
+            {**{key: task[key] for key in fields if key in task}, "exec_uuid": task.get("exec_uuid")}
+            for task in tasks
+        ]
+        out[name]["tasks_compacted"] = True
     return out
 
 

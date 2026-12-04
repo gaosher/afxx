@@ -42,6 +42,19 @@ def update(c, request_id, run, kind, **fields):
         common.write(path, group)
 
 
+def auto_request_id(c, kind):
+    """Reserve a new group before releasing the allocation lock."""
+    state = Path(c["local"]["state_dir"])
+    with common.lock(state / "group-id.lock"):
+        while True:
+            identity = kind.upper() + "-" + common.timestamp_id()
+            path = _path(c, identity, kind)
+            if path.exists() or (state / identity).exists():
+                continue
+            common.write(path, {"request_id": identity, "context": _context(c), "runs": []})
+            return identity
+
+
 def submit(c, request, request_id, dry_run=False, *, kind):
     path = _path(c, request_id, kind)
     with common.lock(path.with_suffix(".lock")):

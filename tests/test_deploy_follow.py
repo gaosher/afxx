@@ -96,3 +96,18 @@ def test_env_check_rejects_dry_run(submitted, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['afxx', 'env', 'check', '--dry-run'])
     with pytest.raises(common.WorkflowError, match='unrecognized arguments'):
         cli.main()
+
+
+def test_init_follows_logs_after_submission(submitted, monkeypatch):
+    from afxx import credentials
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', 'init'])
+    monkeypatch.setattr(config, 'config', lambda *_: {
+        'python_env': {}, 'connection': {'environment': 'test-npu'}})
+    monkeypatch.setattr(jobs, 'submit_environment', lambda *a: {
+        'job': 'ENV-INIT-test', 'remote': '/state/ENV-INIT-test', 'state': 'queued'})
+    monkeypatch.setattr(credentials, 'complete_init', lambda c, j, data: data)
+    calls = []
+    monkeypatch.setattr(common, 'run', lambda args, **kw: calls.append(args))
+    assert cli.main()['state'] == 'success'
+    assert calls[0][:2] == ['npussh', 'test-npu']
+    assert shlex.split(calls[0][2])[-3:] == ['/state/ENV-INIT-test', 'follow', 'init']

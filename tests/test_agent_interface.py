@@ -293,6 +293,7 @@ def test_cleaned_submission_cannot_restart_missing_remote_job(cfg, monkeypatch):
 
 
 def test_status_cleans_snapshot_after_lost_launch_reply(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "prepare_source_reuse", lambda *a: False)
     status = {"state": "not_found"}
 
     def query(c, job, action="status"):
@@ -318,6 +319,7 @@ def test_status_cleans_snapshot_after_lost_launch_reply(cfg, monkeypatch):
 
 
 def test_upload_failure_retains_snapshot(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "prepare_source_reuse", lambda *a: False)
     monkeypatch.setattr(workflow_jobs, "query_job", lambda *a: {"state": "not_found"})
     original = workflow_common.run
 

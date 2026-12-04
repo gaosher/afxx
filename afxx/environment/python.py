@@ -74,7 +74,7 @@ def url(value):
 def validate(c, mode, target):
     p = c.get("python_env")
     require(
-        isinstance(p, dict) and set(p) - {"triton_ascend"} == FIELDS,
+        isinstance(p, dict) and set(p) - {"triton_ascend", "uv_download_mirror", "python_install_mirror"} == FIELDS,
         "fill the python_env configuration section",
     )
     # Resolve tools on the NPU host, after the configuration has been transferred.
@@ -211,6 +211,8 @@ def uv_env(c):
     env = clean_env()
     env["UV_CACHE_DIR"] = str(Path(c["python_env"]["state_dir"]) / "uv-cache")
     env["UV_PYTHON_DOWNLOADS"] = "never"
+    if c["python_env"].get("index_url"):
+        env["UV_DEFAULT_INDEX"] = c["python_env"]["index_url"]
     return env
 
 
@@ -220,7 +222,10 @@ def uv(c, args, job):
     )
     with (job / "uv.log").open("a") as log:
         return workflow_common.run(
-            [c["python_env"]["uv_bin"], "--no-config", *args],
+            [c["python_env"]["uv_bin"],
+             *(["--config-file", str(job / "uv.toml")]
+               if args[:2] == ["pip", "compile"] and (job / "uv.toml").is_file()
+               else ["--no-config"]), *args],
             env=uv_env(c),
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -320,7 +325,12 @@ def resolve(c, artifacts, job, previous=None, changed=()):
             + json.dumps(p["torch_index_url"])
             + "\n"
         )
+        if p["torch_index_url"].rstrip("/") == workflow_config.package_source("torch_cpu_index").rstrip("/"):
+            text += 'format = "flat"\n'
         sources["torch"] = "torch-cpu"
+    # Explicit configuration keeps named indexes active despite disabling ambient config.
+    indexes = text[text.find("\n[[tool.uv.index]]"):] if "[[tool.uv.index]]" in text else ""
+    (job / "uv.toml").write_text(indexes.replace("tool.uv.index", "index"))
     if sources:
         text += "\n[tool.uv.sources]\n"
         text += "".join(json.dumps(name) + " = { index = " + json.dumps(index) + " }\n"
@@ -717,10 +727,12 @@ def install(c, job):
         previous = workflow_common.read(state_path(c))
         require(
             c.get("environment_lock") and previous.get("runtime") == c["runtime"],
-            "environment state directory already contains a manifest; use a fresh workflow_root",
+            "environment state directory already contains a manifest; use a fresh afxx_root",
         )
+    workflow_common.phase(job, "python_check")
     bootstrap.check_python(p["base_python"], job)
     af_cann_env.ensure(c, job)
+    workflow_common.phase(job, "venv_create")
     managed_uv = Path(p["uv_bin"]) == target / "bin/uv"
     if managed_uv:
         workflow_common.run(
@@ -730,6 +742,7 @@ def install(c, job):
         uv(c, ["venv", "--python", p["base_python"], "--seed", str(target)], job)
     workflow_common.write(state_path(c), {"state": "installing", "manager": "uv"})
     try:
+        workflow_common.phase(job, "python_tools")
         if managed_uv:
             index = ["--index-url", p["index_url"]] if p["index_url"] else []
             workflow_common.run(
@@ -750,8 +763,10 @@ def install(c, job):
             ["pip", "install", "--python", workflow_runtime.python(c), "packaging"],
             job,
         )
+        workflow_common.phase(job, "package_download")
         artifacts = {name: artifact(c, name, job) for name in DISTRIBUTIONS
                      if name != "triton_ascend" or c["python_env"].get(name) is not None}
+        workflow_common.phase(job, "dependency_resolve")
         pins = c.get("environment_lock")
         if pins:
             require(
@@ -768,8 +783,11 @@ def install(c, job):
             locked = restore_lock(c, pins)
         else:
             locked = resolve(c, artifacts, job)
+        workflow_common.phase(job, "package_install")
         sync(c, locked, job)
+        workflow_common.phase(job, "environment_verify")
         verify(c, job, initial=True)
+        workflow_common.phase(job, "environment_record")
         cann = installed_cann(c, job)
         manifest = ready(
             c, artifacts, locked, cann, dict(c.get("cann", {}), date=cann["date"])
@@ -832,9 +850,11 @@ def update_config(c, before, selection):
                                  "INVALID_ARGUMENT", "changing torch requires --torch-npu DATE|latest")
     p["stable_requirements"] = ["torch==" + target_torch if v.startswith("torch==") else v
                                 for v in p["stable_requirements"]]
-    # The normalized config may have selected a CPU index for an unrelated init pin.
-    p["torch_index_url"] = (workflow_config.package_source("torch_cpu_index")
-                            if target_torch.endswith("+cpu") else None)
+    # Keep explicit source overrides when updating an installed environment.
+    configured_index = p["torch_index_url"]
+    default_index = workflow_config.package_source("torch_cpu_index")
+    if configured_index is None or configured_index == default_index:
+        p["torch_index_url"] = default_index if target_torch.endswith("+cpu") else None
     if "torch_npu" in selection:
         p["torch_npu"].update(version=target_torch.split("+")[0], date=selection["torch_npu"], sha256=None)
     if "afx" in selection:
@@ -1128,6 +1148,8 @@ def execute_environment(c, job, mode, component):
     print("Environment task: " + str(job), flush=True)
     # Same CANN lock as deployment/replay, plus a canonical venv lock independent of config.
     env_lock = workflow_runtime.venv_lock(c)
+    if mode == "init":
+        workflow_common.phase(job, "environment_lock_wait")
     with (
         workflow_common.lock(state_path(c).with_suffix(".lock")),
         workflow_common.lock(env_lock),

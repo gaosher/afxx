@@ -150,6 +150,48 @@ def verify(root, manifest):
     )
 
 
+
+def matches(root, manifest):
+    """Compare actual source bytes, modes and links, excluding build artifacts."""
+    try:
+        return (root.is_dir() and not root.is_symlink()
+                and inventory(root) == set(manifest['files'])
+                and workflow_common.digest(manifest['files']) == manifest['sha256']
+                and all(entry(safe_path(root, name)) == expected
+                        for name, expected in manifest['files'].items()))
+    except (OSError, ValueError):
+        return False
+
+
+def prepare_reuse(c, job, manifest, request):
+    """Freeze matching remote bytes so later deploys cannot invalidate reuse."""
+    from afxx.environment import runtime
+    source = Path(c['remote']['source_dir'])
+    source_lock = runtime.registry(c).parent / ('source-' + workflow_common.digest(str(source.resolve())) + '.lock')
+    with workflow_common.lock(source_lock):
+        if not (source / '.af-workflow').is_file() or not matches(source, manifest):
+            return False
+        workflow_common.require(not job.is_symlink(), 'unsafe job directory')
+        job.mkdir(parents=True, exist_ok=True)
+        receipt = job / 'request.json'
+        workflow_common.require_code(not receipt.exists() or workflow_common.read(receipt) == request,
+                                     'REMOTE_PATH_CONFLICT', 'remote run belongs to another request')
+        workflow_common.write(receipt, request)
+        target = job / 'snapshot'
+        workflow_common.require(not target.is_symlink(), 'unsafe snapshot directory')
+        if target.exists():
+            shutil.rmtree(target)
+        target.mkdir()
+        for name in manifest['files']:
+            destination = safe_path(target, name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(safe_path(source, name), destination, follow_symlinks=False)
+        if not matches(target, manifest):
+            shutil.rmtree(target)
+            return False
+        return True
+
+
 def cleanup_snapshot(job, reason):
     """Delete only the task-owned snapshot; record cleanup in its existing manifest."""
     path = job / "snapshot"
@@ -188,6 +230,12 @@ def sync_source(c, job):
     )
     new = workflow_common.read(job / "source.json")
     verify(job / "snapshot", new)
+    request = workflow_common.read(job / "request.json") if (job / "request.json").is_file() else {}
+    if not request.get("force") and marker.exists() and matches(source, new):
+        workflow_common.update_record(job / 'result.json', source_sync={'state': 'reused', 'sha256': new['sha256']})
+        print('[sync] remote source matches snapshot; reusing workspace', flush=True)
+        cleanup_snapshot(job, 'source_reused')
+        return source, new
     # Mark the dedicated directory before transfer so an interrupted sync can retry.
     # File ownership and previous checksums are not needed for mirror synchronization.
     workflow_common.write(marker, {"managed": True})
@@ -200,5 +248,6 @@ def sync_source(c, job):
         inventory(source) == set(new["files"]), "source file set mismatch after sync"
     )
     verify(source, new)
+    workflow_common.update_record(job / "result.json", source_sync={"state": "synced", "sha256": new["sha256"]})
     cleanup_snapshot(job, "source_sync_verified")
     return source, new

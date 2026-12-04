@@ -14,7 +14,7 @@ def view(c, entry, full=False):
     raw = jobs.query_job(c, entry["execution"])
     out.update({key: raw[key] for key in ("state", "phase", "error", "error_code", "log") if key in raw})
     summary = status_view(raw)
-    for key in ("available_details", "client_coordination", "installation_state", "exit_code", "artifact"):
+    for key in ("available_details", "client_coordination", "installation_state", "source_sync", "reused_from", "exit_code", "artifact"):
         if key in summary:
             out[key] = summary[key]
     checks = raw.get("environment.json", {}).get("dependencies")

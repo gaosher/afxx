@@ -40,16 +40,20 @@ def test_symlink_target_is_preserved(tmp_path, monkeypatch):
     assert (root / "afx-issue-repair").is_symlink()
 
 
-@pytest.mark.parametrize("agent", skills.AGENTS)
+@pytest.mark.parametrize("agent", (*skills.AGENTS, None))
 def test_cli_requires_no_workflow_config(tmp_path, monkeypatch, agent):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
-    proc = subprocess.run([sys.executable, "-m", "afxx.cli", "skills", "install", "--agent", agent],
+    proc = subprocess.run([sys.executable, "-m", "afxx.cli", "skills", "install"] +
+                          (["--agent", agent] if agent else []),
                           capture_output=True, text=True, check=True)
     result = json.loads(proc.stdout)
     assert result["ok"] and result["command"] == "skills install"
     assert len(result["data"]["skills"]) == 2
-    assert result["data"]["agent"] == agent
+    assert result["data"]["agent"] == (agent or "codex")
+    if agent is None:
+        assert all(Path(entry["path"]).parent == tmp_path / ".agents" / "skills"
+                   for entry in result["data"]["skills"])
 
 
 def test_bundled_repair_markdown_links_resolve():
@@ -90,7 +94,7 @@ def test_agent_install_upgrade_and_isolation(tmp_path, monkeypatch, agent, direc
     with pytest.raises(common.WorkflowError) as error:
         skills.install(agent=agent)
     assert error.value.code == "SKILL_CONFLICT"
-    upgraded = skills.install(agent=agent, upgrade=True)
+    upgraded = skills.install(agent=agent, upgrade=True, backup=True)
     assert (Path(upgraded["skills"][0]["backup"]) / "SKILL.md").read_text() == "local edit"
     assert (target / "SKILL.md").read_text() != "local edit"
     assert all(entry["reused"] for entry in skills.install(agent=agent, upgrade=True)["skills"])
@@ -115,14 +119,44 @@ def test_invalid_agent_does_not_write(tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("agent", skills.AGENTS)
-def test_cli_upgrade_routes_target(tmp_path, monkeypatch, agent):
+@pytest.mark.parametrize("agent", (*skills.AGENTS, None))
+@pytest.mark.parametrize("backup", [False, True])
+def test_cli_upgrade_routes_target(tmp_path, monkeypatch, agent, backup):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
-    command = [sys.executable, "-m", "afxx.cli", "skills", "upgrade", "--agent", agent]
+    command = [sys.executable, "-m", "afxx.cli", "skills", "upgrade"] + (["--agent", agent] if agent else [])
+    if backup:
+        command.append("--backup")
     result = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
-    assert result["ok"] and result["data"]["agent"] == agent
+    assert result["ok"] and result["data"]["agent"] == (agent or "codex")
     target = Path(result["data"]["skills"][0]["path"])
     (target / "SKILL.md").write_text("user edit")
     result = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
-    assert (Path(result["data"]["skills"][0]["backup"]) / "SKILL.md").read_text() == "user edit"
+    entry = result["data"]["skills"][0]
+    assert (target / "SKILL.md").read_text() != "user edit"
+    if backup:
+        assert (Path(entry["backup"]) / "SKILL.md").read_text() == "user edit"
+    else:
+        assert entry["backup"] is None
+        assert not list(target.parent.parent.glob("afxx-skills-*"))
+
+
+@pytest.mark.parametrize("backup", [False, True])
+def test_upgrade_failure_restores_old_skill(tmp_path, monkeypatch, backup):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    skills.install()
+    target = tmp_path / ".agents/skills/afx-issue-repair"
+    (target / "SKILL.md").write_text("local edit")
+    original_rename = Path.rename
+
+    def fail_install(path, destination):
+        if path.name.startswith(".afxx-"):
+            raise OSError("replacement failed")
+        return original_rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", fail_install)
+    with pytest.raises(OSError, match="replacement failed"):
+        skills.install(upgrade=True, backup=backup)
+    assert (target / "SKILL.md").read_text() == "local edit"
+    assert not list(target.parent.parent.glob("afxx-skills-*"))
+    assert not [path for path in target.parent.glob(".afxx-*") if path.is_dir()]

@@ -1,0 +1,229 @@
+"""Reuse requires exact source bytes and verified installed provenance."""
+import copy
+from pathlib import Path
+import pytest
+from afxx import source, common, execution, jobs
+from afxx.environment import runtime
+from test_afxx import job_snapshot
+
+
+def test_matching_remote_snapshot_skips_upload_and_survives_later_changes(cfg, tmp_path, monkeypatch):
+    remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
+    local = job_snapshot(cfg, tmp_path/'local-job')
+    manifest = common.read(local/'source.json')
+    job = tmp_path/'remote-job'
+    request = {'command': 'deploy', 'execution_id': 'new'}
+    assert source.prepare_reuse(cfg, job, manifest, request)
+    common.write(job/'source.json', manifest)
+    # The remote snapshot must not share writable inodes with the workspace.
+    (remote/'build.sh').write_text('subsequent deploy')
+    source.sync_source(cfg, job)
+    assert (remote/'build.sh').read_bytes() == (local/'snapshot/build.sh').read_bytes()
+    assert common.read(job/'result.json')['source_sync']['state'] == 'synced'
+
+
+@pytest.mark.parametrize('change', ['content', 'mode', 'missing', 'extra', 'link'])
+def test_source_comparison_detects_all_drift(cfg, tmp_path, change):
+    remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
+    local = job_snapshot(cfg, tmp_path/'local-job')
+    target = remote/'old.cpp'
+    if change == 'content': target.write_text('drift')
+    elif change == 'mode': target.chmod(0o755)
+    elif change == 'missing': target.unlink()
+    elif change == 'extra': (remote/'extra.cpp').write_text('extra')
+    else:
+        target.unlink(); target.symlink_to('build.sh')
+    assert not source.prepare_reuse(cfg, tmp_path/'new', common.read(local/'source.json'), {})
+
+
+def test_identical_source_skips_rsync_but_ignores_build_products(cfg, tmp_path, monkeypatch):
+    remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
+    (remote/'build').mkdir(); (remote/'build/object').write_text('cached')
+    second = job_snapshot(cfg, tmp_path/'second')
+    monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('must not rsync'))
+    source.sync_source(cfg, second)
+    assert common.read(second/'result.json')['source_sync']['state'] == 'reused'
+    assert (remote/'build/object').read_text() == 'cached'
+
+
+@pytest.mark.parametrize('matching', [True, False])
+def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, monkeypatch, matching):
+    from test_agent_interface import request
+    monkeypatch.setattr(jobs, 'query_job', lambda c, job, action: {'state': 'not_found' if action == 'prepare' else 'queued'})
+    calls = []
+    monkeypatch.setattr(jobs, 'prepare_source_reuse', lambda *a: matching)
+    original = common.run
+    def run(argv, **kwargs):
+        if argv[0] == 'npursync': calls.append(argv); return
+        return original(argv, **kwargs)
+    monkeypatch.setattr(common, 'run', run)
+    jobs.submit(cfg, request('deploy'), 'reuse-test', False)
+    assert len(calls) == 1
+    assert ('--exclude=/snapshot/' in calls[0]) == matching
+
+
+@pytest.fixture
+def installed(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, 'registry', lambda c: tmp_path/'registry')
+    job = job_snapshot(cfg, tmp_path/'previous')
+    manifest = common.read(job/'source.json')
+    evidence = {k: {'path': '/installed/'+k, 'sha256': k} for k in ('pyautofuse','adapter','codegen')}
+    record = {'state':'success', 'job':'previous', 'environment':cfg['connection']['environment'],
+              'install_root':str(Path(cfg['runtime']['install_root']).resolve()),
+              'source':{'path':str(job/'source.json'), 'sha256':common.sha(job/'source.json'),
+                        'snapshot_sha256':manifest['sha256'], 'base_commit':manifest['base_commit']},
+              'build_identity':execution.build_identity(cfg), 'runtime':evidence,
+              'client_coordination':{'state':'restored'}, 'package':'/original/package.run'}
+    common.write(job/'result.json', record)
+    common.write(tmp_path/'registry.json', runtime.deployment_reference(job/'result.json'))
+    monkeypatch.setattr(runtime, 'probe', lambda *a, **kw: copy.deepcopy(evidence))
+    new = job_snapshot(cfg, tmp_path/'new')
+    common.write(new/'result.json', {'source_sync':{'state':'reused'}})
+    return new, manifest, evidence, job
+
+
+def test_installed_reuse_records_current_run_without_installing(cfg, installed, monkeypatch):
+    job, manifest, _, previous = installed
+    monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('no build or install'))
+    assert execution.reuse_installed(cfg, job, manifest, {})
+    record = runtime.current_deployment(cfg, job/'result.json')
+    assert record['installation_state'] == 'reused'
+    assert record['reused_from'] == str((previous/'result.json').resolve())
+    assert 'client_coordination' not in record
+
+
+@pytest.mark.parametrize('change', ['source','config','path','hash','failed','old_record','receipt'])
+def test_installed_reuse_rejects_mismatches(cfg, installed, monkeypatch, change):
+    job, manifest, evidence, previous = installed
+    if change == 'source': manifest = dict(manifest, sha256='different')
+    elif change == 'config': cfg['build']['enable_mlir'] = not cfg['build']['enable_mlir']
+    elif change in ('path','hash'):
+        evidence['pyautofuse']['path' if change == 'path' else 'sha256'] = 'different'
+    else:
+        record = common.read(previous/'result.json')
+        if change == 'failed': record['state'] = 'failed'
+        elif change == 'old_record': record.pop('build_identity')
+        else: record['package'] = 'tampered'
+        common.write(previous/'result.json', record)
+        if change != 'receipt':
+            common.write(runtime.registry(cfg).with_suffix('.json'), runtime.deployment_reference(previous/'result.json'))
+    assert not execution.reuse_installed(cfg, job, manifest, {})
+
+
+def test_remote_adapter_stages_matching_source_without_network(cfg, tmp_path, monkeypatch):
+    import shlex
+    import subprocess
+    import sys
+    source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
+    local = job_snapshot(cfg, tmp_path/'submission')
+    common.write(local/'request.json', {'command':'deploy','execution_id':'new'})
+    original = common.capture
+    def capture(argv, **kwargs):
+        assert argv[0] == 'npussh'
+        command = shlex.split(argv[2])
+        return subprocess.run([sys.executable, *command[1:]], stdin=kwargs['stdin'],
+                              text=True, capture_output=True, check=True).stdout
+    monkeypatch.setattr(common, 'capture', capture)
+    remote = tmp_path/'remote-job'
+    assert jobs.prepare_source_reuse(cfg, local, remote)
+    assert source.matches(remote/'snapshot', common.read(local/'source.json'))
+
+
+def test_reuse_is_visible_in_deploy_status(cfg, installed, monkeypatch):
+    from afxx import deploy_runs
+    job, manifest, _, _ = installed
+    assert execution.reuse_installed(cfg, job, manifest, {})
+    monkeypatch.setattr(jobs, 'query_job', lambda *a: {
+        'state':'success', 'task_type':'deploy', 'result.json':common.read(job/'result.json')})
+    result = deploy_runs.view(cfg, {'execution':'new','dry_run':False,'run':2})
+    assert result['installation_state'] == 'reused'
+    assert result['source_sync']['state'] == 'reused'
+    assert result['reused_from']
+
+
+def test_deploy_reuses_install_without_build_or_client_restart(cfg, installed, monkeypatch):
+    from afxx.afx import launcher
+    job, _, _, _ = installed
+    monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
+    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
+    monkeypatch.setattr(launcher, 'control', lambda *a, **k: pytest.fail('must not restart client'))
+    original = common.run
+    def run(argv, **kwargs):
+        assert argv[0] != 'bash', 'must not build or install'
+        return original(argv, **kwargs)
+    monkeypatch.setattr(common, 'run', run)
+    execution.deploy(cfg, job)
+    assert common.read(job/'result.json')['installation_state'] == 'reused'
+    assert not (job/'packages').exists()
+
+
+@pytest.mark.parametrize('force', [False, True])
+def test_force_uploads_even_matching_source(cfg, tmp_path, monkeypatch, force):
+    from test_agent_interface import request
+    monkeypatch.setattr(jobs, 'query_job', lambda c, job, action: {'state': 'not_found' if action == 'prepare' else 'queued'})
+    monkeypatch.setattr(jobs, 'prepare_source_reuse', lambda *a: True)
+    calls = []
+    original = common.run
+    def run(argv, **kwargs):
+        if argv[0] == 'npursync': calls.append(argv); return
+        return original(argv, **kwargs)
+    monkeypatch.setattr(common, 'run', run)
+    jobs.submit(cfg, dict(request('deploy'), force=force), 'force-upload', False)
+    assert ('--exclude=/snapshot/' in calls[0]) == (not force)
+
+
+def test_force_syncs_matching_workspace(cfg, tmp_path, monkeypatch):
+    source.sync_source(cfg, job_snapshot(cfg, tmp_path / 'first-force'))
+    job = job_snapshot(cfg, tmp_path / 'second-force')
+    common.write(job / 'request.json', {'force': True})
+    calls = []
+    original = common.run
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return original(argv, **kwargs)
+    monkeypatch.setattr(common, 'run', run)
+    source.sync_source(cfg, job)
+    assert calls
+    assert common.read(job / 'result.json')['source_sync']['state'] == 'synced'
+
+
+@pytest.mark.parametrize('clean', [False, True])
+def test_rebuild_options_skip_package_reuse_and_clean_only_build(cfg, tmp_path, monkeypatch, clean):
+    job = job_snapshot(cfg, tmp_path / 'rebuild')
+    common.write(job / 'request.json', {'clean': clean, 'force': not clean})
+    remote = Path(cfg['remote']['source_dir'])
+    remote.mkdir(parents=True, exist_ok=True)
+    (remote / 'build').mkdir()
+    (remote / 'build' / 'old-cache').touch()
+    (remote / 'keep').touch()
+    monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
+    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
+    monkeypatch.setattr(source, 'sync_source', lambda *a: (remote, {}))
+    monkeypatch.setattr(execution, 'reuse_installed', lambda *a: pytest.fail('must rebuild'))
+    def build(*a, **kw):
+        assert (remote / 'build' / 'old-cache').exists() == (not clean)
+        assert (remote / 'keep').exists()
+        raise RuntimeError('reached build')
+    monkeypatch.setattr(common, 'run', build)
+    with pytest.raises(RuntimeError, match='reached build'):
+        execution.deploy(cfg, job)
+
+
+def test_clean_refuses_build_symlink(cfg, tmp_path, monkeypatch):
+    job = job_snapshot(cfg, tmp_path / 'clean-symlink')
+    common.write(job / 'request.json', {'clean': True})
+    remote = Path(cfg['remote']['source_dir'])
+    remote.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'keep').touch()
+    (remote / 'build').symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
+    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
+    monkeypatch.setattr(source, 'sync_source', lambda *a: (remote, {}))
+    with pytest.raises(ValueError, match='symlink'):
+        execution.deploy(cfg, job)
+    assert (outside / 'keep').exists()

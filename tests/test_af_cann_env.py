@@ -112,6 +112,12 @@ def test_cann_install_cleans_only_successful_downloads(tmp_path, monkeypatch, fa
             "release": "2026111201",
         },
     )
+    phases = []
+    original_phase = workflow_common.phase
+    def phase(job, name, **kwargs):
+        phases.append(name)
+        return original_phase(job, name, **kwargs)
+    monkeypatch.setattr(workflow_common, "phase", phase)
     temporary = tmp_path / "downloads"
 
     def mkdtemp(*, prefix, dir):
@@ -168,6 +174,9 @@ def test_cann_install_cleans_only_successful_downloads(tmp_path, monkeypatch, fa
     assert not (job / "cann-packages").exists()
     assert report["state"] == ("invalid" if fail_install else "ready")
     assert all(item["sha256"] for item in report["artifacts"])
+    assert phases == ["cann_hardware_detect", "cann_release_select",
+                      "cann_download_toolkit", "cann_check_toolkit",
+                      "cann_download_ops", "cann_check_ops", "cann_install"]
     if not fail_install:
         assert report["cleanup"]["state"] == "complete"
     assert e.ready(root)
@@ -286,3 +295,44 @@ def test_no_driver_detected_preserves_environment(monkeypatch):
     monkeypatch.setattr(e, 'driver_library_dirs', lambda: [])
     monkeypatch.delenv('LD_LIBRARY_PATH', raising=False)
     assert e.npu_smi_environment({})['LD_LIBRARY_PATH'] == ''
+
+
+@pytest.mark.parametrize('upgrade', [False, True])
+@pytest.mark.parametrize('failure', [False, True])
+def test_install_output_is_separate_for_init_and_update(tmp_path, capsys, upgrade, failure):
+    import subprocess
+    root = tmp_path / 'Ascend'
+    job = tmp_path / 'job'
+    job.mkdir()
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+    installer = downloads / 'ops.run'
+    installer.write_text('echo stdout-detail\necho stderr-detail >&2\n' + ('exit 7\n' if failure else 'exit 0\n'))
+    report = {
+        'download_dir': str(downloads), 'version': '9.3.0', 'release': 'fixture',
+        'ops_upgrade': upgrade,
+        'artifacts': [{'component': 'ops', 'path': str(installer), 'sha256': workflow_common.sha(installer)}],
+    }
+    c = {'runtime': {'install_root': str(root)}}
+    if failure:
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            e.install_release(c, job, report, upgrade=upgrade)
+        assert caught.value.returncode == 7
+    else:
+        e.install_release(c, job, report, upgrade=upgrade)
+    detail = (job / 'cann-install.log').read_text()
+    assert 'stdout-detail' in detail and 'stderr-detail' in detail
+    output = capsys.readouterr().out
+    assert '开始安装' in output and '耗时' in output
+    assert ('stdout-detail' in output) == failure
+    assert ('stderr-detail' in output) == failure
+    assert ('安装失败' if failure else '安装完成') in output
+    assert report['install_log'] == str(job / 'cann-install.log')
+    assert report['state'] == ('invalid' if failure else 'ready')
+
+
+@pytest.mark.parametrize('phase', ['cann_hardware_detect', 'cann_release_select',
+                                  'cann_download_toolkit', 'cann_check_ops', 'cann_check_nnal'])
+def test_cann_preparation_error_code_is_preserved(phase):
+    from afxx.jobs import phase_error
+    assert phase_error(phase) == 'CANN_PREPARE_FAILED'

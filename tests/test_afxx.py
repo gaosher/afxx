@@ -213,7 +213,7 @@ def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
     assert cached.read_bytes() == b"existing"
     assert sum("build.sh" in command for command in commands) == 2
     assert not any("--upgrade" in a for a in commands)
-    assert not (job / "result.json").exists()
+    assert workflow_common.read(job / "result.json").get("state") != "success"
 
 
 def test_cli_dry_run_never_connects(cfg, tmp_path):
@@ -905,11 +905,11 @@ def test_deployment_reference_rejects_changed_evidence(
         workflow_runtime.current_deployment(cfg, path)
 
 
-def test_workflow_root_derives_all_managed_paths(cfg):
+def test_afxx_root_derives_all_managed_paths(cfg):
     raw = minimal_config(cfg)
     raw.pop("remote")
     raw.pop("runtime")
-    raw["workflow_root"] = "/fixture/workflow"
+    raw["afxx_root"] = "/fixture/workflow"
     raw["python_env"] = {}
     c = workflow_config.validate_config(workflow_config.normalize_config(raw))
     assert c["runtime"] == {
@@ -923,9 +923,9 @@ def test_workflow_root_derives_all_managed_paths(cfg):
         c["replay"]["results_dir"],
         c["python_env"]["state_dir"],
     ]:
-        assert Path(path).is_relative_to(raw["workflow_root"])
+        assert Path(path).is_relative_to(raw["afxx_root"])
     assert workflow_config.normalize_config(c) == c
-    assert "workflow_root" not in c
+    assert "afxx_root" not in c
 
 
 @pytest.mark.parametrize(
@@ -941,25 +941,25 @@ def test_workflow_root_derives_all_managed_paths(cfg):
         42,
     ],
 )
-def test_invalid_workflow_root(cfg, root):
+def test_invalid_afxx_root(cfg, root):
     raw = minimal_config(cfg)
     raw.pop("remote")
-    raw["workflow_root"] = root
-    with pytest.raises(ValueError, match="invalid workflow_root"):
+    raw["afxx_root"] = root
+    with pytest.raises(ValueError, match="invalid afxx_root"):
         workflow_config.normalize_config(raw)
 
 
-def test_workflow_root_rejects_ambiguous_workspace(cfg):
+def test_afxx_root_rejects_ambiguous_workspace(cfg):
     raw = minimal_config(cfg)
-    raw["workflow_root"] = "/fixture/workflow"
+    raw["afxx_root"] = "/fixture/workflow"
     with pytest.raises(ValueError, match="not both"):
         workflow_config.normalize_config(raw)
 
 
-def test_workflow_root_explicit_paths_preserve_existing_environment(cfg):
+def test_afxx_root_explicit_paths_preserve_existing_environment(cfg):
     raw = minimal_config(cfg)
     raw.pop("remote")
-    raw["workflow_root"] = "/fixture/workflow"
+    raw["afxx_root"] = "/fixture/workflow"
     c = workflow_config.validate_config(workflow_config.normalize_config(raw))
     assert c["runtime"] == cfg["runtime"]
     assert c["remote"]["state_dir"] == "/fixture/workflow/workflow-state"
@@ -1001,7 +1001,7 @@ def test_cann_install_root_override(cfg):
     raw = minimal_config(cfg)
     raw.pop("remote")
     raw.pop("runtime")
-    raw.update(workflow_root="/fixture/workflow", cann={"install_root": None})
+    raw.update(afxx_root="/fixture/workflow", cann={"install_root": None})
     assert (
         workflow_config.normalize_config(raw)["runtime"]["install_root"]
         == "/fixture/workflow/Ascend"

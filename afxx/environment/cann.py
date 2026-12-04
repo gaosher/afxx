@@ -10,6 +10,8 @@ import platform
 import re
 import shutil
 import sys
+import subprocess
+import time
 import tempfile
 import urllib.parse
 import urllib.request
@@ -265,8 +267,9 @@ def ensure(c, job):
         ),
         "invalid driver library directories",
     )
-    workflow_common.phase(job, "cann_preflight")
+    workflow_common.phase(job, "cann_hardware_detect")
     family, hardware = select_ops(cfg)
+    workflow_common.phase(job, "cann_release_select")
     pins = c.get("environment_lock", {}).get("cann")
     if pins and pins.get("components"):
         release = select_release(dict(cfg, nnal=False), None, platform.machine(), pins["release"])
@@ -336,6 +339,7 @@ def download_release(c, job, release, hardware, pins=None):
             if pinned:
                 base = https(c["cann"]["repository_url"]).rstrip("/") + "/" + pinned["release"] + "/"
             address = urllib.parse.urljoin(base, name)
+            workflow_common.phase(job, "cann_download_" + component)
             with (
                 urllib.request.urlopen(https(address), timeout=60) as response,
                 path.with_suffix(".part").open("xb") as output,
@@ -343,6 +347,7 @@ def download_release(c, job, release, hardware, pins=None):
                 https(response.url)
                 shutil.copyfileobj(response, output)
             path.with_suffix(".part").replace(path)
+            workflow_common.phase(job, "cann_check_" + component)
             if pins:
                 hashes = {item["name"]: item["sha256"] for item in pins["artifacts"]}
                 workflow_common.require(
@@ -381,8 +386,17 @@ def install_release(c, job, report, upgrade=False):
         for k, v in os.environ.items()
         if k not in {"VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"}
     }
+    install_log = job / "cann-install.log"
+    report["install_log"] = str(install_log)
+    offset = 0
+    started = time.monotonic()
+    component = "cann"
     try:
         for item in artifacts:
+            component = item["component"]
+            started = time.monotonic()
+            offset = install_log.stat().st_size if install_log.exists() else 0
+            print(f"[cann] {component} 开始安装；完整日志: {install_log}", flush=True)
             command = ["bash", item["path"], "--install-path=" + str(root), "--quiet"]
             if item["component"] == "toolkit":
                 command.append("--upgrade" if upgrade else "--full")
@@ -390,7 +404,10 @@ def install_release(c, job, report, upgrade=False):
                 command += ["--upgrade" if upgrade and report.get("ops_upgrade") else "--install", "--type=toolkit"]
             else:
                 command += ["--install", "--whitelist=all"]
-            workflow_common.run(command, env=env, cwd=directory)
+            with install_log.open("a") as log:
+                log.write(f"\n[cann] {component}: {Path(item['path']).name}\n")
+                log.flush()
+                workflow_common.run(command, env=env, cwd=directory, stdout=log, stderr=subprocess.STDOUT)
             if item["component"] == "toolkit":
                 workflow_common.require(
                     ready(root), "Toolkit did not create a complete CANN environment"
@@ -413,6 +430,7 @@ def install_release(c, job, report, upgrade=False):
                         env=env,
                     ).splitlines()[-1]
                 )
+            print(f"[cann] {component} 安装完成，耗时 {time.monotonic() - started:.1f} 秒", flush=True)
         report["components"] = [*report.get("retained_components", []), *[
             {"component": item["component"], "version": item.get("version", report["version"]), "release": item.get("release", report["release"]),
              "name": Path(item["path"]).name, "sha256": item["sha256"]} for item in artifacts]]
@@ -420,7 +438,17 @@ def install_release(c, job, report, upgrade=False):
         report["state"] = "ready"
         workflow_common.write(state, report)
         workflow_common.update_record(job / "result.json", cann=report)
-    except BaseException:
+    except BaseException as error:
+        print(f"[cann] {component} 安装失败，耗时 {time.monotonic() - started:.1f} 秒：{error}", flush=True)
+        print(f"[cann] 完整日志: {install_log}；本组件末尾日志（最多 40 行 / 16 KiB）：", flush=True)
+        try:
+            with install_log.open("rb") as log:
+                log.seek(0, os.SEEK_END)
+                log.seek(max(offset, log.tell() - 16384))
+                tail = log.read(16384).decode("utf-8", errors="replace")
+            print("\n".join(tail.splitlines()[-40:]), flush=True)
+        except OSError as log_error:
+            print(f"[cann] 无法读取安装日志: {log_error}", flush=True)
         report["state"] = "invalid"
         workflow_common.write(state, report)
         workflow_common.update_record(job / "result.json", cann=report)

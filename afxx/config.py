@@ -131,24 +131,28 @@ def merge_config(defaults, supplied, path=""):
 
 def normalize_config(raw):
     workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")
+    if "workflow_root" in raw:
+        workflow_common.require("afxx_root" not in raw, "use afxx_root or legacy workflow_root, not both")
+        raw = dict(raw)
+        raw["afxx_root"] = raw.pop("workflow_root")
     remote = raw.get("remote", {})
     local = raw.get("local", {})
     workflow_common.require(
         isinstance(remote, dict) and isinstance(local, dict),
         "local/remote must be mappings",
     )
-    root = raw.get("workflow_root")
+    root = raw.get("afxx_root")
     workflow_common.require(
-        "workflow_root" not in raw or "workspace" not in remote,
-        "use workflow_root or remote.workspace, not both",
+        "afxx_root" not in raw or "workspace" not in remote,
+        "use afxx_root or remote.workspace, not both",
     )
-    if "workflow_root" in raw:
+    if "afxx_root" in raw:
         workflow_common.require(
             isinstance(root, str)
             and re.fullmatch(r"/[A-Za-z0-9_./+\-]+", root)
             and ".." not in Path(root).parts
             and len(Path(root).parts) > 2,
-            "invalid workflow_root",
+            "invalid afxx_root",
         )
     workspace = root if root is not None else remote.get("workspace")
     if workspace is not None:
@@ -164,7 +168,7 @@ def normalize_config(raw):
         return str(Path(workspace) / name) if workspace else None
 
     defaults = {
-        "workflow_root": root,
+        "afxx_root": root,
         "schema_version": 1,
         "connection": {"environment": None},
         "local": {
@@ -212,8 +216,10 @@ def normalize_config(raw):
             "base_python": None,
             "python_dir": under("python"),
             "uv_bin": None,
+            "uv_download_mirror": package_source("uv_download_mirror"),
+            "python_install_mirror": None,
             "state_dir": under("workflow-env-state"),
-            "index_url": None,
+            "index_url": package_source("python_index"),
             "torch_index_url": None,
             "torch_version": "2.10.0+cpu",
             "stable_requirements": None,
@@ -243,7 +249,7 @@ def normalize_config(raw):
     if "python_env" in c:
         if c["python_env"]["python_dir"] is None:
             c["python_env"]["python_dir"] = str(Path(c["runtime"]["venv_dir"]).parent / "python")
-    c.pop("workflow_root")
+    c.pop("afxx_root")
     c["remote"].pop("workspace")
 
     if "platform" in c:
@@ -285,6 +291,11 @@ def normalize_config(raw):
         if cann["repository_url"] is None:
             cann["repository_url"] = package_source("cann_repository")
     if "python_env" in c:
+        from afxx.environment.bootstrap import validate_mirrors
+        for key, source in (("index_url", "python_index"), ("uv_download_mirror", "uv_download_mirror")):
+            if c["python_env"].get(key) is None:
+                c["python_env"][key] = package_source(source)
+        validate_mirrors(c["python_env"])
         version = c["python_env"].pop("torch_version")
         workflow_common.require(
             isinstance(version, str)
@@ -546,7 +557,7 @@ def _yes_no(value):
     raise ValueError("请输入 y 或 n")
 
 
-def write_template(source, output, *, environment=None, workflow_root=None,
+def write_template(source, output, *, environment=None, afxx_root=None,
                    mlir=None, llvm_build_dir=None, lld_bin=None, interactive=False):
     """Create an annotated configuration; terminal callers may fill required fields."""
     from importlib.resources import files
@@ -562,8 +573,8 @@ def write_template(source, output, *, environment=None, workflow_root=None,
     if interactive:
         if environment is None:
             environment = _prompt("NPU 环境名或 ID（npussh list）", validate=_environment)
-        if workflow_root is None:
-            workflow_root = _prompt("远端 workflow_root", "/mnt/workspace/afxx-workspace", _remote_path)
+        if afxx_root is None:
+            afxx_root = _prompt("远端 afxx_root", "/mnt/workspace/afxx-workspace", _remote_path)
         if mlir is None:
             mlir = _prompt("是否启用 MLIR 构建并添加 LLVM/LLD 配置？(y/n)", "y", _yes_no)
         if mlir:
@@ -571,20 +582,60 @@ def write_template(source, output, *, environment=None, workflow_root=None,
                 llvm_build_dir = _prompt("远端 LLVM/MLIR 根目录", validate=_remote_path)
             if lld_bin is None:
                 lld_bin = _prompt("远端 ld.lld 绝对路径", validate=_remote_path)
+    mirrors = {}
+    if interactive and _prompt("是否配置引导下载镜像？(y/n)", "n", _yes_no):
+        from afxx.environment.bootstrap import validate_mirrors
+        for key, label in (("uv_download_mirror", "uv wheel 镜像根地址（默认华为云）"),
+                           ("python_install_mirror", "CPython 发布镜像根地址（留空使用默认源）")):
+            def validate(value, key=key):
+                validate_mirrors({key: value or None})
+                return value
+            mirrors[key] = _prompt(label, package_source("uv_download_mirror") if key == "uv_download_mirror" else "", validate) or None
+    overrides = {}
+    if interactive:
+        def matching(pattern, message):
+            def validate(value):
+                if not re.fullmatch(pattern, value):
+                    raise ValueError(message)
+                return value
+            return validate
+        def date(value):
+            if value != "latest":
+                if not re.fullmatch(r"[0-9]{8}", value):
+                    raise ValueError("请输入 latest 或 YYYYMMDD")
+                datetime.datetime.strptime(value, "%Y%m%d")
+            return value
+        overrides["build.gcc_bin_dir"] = _prompt("远端 GCC bin 目录（留空使用系统默认）", "",
+            lambda v: _remote_path(v) if v else v) or None
+        overrides["python_env.torch_version"] = _prompt("Torch 版本", "2.10.0+cpu",
+            matching(r"[0-9]+\.[0-9]+\.[0-9]+(?:\+[A-Za-z0-9.]+)?", "请输入完整 Torch 版本"))
+        overrides["python_env.torch_npu.date"] = _prompt("Torch NPU Daily 日期", "latest", date)
+        version = matching(r"latest|[0-9][A-Za-z0-9.!+_-]*", "请输入 latest 或具体版本")
+        overrides["python_env.afx.version"] = _prompt("AFX 版本", "latest", version)
+        if _prompt("是否安装 Triton Ascend？(y/n)", "n", _yes_no):
+            overrides["python_env.triton_ascend.version"] = _prompt("Triton Ascend 版本", "latest", version)
+        overrides["cann.install_root"] = _prompt("CANN 安装根目录", str(Path(afxx_root) / "Ascend"), _remote_path)
+        overrides["cann.date"] = _prompt("CANN 发布日期", "latest", date)
+        ops = _prompt("OPS 包系列（auto 自动识别，none 跳过）", "auto",
+            matching(r"[A-Za-z0-9_-]+", "请输入包系列、auto 或 none"))
+        overrides["cann.ops"] = None if ops == "auto" else ops
+        overrides["cann.nnal"] = _prompt("是否安装 NNAL（ATB/SiP）？(y/n)", "n", _yes_no)
+        overrides["platform.agent_id"] = _prompt("平台 agent_id", "af-repair-agent",
+            matching(r"[A-Za-z0-9_.:-]{1,64}", "agent_id 需为 1–64 位字母、数字或 _ . : -"))
     mlir = True if mlir is None else mlir
     if not mlir and (llvm_build_dir is not None or lld_bin is not None):
         raise ValueError("--no-mlir 不能同时指定 LLVM/LLD 路径")
     if environment is not None:
         environment = _environment(environment)
-    for value in (workflow_root, llvm_build_dir, lld_bin):
+    for value in (afxx_root, llvm_build_dir, lld_bin):
         if value is not None:
             _remote_path(value)
     text = files("afxx").joinpath("resources/config.example.yaml").read_text(encoding="utf-8")
     text = text.replace("source_dir: null", "source_dir: " + json.dumps(source, ensure_ascii=False), 1)
     if environment is not None:
         text = text.replace('environment: "DevEnv_**"', "environment: " + json.dumps(environment), 1)
-    if workflow_root is not None:
-        text = text.replace('workflow_root: "/path/to/afxx"', "workflow_root: " + json.dumps(workflow_root), 1)
+    if afxx_root is not None:
+        text = text.replace('afxx_root: "/path/to/afxx"', "afxx_root: " + json.dumps(afxx_root), 1)
     if mlir:
         for key, value in (("llvm_build_dir", llvm_build_dir), ("lld_bin", lld_bin)):
             if value is not None:
@@ -593,7 +644,29 @@ def write_template(source, output, *, environment=None, workflow_root=None,
         text = text.replace("enable_mlir: true", "enable_mlir: false", 1)
         text = "".join(line for line in text.splitlines(keepends=True)
                        if not line.lstrip().startswith(("llvm_build_dir:", "lld_bin:")))
-    ready = environment is not None and workflow_root is not None and (not mlir or (llvm_build_dir is not None and lld_bin is not None))
+    for key, value in mirrors.items():
+        if value is not None:
+            text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
+    if "python_env.triton_ascend.version" in overrides:
+        text = text.replace("  # triton_ascend:\n  #   version: latest", "  triton_ascend:\n    version: latest")
+    # Replace values by YAML key path, preserving the annotated template.
+    parents = []
+    lines = []
+    for line in text.splitlines(keepends=True):
+        match = re.match(r"( *)([A-Za-z_]+):(.*)", line)
+        if match:
+            indent, key, tail = match.groups()
+            while parents and parents[-1][0] >= len(indent):
+                parents.pop()
+            path = ".".join([item[1] for item in parents] + [key])
+            if path in overrides:
+                comment = ("  #" + tail.split("#", 1)[1]) if "#" in tail else ""
+                line = indent + key + ": " + json.dumps(overrides[path], ensure_ascii=False) + comment + "\n"
+            if not tail.strip():
+                parents.append((len(indent), key))
+        lines.append(line)
+    text = "".join(lines)
+    ready = environment is not None and afxx_root is not None and (not mlir or (llvm_build_dir is not None and lld_bin is not None))
     if ready:
         import yaml
         validate_config(normalize_config(yaml.safe_load(text)))

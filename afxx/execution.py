@@ -16,7 +16,48 @@ from afxx import source as workflow_source
 from afxx import build_resources
 
 
+
+def build_identity(c):
+    # Source location and request IDs do not change the generated package.
+    return workflow_common.digest({key: c.get(key) for key in ('build', 'runtime', 'python_env')})
+
+
+def reuse_installed(c, job, manifest, env):
+    current = workflow_runtime.registry(c).with_suffix('.json')
+    if not current.is_file():
+        return False
+    try:
+        reference = workflow_common.read(current)
+        path = reference.get('deployment', {}).get('path')
+        if not path:
+            return False
+        previous = workflow_runtime.current_deployment(c, path)
+        if (previous.get('build_identity') != build_identity(c)
+                or previous['source']['snapshot_sha256'] != manifest['sha256']):
+            return False
+        evidence = workflow_runtime.probe(c, env, job)
+        if any(evidence[k] != previous['runtime'][k] for k in ('pyautofuse', 'adapter', 'codegen')):
+            return False
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    record = dict(previous, job=workflow_common.execution_id(job), runtime=evidence,
+                  config_sha256=workflow_common.digest(c),
+                  source={'path': str((job/'source.json').resolve()),
+                          'sha256': workflow_common.sha(job/'source.json'),
+                          'snapshot_sha256': manifest['sha256'], 'base_commit': manifest['base_commit']},
+                  installation_state='reused', reused_from=str(Path(path).resolve()),
+                  source_sync=workflow_common.read(job/'result.json').get('source_sync'))
+    # A previous restoration receipt is not an observation of today's client.
+    record.pop('client_coordination', None)
+    workflow_common.write(job/'result.json', record)
+    workflow_common.write(current, workflow_runtime.deployment_reference(job/'result.json'))
+    print('[deploy] source, build configuration and installed AF match; skipping build and installation', flush=True)
+    return True
+
+
 def deploy(c, job):
+    request = workflow_common.read(job / "request.json") if (job / "request.json").is_file() else {}
+    workflow_common.phase(job, "deploy_lock_wait")
     source_path = Path(c["remote"]["source_dir"]).resolve()
     source_lock = workflow_runtime.registry(c).parent / (
         "source-" + workflow_common.digest(str(source_path)) + ".lock"
@@ -31,9 +72,15 @@ def deploy(c, job):
         workflow_runtime.venv_preflight(c, env, job, "deploy")
         workflow_common.phase(job, "sync")
         source, manifest = workflow_source.sync_source(c, job)
+        if not (request.get("force") or request.get("clean")) and reuse_installed(c, job, manifest, env):
+            return
         workflow_common.phase(job, "build")
         build_dir = source / "build"
         workflow_common.require(not build_dir.is_symlink(), "build directory may not be a symlink")
+        if request.get("clean") and build_dir.exists():
+            workflow_common.phase(job, "clean")
+            shutil.rmtree(build_dir)
+            print("[clean] removed " + str(build_dir), flush=True)
         build_dir.mkdir(exist_ok=True)
         # Remove the obsolete AFXX stamp when reusing a pre-existing build tree.
         (build_dir / ".workflow-environment.json").unlink(missing_ok=True)
@@ -118,6 +165,8 @@ def deploy(c, job):
                             "snapshot_sha256": manifest["sha256"],
                             "base_commit": manifest["base_commit"],
                         },
+                        "build_identity": build_identity(c),
+                        "source_sync": workflow_common.read(job / "result.json").get("source_sync"),
                         "build_resources": resources,
                         "package": str(package),
                         "package_sha256": package_hash,

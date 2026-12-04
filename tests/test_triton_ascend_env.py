@@ -128,6 +128,6 @@ def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, 
 
 
 def test_normalize_default_and_optional_config():
-    raw = {"workflow_root": "/tmp/afxx-env", "python_env": {"triton_ascend": {"version": "latest"}}}
+    raw = {"afxx_root": "/tmp/afxx-env", "python_env": {"triton_ascend": {"version": "latest"}}}
     assert config.normalize_config(raw)["python_env"]["triton_ascend"] == {"version": "latest"}
     assert config.normalize_config(dict(raw, python_env={}))["python_env"]["triton_ascend"] is None

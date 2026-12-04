@@ -103,7 +103,7 @@ def test_cli_init_sync_after_success_only(platform_cfg, monkeypatch, state):
     monkeypatch.setattr(jobs,'submit_environment',lambda *a: calls.append('submit') or {'job':'a'*32,'state':state})
     monkeypatch.setattr(auth,'complete_init',lambda c,j,d:calls.append('sync') or d)
     cli.main()
-    assert calls==['prepare','submit']+(['sync'] if state=='success' else [])
+    assert calls==['submit']+(['sync'] if state=='success' else [])
 
 
 def test_dry_run_never_reads_credentials(platform_cfg, monkeypatch):
@@ -117,13 +117,13 @@ def test_dry_run_never_reads_credentials(platform_cfg, monkeypatch):
 
 
 @pytest.mark.parametrize("value", [None, ""])
-def test_empty_token_paths_default_under_user_and_workflow_roots(platform_cfg, monkeypatch, tmp_path, value):
+def test_empty_token_paths_default_under_user_and_afxx_roots(platform_cfg, monkeypatch, tmp_path, value):
     monkeypatch.setenv("HOME", str(tmp_path))
-    platform_cfg['workflow_root']='/mnt/workspace/test-auth'
+    platform_cfg['afxx_root']='/mnt/workspace/test-auth'
     platform_cfg['platform'].update(token_file=value, remote_token_file=value, client_token_file=value)
     result=config.normalize_config(platform_cfg)
     assert result['platform']['token_file']==str(tmp_path/'.config/afxx/auth/afx.token')
-    assert result['platform']['remote_token_file']==str(Path(platform_cfg['workflow_root'])/'auth/afx.token')
+    assert result['platform']['remote_token_file']==str(Path(platform_cfg['afxx_root'])/'auth/afx.token')
     assert result['platform']['client_token_file']==result['platform']['remote_token_file']
 
 
@@ -166,3 +166,25 @@ def test_init_token_hint_preserves_error_code(platform_cfg, monkeypatch, code):
     assert caught.value.data == {'detail': 'safe'}
     assert str(caught.value).startswith('original message')
     assert ('整个 platform 段' in str(caught.value)) == (code != 'PLATFORM_UNAVAILABLE')
+
+
+@pytest.mark.parametrize('sync_remote', [False, True])
+def test_platform_login_route(platform_cfg, monkeypatch, sync_remote):
+    monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'platform', 'login'] + (['--sync'] if sync_remote else []))
+    calls = []
+    monkeypatch.setattr(auth, 'prepare', lambda c: calls.append('validate'))
+    monkeypatch.setattr(auth, 'sync', lambda c: calls.append('sync') or {'state': 'ready'})
+    assert cli.main()['state'] == 'ready'
+    assert calls == ['validate'] + (['sync'] if sync_remote else [])
+
+
+def test_successful_init_without_token_does_not_sync(platform_cfg, monkeypatch):
+    Path(platform_cfg['platform']['token_file']).unlink()
+    job = 'no-token-init'
+    frozen = common.local_job(platform_cfg, job) / 'config.yaml'
+    common.write(frozen, platform_cfg)
+    monkeypatch.setattr(config, 'frozen_config', lambda *args: platform_cfg)
+    monkeypatch.setattr(auth, 'sync', lambda *args: pytest.fail('must not sync missing token'))
+    result = auth.complete_init(platform_cfg, job, {'state': 'success', 'task_type': 'init'})
+    assert result['auth']['state'] == 'not_configured'

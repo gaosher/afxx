@@ -44,16 +44,17 @@ def install_files(paths, token):
 
 
 def read_token(c, *, prompt=False):
-    p = config.platform_settings(c)
+    p = config.platform_settings(c, remote=False)
     path = Path(p["token_file"])
-    common.require_code(not common.inside(path.resolve(), Path(c["local"]["source_dir"]).resolve()),
+    source = c.get("local", {}).get("source_dir")
+    common.require_code(not source or not common.inside(path.resolve(), Path(source).resolve()),
                         "PLATFORM_CREDENTIAL_INVALID", "platform.token_file 必须位于同步源码目录之外")
     try:
         if path.exists():
             token = path.read_text().strip()
         else:
             common.require_code(prompt and sys.stdin.isatty(), "PLATFORM_CREDENTIAL_MISSING",
-                                "缺少 platform.token_file；请在交互终端运行 env init 隐藏输入，或预先创建该文件（0600）。")
+                                "缺少 platform.token_file；请在交互终端运行 afxx platform login 隐藏输入，或预先创建该文件（0600）。")
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 token = getpass.getpass("AFX 平台 token（输入隐藏）: ").strip()
@@ -86,6 +87,14 @@ def prepare(c):
             str(error) + "；如果只需初始化环境和部署、不使用平台功能，可以删除或注释配置中的整个 platform 段后重试；领取 issue、提交 verify 时仍需配置有效 token。",
             error.data,
         ) from None
+
+
+def login(c, *, sync_remote=False):
+    common.require_code("platform" in c, "PLATFORM_CREDENTIAL_MISSING", "请先配置 platform 平台连接")
+    prepare(c)
+    if sync_remote:
+        return sync(c)
+    return {"state": "ready", "local_file": config.platform_settings(c, remote=False)["token_file"]}
 
 
 def sync(c):
@@ -133,6 +142,8 @@ def complete_init(c, job_id, data):
     submitted = config.frozen_config(c, job_id)
     if "platform" not in submitted:
         return data
+    if not Path(config.platform_settings(submitted)["token_file"]).is_file():
+        return dict(data, auth={"state": "not_configured", "next_command": "afxx platform login --sync"})
     common.require_code(submitted["connection"] == c["connection"] and submitted["remote"] == c["remote"],
                         "PLATFORM_CREDENTIAL_SYNC_FAILED", "查询配置与 init 目标环境不一致")
     try:

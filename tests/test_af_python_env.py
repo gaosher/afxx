@@ -634,3 +634,40 @@ def test_afx_version_download_freeze_and_update(
     p["afx"]["wheel"] = record["path"]
     with pytest.raises(ValueError, match="invalid AFX configuration"):
         e.validate(env_cfg, "update", "afx")
+
+
+def test_uv_receives_configured_default_index(env_cfg, tmp_path, monkeypatch):
+    env_cfg['python_env']['index_url'] = 'https://mirror.example/simple'
+    monkeypatch.setenv('UV_DEFAULT_INDEX', 'https://ignored.example/simple')
+    calls = []
+    monkeypatch.setattr(workflow_common, 'run', lambda args, **kwargs: calls.append((args, kwargs)))
+    e.uv(env_cfg, ['pip', 'compile', 'pyproject.toml'], tmp_path)
+    assert '--no-config' in calls[0][0]
+    assert calls[0][1]['env']['UV_DEFAULT_INDEX'] == 'https://mirror.example/simple'
+
+
+@pytest.mark.parametrize('index,flat', [
+    ('https://mirrors.aliyun.com/pytorch-wheels/cpu', True),
+    ('https://download.pytorch.org/whl/cpu', False),
+])
+def test_torch_source_binding_and_explicit_uv_config(env_cfg, tmp_path, monkeypatch, index, flat):
+    import tomllib
+    env_cfg['python_env']['torch_index_url'] = index
+    calls = []
+    projects = []
+    def run(args, **kwargs):
+        calls.append(args)
+        projects.append(tomllib.loads((tmp_path / "pyproject.toml").read_text()))
+        Path(args[args.index('--output-file') + 1]).write_text(
+            'lock-version = "1.0"\n[[packages]]\nname = "torch"\nversion = "2.10.0+cpu"\n')
+    monkeypatch.setattr(workflow_common, 'run', run)
+    artifacts = {name: {'path': str(tmp_path / (name + '.whl'))} for name in ('torch_npu', 'afx')}
+    e.resolve(env_cfg, artifacts, tmp_path)
+    project = projects[0]
+    settings = tomllib.loads((tmp_path / 'uv.toml').read_text())
+    torch_index = next(row for row in settings['index'] if row['name'] == 'torch-cpu')
+    assert torch_index['url'] == index
+    assert (torch_index.get('format') == 'flat') == flat
+    assert project['tool']['uv']['sources']['torch'] == {'index': 'torch-cpu'}
+    assert '--config-file' in calls[0]
+    assert '--no-config' not in calls[0]
