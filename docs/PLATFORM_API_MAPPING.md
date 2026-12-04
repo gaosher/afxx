@@ -29,7 +29,7 @@
 | `POST /api/issues/claim` | Claim | 已封装 | `issue claim` | `afxx_issue(action="claim")` + `afxx_run` | CLI 与结构化 MCP 均必填 issue_id，保存本地租约。 |
 | `GET /api/issues/{issue_id}` | Issue Detail | 已封装 | `issue detail` | 仅通过 `afxx_run` | 默认紧凑元数据，--full 展开原始详情；内部 status/wait 仍使用完整数据。 |
 | `GET /api/issues/{issue_id}/cases` | Issue Cases | 已封装 | `issue cases` | 仅通过 `afxx_run` | affected/regression、整数游标；不提供 limit；preview 也会内部调用。 |
-| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify tasks` | `afxx_verify(action="tasks")` + `afxx_run` | 平台返回任务目标后端最新关联的 exec_uuid（可为 null）；CLI verify tasks 保留 UUID，返回计数及分页摘要，默认 20 条；支持筛选，--full 仅展开当前页。平台仍返回整轮列表，由 AFXX 分页。 |
+| `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify status` 内部调用 | `afxx_verify(action="status")` | 默认返回验证及关联回归的精简任务和 exec_uuid（可为 null）；--full 展开完整任务。 |
 | `POST /api/issues/{issue_id}/renew` | Renew | 已封装 | `issue renew` | 仅通过 `afxx_run` | 显式续租；deploy 不参与租约管理。 |
 | `POST /api/issues/{issue_id}/release` | Release | 已封装 | `issue release` | `afxx_issue(action="release")` + `afxx_run` | 幂等释放并停用本地租约；不取消执行任务。 |
 | `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `verify submit` | `afxx_verify(action="submit")` + `afxx_run` | 采集 NPU 当前安装包身份并提交验证；不自动 restart client。 |
@@ -48,7 +48,7 @@
 | `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 verify submit 不同。 |
 | `POST /api/client/retests/claim` | Claim Retests | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/client/retests/{task_id}/complete` | Complete Retest | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
-| `GET /api/regression/preview` | Preview | 未封装 | — | — | 回归实际执行集通过 verify tasks 查询。 |
+| `GET /api/regression/preview` | Preview | 未封装 | — | — | 回归实际执行集通过 verify status 返回的 regression.tasks 查询。 |
 | `GET /api/regression/pins` | Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/regression/pins` | Add Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `DELETE /api/regression/pins/{pin_id}` | Revoke Pin | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |

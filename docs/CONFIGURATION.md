@@ -8,7 +8,7 @@
 afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afxx/config.yaml
 ```
 
-`config init` 在终端中交互填写源码目录、NPU 环境名和工作目录；选择启用 MLIR 时再填写 LLVM/LLD。保留模板注释并拒绝覆盖已有文件，根据需要修改 Python/CANN 选项。私人配置不要纳入版本控制。
+`config init` 在终端中引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。Python 3.11 由工具自动准备；启用 MLIR 时需提供远端 LLVM/LLD 路径。完整问答流程见[交互式创建配置](#交互式创建配置)。生成的文件保留模板注释，已有文件不会被覆盖；后续需要调整时再编辑配置。私人配置不要纳入版本控制。
 
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
@@ -23,10 +23,10 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 
 ## 目录与默认值
 
-`workflow_root` 推导远端目录，显式配置的路径覆盖对应默认值。源码同步目标应使用专用目录，首次同步要求目录为空。
+`afxx_root` 推导远端目录，显式配置的路径覆盖对应默认值。源码同步目标应使用专用目录，首次同步要求目录为空。
 
 ```text
-<workflow_root>/
+<afxx_root>/
 ├── python/                       托管 Python 3.11、引导 uv 及下载缓存
 ├── venv/                         Python 3.11 环境
 ├── Ascend/cann/                  CANN home
@@ -41,17 +41,17 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | --- | --- |
 | `local.source_dir` | 必填，本地 graph-autofusion 源码仓库的绝对路径 |
 | `local.state_dir` | 本机 `~/.local/state/afxx` |
-| `runtime.venv_dir` | `<workflow_root>/venv` |
-| `cann.install_root` | `<workflow_root>/Ascend`，CANN home 为其下的 cann/ |
-| `remote.source_dir` | `<workflow_root>/graph-autofusion` |
-| `remote.state_dir` | `<workflow_root>/workflow-state` |
-| `python_env.state_dir` | `<workflow_root>/workflow-env-state` |
-| `replay.results_dir` | `<workflow_root>/workflow-results` |
+| `runtime.venv_dir` | `<afxx_root>/venv` |
+| `cann.install_root` | `<afxx_root>/Ascend`，CANN home 为其下的 cann/ |
+| `remote.source_dir` | `<afxx_root>/graph-autofusion` |
+| `remote.state_dir` | `<afxx_root>/workflow-state` |
+| `python_env.state_dir` | `<afxx_root>/workflow-env-state` |
+| `replay.results_dir` | `<afxx_root>/workflow-results` |
 | 编译并行度 | `build.jobs` 配置正整数时直接使用；留空或省略时按远端有效 CPU 核数自动计算，最多 32，失败回退到 8 |
 | `replay.batch_timeout_seconds` / `dump` | 300 / false |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
-Python 3.11 由工具自动准备；LLVM 和 LLD 仍由远端提供。修改 workflow_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
+Python 3.11 由工具自动准备；LLVM 和 LLD 仍由远端提供。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
 
 ## 初始化和更新环境
 
@@ -60,7 +60,7 @@ afxx env init --config ~/.config/afxx/config.yaml
 afxx env check
 ```
 
-init 自动上传配置和工具，在 `<workflow_root>/python/` 内准备独立 Python 3.11，无需预装系统 Python 3.11。引导阶段使用 curl 从 PyPI 下载固定版本 uv wheel，校验 SHA-256 后只取其中的 uv 可执行文件，再由 uv 下载托管 Python。下载过程不依赖系统 Python 的 SSL 或 SQLite。
+init 自动上传配置和工具，在 `<afxx_root>/python/` 内准备独立 Python 3.11，无需预装系统 Python 3.11。引导阶段使用 curl 从 PyPI 下载固定版本 uv wheel，校验 SHA-256 后只取其中的 uv 可执行文件，再由 uv 下载托管 Python。下载过程不依赖系统 Python 的 SSL 或 SQLite。
 
 在安装 CANN 和创建目标 venv 前，逐项检查 Python 版本、ssl、ctypes、venv、ensurepip、SQLite >=3.35，并实际创建临时 venv 验证 pip。失败停止初始化，任务状态为 `python_bootstrap` / `PYTHON_BOOTSTRAP_FAILED`，详情写入 `result.json` 的 `base_python` 字段。检查通过后准备 CANN，创建专用 venv，安装 uv、torch、torch_npu、AFX execution 依赖和 AF Python 依赖。
 
@@ -75,7 +75,7 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post1`，venv 内使用 uv 0.11
 | `triton_ascend.version` | 可选，默认不安装；配置 `latest` 或精确版本，从华为云 nightly 额外索引获取兼容 wheel |
 | `afx.version` | 默认 `latest`，从 PyPI 获取最新兼容正式版；可指定精确发布版本 |
 | `index_url` | 普通 Python 包索引，null 使用 uv 默认索引 |
-| `torch_index_url` | torch 索引覆盖；带 +cpu 的版本默认使用 PyTorch CPU 索引 |
+| `torch_index_url` | Torch 索引覆盖；带 +cpu 默认使用阿里云 `https://mirrors.aliyun.com/pytorch-wheels/cpu`（flat 索引），可指定其他 Simple 索引，例如 `https://download.pytorch.org/whl/cpu`；init/update 均保留覆盖值。已有锁文件继续使用已锁定的下载地址 |
 | `torch_npu.url_template` | Daily 下载源覆盖，默认来自 package_sources.json |
 | `torch_npu.sha256` | 可选预期哈希，校验 Daily 压缩包 |
 | `stable_requirements` | 完整稳定依赖覆盖，与 torch_version 二选一 |
@@ -83,8 +83,8 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post1`，venv 内使用 uv 0.11
 `env init` 使用上述版本配置创建环境。`env update` 只使用配置定位目标环境和包源，以已安装环境清单为基础应用显式更新参数，不把配置中的旧版本重新装回去，默认不改写用户配置。
 
 ```bash
-# 只查询当前版本，不更新任何包
-afxx env update
+# 检查当前环境，不更新任何包
+afxx env check
 # 更新一个或多个选定组件
 afxx env update --afx latest
 # 更新成功后，将实际版本写回本次使用的配置文件
@@ -96,11 +96,13 @@ afxx env update --cann latest
 afxx env update --cann 20261123 --ops
 ```
 
-`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。Python 更新允许解析所选组件所需的依赖，未选择的 torch、torch-npu、AFX、Triton Ascend 保持版本不变，依赖冲突在安装前报错。选定包哈希未变化时跳过。无参数查询仍返回 job，可从日志和结果中的 installed 查看当前包版本及 CANN 清单。
+`--torch` 使用精确版本；变更 torch 必须同时指定 `--torch-npu`，Daily 按目标 torch 版本匹配。只更新 torch_npu 时匹配实际已安装 torch。Python 更新允许解析所选组件所需的依赖，未选择的 torch、torch-npu、AFX、Triton Ascend 保持版本不变，依赖冲突在安装前报错。选定包哈希未变化时跳过。必须指定至少一个组件；未指定时直接报错，不创建任务或连接远端。仅检查环境时使用 `afxx env check`。
 
 Triton Ascend 可通过 `python_env.triton_ascend: {version: latest}` 随 init 安装，或运行 `afxx env update --triton-ascend [VERSION]` 单独安装/更新。省略版本等同 `latest`；下载使用 `--extra-index-url=https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly`，本体下载的基础索引以及 wheel 声明的普通直接依赖（如 triton、pandas）使用华为云 PyPI 镜像；其他包继续沿用原配置，torch 与受管理组件保留专用来源。沿用 pip 的兼容版本选择，不额外开启 `--pre`。实际版本和 wheel SHA 写入环境清单与依赖锁，`--save-config` 可回写精确版本；失败复用原有回滚流程。默认不安装该可选组件，也不会自动切换 replay 后端。
 
 CANN 更新只接受日期或 latest，不允许降级；`--ops` 必须同时提供 `--cann`。OPS 型号使用配置覆盖或自动探测，先确定 Toolkit 发布目录再查对应 OPS，缺包在安装前失败，不回退到其他批次。未指定 OPS 时保留现有 OPS 并记录其原批次，已知跨越不兼容主版本则要求一起更新。NNAL 不在本次更新范围内。Toolkit/OPS 使用官方升级接口，所有目标 run 包先下载并校验，成功后清理安装包，失败保留现场。跨版本组件兼容性仍需实际环境验证。
+
+### 环境更新限制与失败恢复
 
 Python 更新失败时尝试用本次更新前的实际环境基线回滚；一旦开始 CANN 安装，不承诺自动回滚，失败标记环境 invalid 并保留报告与安装日志。成功后保存实际版本、来源和哈希。
 
@@ -108,7 +110,7 @@ Python 更新失败时尝试用本次更新前的实际环境基线回滚；一�
 
 依赖解析优先保留已装版本，允许所选组件的依赖按需变化，但保护未选择的 torch、torch-npu、AFX；安装后核对解析计划并执行加载检查。CANN-only 更新不要求 Python 锁或 wheel 缓存有效，也不刷新 Python 环境锁；任务配置仅冻结 CANN 选择，后续 Python 更新再核对实际清单。不会同步 token。
 
-组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client。先停止相关进程后重试。未指定组件时直接报错，不创建任务或连接远端。
+组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client，包括含 `--afx` 的更新。需要通过 `afxx client stop` 或其他适用方式停止占用进程后重试；更新完成后按需重新启动 client。
 
 包源默认值及 OPS 映射集中在 [package_sources.json](../afxx/environment/package_sources.json)。
 
@@ -144,7 +146,7 @@ platform:
 
 AFXX 的 token 需要 `issue` 权限。远端独立运行的 AFX 客户端使用自己的 client token，需要 `upload/retest` 权限；不要将默认只具备客户端权限的 token 用于 AFXX 领取和提交问题。
 
-`platform.client_token_file` 为远端已有 token 文件路径，首次初始化 client 时必填；已有 managed client 可以复用其保存的凭据。AFX >= 0.4.1 公开 init/start/status 管理客户端，设备由 AFX 配置和调度器管理。客户端目录由远端 AFX 自身解析（AUTOFUSEX_HOME、active-home 指针或系统默认目录）。start/restart 默认只启动 daemon，不主动创建 fuzz；复测遵循 AFX 已有配置和平台控制；已有 client 的 endpoint、token 和设备配置由 AFX 管理。AFXX 不自动停止或重启驻留进程。详见 README 的 AFX 常驻客户端章节。
+`platform.client_token_file` 为远端已有 token 文件路径，首次初始化 client 时必填；已有 managed client 可以复用其保存的凭据。AFX >= 0.4.1 公开 init/start/status 管理客户端，设备由 AFX 配置和调度器管理。客户端目录由远端 AFX 自身解析（AUTOFUSEX_HOME、active-home 指针或系统默认目录）。start 默认只启动 daemon；stop/restart 直接委托 afx stop/restart，restart 可能按 AFX 配置启动执行会话；复测遵循 AFX 已有配置和平台控制；已有 client 的 endpoint、token 和设备配置由 AFX 管理。AFXX 不自动停止或重启驻留进程。详见 README 的 AFX 常驻客户端章节。
 
 ## Job 环境快照
 
@@ -166,7 +168,7 @@ MCP 默认读取同一固定配置；需要覆盖时，通过调用的 `config` 
 
 ## Fuzz replay 与定位证据
 
-AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数据库。有存活 client 时复用其 home 和队列，无 client 时由 AFX 独立执行；无需本机 seed 历史。统一上传本轮明确关联的 attempt；现有会话关闭上传时返回 UPLOAD_POLICY_CONFLICT，需先启用会话上传。
+AFXX 使用 AFX 0.4.1+ 的 `afx fuzz replay <seed> --save`，不强制指定数据库。有存活 client 时复用其 home 和队列，无 client 时由 AFX 独立执行；无需本机 seed 历史。默认上传本轮明确关联的 attempt；现有会话关闭上传时返回 UPLOAD_POLICY_CONFLICT，需先启用会话上传。
 
 AFXX request_id/run 保存队列路径、task ID、attempt ID、结果摘要和日志，不复制共享数据库。结果通过 `afx results list <database> --attempt <id>` 精确读取；task→attempt 尚无公开查询接口，仅在适配层只读查询队列表。队列任务由 client 上传，AFXX 标记 upload.owner=client、state=delegated，不再执行整批补传；delegated 不等于服务端已确认。仅独立执行的 attempt 由 AFXX 通过临时数据库调用 `afx sync once`，结束即清理。
 
@@ -176,23 +178,23 @@ seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay
 
 ## 平台连接
 
-新配置默认启用 platform。AFXX 当前不支持无 token 的游客平台初始化：交互 init 会要求输入 token，非交互调用缺少 token 文件时报错，均不会匿名跳过身份校验。只需环境初始化和部署时，可以删除或注释整个 platform 节；此时 init 不读取或创建 token，平台 issue 操作仍需配置凭据。配置 platform.url 和 agent_id 后：
+新配置默认启用 platform。交互式 `config init` 默认询问是否提供 token，选择是后校验身份并通过 SSH 同步到配置的 NPU；选择否可先初始化环境。随后使用 `afxx platform login` 隐藏输入或复用已有 token，并校验平台身份。`env init` 不询问 token，也不因缺少 token 阻止环境安装。配置 platform.url 和 agent_id 后：
 
 - platform.token_file 省略、null 或空字符串时，默认 `~/.config/afxx/auth/afx.token`。
-- platform.remote_token_file 留空时，默认 `<workflow_root>/auth/afx.token`。
+- platform.remote_token_file 留空时，默认 `<afxx_root>/auth/afx.token`。
 - platform.client_token_file 留空时，复用 remote_token_file；显式指定时两处都会收到同一个 token。
 
-init 提交前复用本地 token；文件不存在时仅在交互终端隐藏输入一次，保存为 0600，再通过 `/api/me` 验证身份。已存在但为空或不可读的文件会报错，不静默覆盖。本地 token 必须位于同步源码目录之外。token 由平台签发，AFXX 不签发、不轮换；用户需具有相应领取、验证、上传和复测权限，具体权限仍由平台接口检查。
+登录时复用本地 token；文件不存在时仅在交互终端隐藏输入一次，保存为 0600，再通过 `/api/me` 验证身份。已存在但为空或不可读的文件会报错，不静默覆盖。本地 token 必须位于同步源码目录之外。token 由平台签发，AFXX 不签发、不轮换；用户需具有相应领取、验证、上传和复测权限，具体权限仍由平台接口检查。
 
-环境 init 成功后通过 SSH 标准输入同步到远端，文件权限为 0600，token 内容不进入命令参数、配置快照、job 文件或日志。相同 token 复用；任一目标已有不同 token 时停止，不覆盖原凭据。配置文件只保存路径。
+存在本地 token 时，环境 init 成功后通过 SSH 标准输入同步到远端，文件权限为 0600，token 内容不进入命令参数、配置快照、job 文件或日志。相同 token 复用；任一目标已有不同 token 时停止，不覆盖原凭据。配置文件只保存路径。
 
-普通 env init 在返回前完成同步。`--detach`、MCP 或中途停止查看日志的任务，需要后续 `status` / `status --wait` 确认成功并同步；仅提交任务不表示 token 已就绪。MCP/非交互调用不会弹出输入，缺少本地文件返回 PLATFORM_CREDENTIAL_MISSING。dry-run 不读取、不输入、不同步 token；update 不触发凭据同步。
+普通 env init 在返回前完成同步。`--detach`、MCP 或中途停止查看日志的任务，需要后续 `status` / `status --wait` 确认成功并同步；仅提交任务不表示 token 已就绪。缺少本地 token 时返回 auth.state=not_configured，可随后执行 `afxx platform login --sync`；登录命令非交互运行时需预先提供 token 文件。dry-run 不读取、不输入、不同步 token；update 不触发凭据同步。
 
 成功结果的 auth.state 为 ready。凭据同步失败时返回 PLATFORM_CREDENTIAL_SYNC_FAILED 或 PLATFORM_CREDENTIAL_CONFLICT，并保留 job_id、environment_state=success；修正文件/权限后查询同一 init job 重试，不重新初始化 venv。续查使用本地 job 的冻结配置定位凭据文件，重复同步不会重写相同内容。不要把另一环境的配置用于恢复本任务。
 
 ### Replay 一次性上传
 
-复跑结果统一上传，不再接受 `upload` 配置节或 `--upload` / `--no-upload` 参数。已有配置中的 `upload` 节需删除。
+复跑默认上传；`--no-upload` 使用本轮独立数据库且不执行同步，不进入 client 队列。仍不接受 `upload` 配置节或 `--upload` 参数。已有配置中的 `upload` 节需删除。
 
 进入 client 队列的结果由 client 上传，AFXX 不重复补传；`delegated` 表示已委托 client，不代表服务端已确认。现有会话关闭上传时，复跑会报 `UPLOAD_POLICY_CONFLICT`。
 
@@ -216,15 +218,15 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 ### 交互式创建配置
 
-终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、workflow_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。旧配置未填写 enable_mlir 时默认 true。
+终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。旧配置未填写 enable_mlir 时默认 true。
 
-已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查，不连接 NPU。Python/CANN/平台沿用模板默认值，按需编辑；平台 token 仍由 env init 复用或隐藏输入。
+已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是）；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
 
-脚本/MCP 不交互，完整配置可直接生成：
+交互提示走 stderr，结果 JSON 走 stdout。`config init` 仅通过 CLI 执行，不通过 MCP 调用；脚本可使用非交互参数生成完整配置：
 
 ```bash
 afxx config init --non-interactive --source /absolute/path/graph-autofusion \
-  --environment DevEnv_example --workflow-root /mnt/workspace/afxx-workspace \
+  --environment DevEnv_example --afxx-root /mnt/workspace/afxx-workspace \
   --mlir --llvm-build-dir /mnt/workspace/llvm --lld-bin /usr/bin/ld.lld-14
 # 非 MLIR 构建使用 --no-mlir，省略两个工具链参数。
 ```
@@ -238,3 +240,43 @@ afxx config init --non-interactive --source /absolute/path/graph-autofusion \
 ### GCC 工具链覆盖
 
 可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。
+
+### 初始化引导下载镜像
+
+`python_env.index_url` 是 Python 依赖索引，不控制 uv 引导 wheel 或 CPython 发行包。可分别配置：
+
+```yaml
+python_env:
+  uv_download_mirror: https://repo.huaweicloud.com/repository/pypi
+  python_install_mirror: null
+```
+
+- `uv_download_mirror`：HTTPS 根地址，拼接 PyPI 元数据中的 `/packages/...` 文件路径，不是 `/simple` 索引。仍从 PyPI JSON 获取版本元数据及 SHA256，镜像内容必须与原 wheel 一致；下载失败或校验失败直接报错，不静默切回原源。
+- `python_install_mirror`：HTTPS 根地址，替换 `https://github.com/astral-sh/python-build-standalone/releases/download`，镜像应保留其 `/<发布日期>/<归档文件名>` 结构。AFXX 显式传递 `UV_PYTHON_INSTALL_MIRROR`，不受清理继承环境变量或 `--no-config` 影响。参考 [uv 下载镜像约定](https://docs.astral.sh/uv/configuration/environment/#uv_python_install_mirror)。
+
+两项均可省略或设为 `null`。uv wheel 默认使用华为云 `https://repo.huaweicloud.com/repository/pypi`，CPython 保持 uv 默认源。普通包 `python_env.index_url` 省略或为 null 时也使用华为云 `/repository/pypi/simple`，并通过 `UV_DEFAULT_INDEX` 显式传递给 uv。旧配置中的显式自定义地址保留。已有合格的 uv/Python 会继续复用；新配置只影响后续需要下载的新任务，不能改变正在执行的任务快照。
+
+### 环境异常时手动配置
+
+高级项不在常规交互中逐一询问。先查看失败阶段和日志，再编辑本次 `--config` 文件（默认 `~/.config/afxx/config.yaml`），只调整与问题对应的字段：
+
+| 问题 | 可检查的配置 |
+| --- | --- |
+| 基础 Python 能力或 uv 引导失败 | `python_env.base_python`、`uv_bin`，均为远端可执行文件绝对路径；Python 仍须通过 SSL/SQLite/venv 能力检查 |
+| 下载慢或源不可达 | `python_env.index_url`、`uv_download_mirror`、`python_install_mirror`；CANN 包使用 `cann.repository_url` |
+| 安装或状态目录不可写 | `afxx_root`、`local.state_dir`、`python_env.python_dir`、`python_env.state_dir`；迁移历史任务目录前先核对已有记录 |
+| CANN 路径或驱动动态库缺失 | `cann.install_root`、`cann.driver_library_dirs`；仅在自动探测失败且确认实际路径后覆盖 |
+| 源码同步范围不符 | `sync.include_ignored_paths`、`sync.exclude_paths` |
+| 复跑超时或需要默认采集 dump | `replay.batch_timeout_seconds`、`replay.dump` |
+
+修改配置只影响后续新任务；历史任务查询仍使用冻结配置。不要为绕过校验随意指向另一套 Python/CANN；失败 init 的恢复先确认原任务已结束。
+
+根目录配置使用 `afxx_root`，命令行对应 `config init --afxx-root`。CANN 安装目录问答默认显示 `<afxx_root>/Ascend`，可手动覆盖。旧配置的 `workflow_root` 和旧参数 `--workflow-root` 仍兼容；配置文件不要同时填写两个根目录字段。
+
+### init 耗时统计
+
+`env init` 结束时在远端 `job.log` 输出阶段耗时和总耗时，失败时也会输出已执行阶段。统计覆盖远端 Python 引导、等待环境锁、Python 检查、CANN 准备/安装、venv 创建、工具准备、包下载、依赖解析、包安装、环境验证和记录；不包含本地提交与后续凭据同步。明细同时保存在任务目录的 `timing.json`。强制杀进程或机器退出时可能无法生成最终摘要。
+
+`env init` 和 `env update --cann` 共用 CANN 安装日志规则：安装器 stdout/stderr 写入本次任务目录的 `cann-install.log`；`job.log` 仅显示组件开始、完成和耗时。失败时额外输出错误、完整日志路径及当前组件末尾最多 40 行 / 16 KiB 日志。
+
+CANN 准备耗时细分为 `cann_hardware_detect`（硬件/OPS 探测）、`cann_release_select`（版本及包选择）、`cann_download_<组件>`（下载）、`cann_check_<组件>`（哈希与安装包自校验），组件为 toolkit、ops、nnal；未执行的组件不显示。

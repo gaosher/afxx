@@ -18,7 +18,7 @@
 
 ### 产品环境介绍
 
-本地 Python 3.11+ 和 PyYAML 读取配置，npussh/npursync 连接 NPU。远端 Linux 提供任务启动用 Python 3.9+、curl、驱动、构建工具和 LLVM/LLD；工具自动下载并校验独立 Python 3.11。workflow_root 推导 CANN、venv、源码、环境状态及任务目录。uv 管理 Python 依赖，AFX 提供执行、设备发现、心跳和平台复测接口。
+本地 Python 3.11+ 和 PyYAML 读取配置，npussh/npursync 连接 NPU。远端 Linux 提供任务启动用 Python 3.9+、curl、驱动、构建工具和 LLVM/LLD；工具自动下载并校验独立 Python 3.11。afxx_root 推导 CANN、venv、源码、环境状态及任务目录。uv 管理 Python 依赖，AFX 提供执行、设备发现、心跳和平台复测接口。
 
 配置的 platform 地址与 token 文件路径确定平台连接。凭据内容在各自使用端读取。平台按 NPU 架构、后端、AF 版本和库哈希匹配复测任务。
 

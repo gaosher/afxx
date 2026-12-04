@@ -30,27 +30,19 @@ afxx --version
 npussh login
 npussh list
 
-# 创建配置文件，默认位置 ~/.config/afxx/config.yaml
+# 交互式创建配置文件，默认位置 ~/.config/afxx/config.yaml
 afxx config init
 
 # doctor 检查配置、本地依赖和登录状态
 afxx doctor
 ```
 
-编辑 `~/.config/afxx/config.yaml`，确认以下配置：
+`afxx config init` 会引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。启用 MLIR 时需提供远端 LLVM/LLD 路径，Python 3.11 由工具自动准备。
 
-- **远端环境**：NPU 环境名称、工作目录 `workflow_root`，以及启用 MLIR 时使用的 LLVM/LLD 路径。
-- **软件版本**：确认 Python、torch、torch_npu、AFX 和 CANN 的配置；其余字段通常保留默认值。远端目录默认放在 `workflow_root` 下，也可指定已有 CANN 目录。
-
-如需领取 issue、上传结果或提交验证，还需配置 **AFX 平台地址和 token**。交互执行 `env init` 时会引导准备 token；非交互式运行需先准备好本地 token 文件。
-
-纯平台查询及 issue 领取只需平台配置，不必先初始化 NPU。已有任务的状态、结果和证据查询使用提交时保存的环境配置；当前配置只用于定位本地记录。新部署、复跑和 verify 仍使用当前配置。详见[配置选择](docs/CONFIGURATION.md#创建和选择配置)。
-
-完整字段说明见[配置说明](docs/CONFIGURATION.md)，默认值见[YAML 模板](afxx/resources/config.example.yaml)。
+平台地址使用默认值，初始化最后会询问是否提供 AFX 平台 token，并隐藏输入、校验身份后同步到 NPU。也可跳过，稍后运行 `afxx platform login --sync` 登录并同步凭据。
+纯平台查询及 issue 领取不必先初始化 NPU。配置调整、历史任务使用的配置及非交互创建方式见[配置说明](docs/CONFIGURATION.md)，字段默认值见[YAML 模板](afxx/resources/config.example.yaml)。
 
 > `config init` 不覆盖已有文件，仅在终端通过 CLI 执行，不通过 MCP 调用。
-
-终端中会依次询问源码目录、NPU 环境名、workflow_root 和是否启用 MLIR；启用后再填写远端 LLVM/LLD 路径。已有参数不会重复询问，提示走 stderr，结果 JSON 走 stdout。关闭 MLIR 时 deploy 不传 --enable-mlir。非交互参数和默认模板行为见[配置说明](docs/CONFIGURATION.md#交互式创建配置)。
 
 ### 2. 初始化环境
 
@@ -62,16 +54,25 @@ afxx env init
 
 ### 3. 使用修复 Skill
 
-Skill 安装/升级支持 Codex、Claude Code 和 OpenCode，按所用 agent 选择下方安装目标。MCP 自动配置仍仅支持 Codex；其他 agent 可手动注册 `afxx mcp`，也可以直接通过 CLI 使用 Skill。
 
-先在本机安装 Skill：
+#### 3.1 Skill 安装
 
 ```bash
-afxx skills install --agent codex
+afxx skills install
 # 或选择 Claude Code / OpenCode（只执行所用目标）
 afxx skills install --agent claude-code
 afxx skills install --agent opencode
 ```
+
+默认安装到 `~/.agents/skills/`，无需指定 `--agent`；也可通过该参数选择其他目标，均为当前用户的全局 Skill 目录：
+
+| 参数 | 安装目录 |
+|------|----------|
+| 默认（或 `--agent codex`） | `~/.agents/skills/` |
+| `--agent claude-code` | `~/.claude/skills/` |
+| `--agent opencode` | `~/.config/opencode/skills/` |
+
+#### 3.2 MCP安装（可选）
 
 如需通过 MCP 调用结构化工具，在本机安装 MCP 依赖并写入 Codex 配置：
 
@@ -81,19 +82,28 @@ python3 -m pip install 'afxx[mcp]'
 afxx mcp upgrade --agent codex
 ```
 
-`mcp upgrade` 支持首次配置，也会更新已有配置以使用当前 AFXX 的 Python 环境；完成后重连 AFXX MCP 或重启 Codex，无需在 NPU 上安装 MCP 服务。
+`mcp upgrade` 支持首次配置，也会更新已有配置以使用当前 AFXX 的 Python 环境；完成后重连 AFXX MCP 或重启 Codex。
 
-然后在 Codex 对话中输入 Prompt：
+安装与接入细节见[Agent 接入](#agent-接入)。
 
+#### 3.3 调用 Skill
+在 agent 对话中输入 Prompt：
 ```text
-使用 $afx-issue-repair 修复 <issue ID>，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。完成验证后 commit 修复代码并生成 summary.yaml
+使用 $afx-issue-repair 修复 <issue ID>，完成本地复现、修复和平台验证后，commit 修复代码并生成 summary.yaml。
 ```
 
-Claude Code 使用 `/afx-issue-repair`，OpenCode 使用自然语言“使用 afx-issue-repair skill”；修复目标和授权说明保持一致。
+>Claude Code 使用 `/afx-issue-repair`
+>OpenCode 使用自然语言“使用 afx-issue-repair skill”
 
-Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署验证 → 关联回归”，交付修复 commit、验证结论和 `summary.yaml`，不会自动 push 或发布总结。无需先手动 deploy。
+Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署验证 → 关联回归”，交付修复 commit、验证结论和 `summary.yaml`，不会自动 push 或发布总结。
 
-Skill 可以直接使用 AFXX CLI，**不依赖 MCP**；已接入 MCP 时优先使用结构化工具。安装与接入细节见[Agent 接入](#agent-接入)。
+#### 3.4 检视并提交总结
+
+完成修复代码和 `summary.yaml` 的人工检视及调整后，可明确要求 agent 将总结发布到平台：
+
+```text
+修复代码和 summary.yaml 已检视完成，请提交 <issue ID> 的总结，文件为 <summary.yaml 绝对路径>，并确认平台归档结果。
+```
 
 ## 功能介绍
 
@@ -110,9 +120,11 @@ CLI 保持结构化 JSON：交互终端自动缩进换行，管道、重定向�
 
 #### 1. 创建本地配置
 
+配置字段、默认值和创建方式见[配置说明](docs/CONFIGURATION.md)。
+
 ```bash
-# 创建配置文件，默认位置 ~/.config/afxx/config.yaml
-afxx config init --source /absolute/path/graph-autofusion
+# 交互式创建配置文件，默认位置 ~/.config/afxx/config.yaml
+afxx config
 
 # 检查配置、本地依赖和登录状态。
 afxx doctor
@@ -122,13 +134,13 @@ afxx doctor
 
 #### 2. 初始化远端环境
 
-`env init` 自动准备 CANN环境、Python 3.11、uv、专用 venv、torch、匹配的 torch_npu、AF 所需依赖和 AFX。
+`env init` 根据配置文件自动准备 CANN环境、Python 3.11、uv、专用 venv、torch、匹配的 torch_npu、AF 所需依赖和 AFX。
 
 ```bash
 afxx env init [--detach]
 ```
 
-- init/update 分别自动分配 `ENV-INIT-` / `ENV-UPDATE-` 加 12 位随机十六进制后缀的任务 ID；后续查询使用返回的 ID。
+- init/update 分别自动分配 `ENV-INIT-<UTC时间戳>` / `ENV-UPDATE-<组件名>-<UTC时间戳>` 任务 ID；后续查询使用返回的完整 ID。
 - `--detach`参数设置不跟随远端日志
 - 提交成功不代表初始化完成，应确认任务 `state=success`。
 
@@ -137,83 +149,68 @@ afxx env init [--detach]
 ```bash
 afxx status --request-id <返回的ENV开头ID>
 ```
+#### 3. 检查远端环境
 
-`env check` 同步返回检查结果，不生成 ID、任务目录或幂等记录；断线后直接重跑。它检查虚拟环境、Python 依赖导入、AFX 接口及最低版本要求、pip 依赖冲突，并采集实际环境。
-
-`env check` 默认仅返回目标环境、采集时间、state、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断，不展开成功项和全部已安装包。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。`afxx env check --full` 返回完整原始环境记录和全部检查；MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。该参数不创建任务，也不改变检查与成功判定规则。
+使用 `env check` 检查虚拟环境、Python 依赖和 AFX 接口及版本。结果同步返回，展示摘要、失败项诊断和环境采集错误。该命令不创建任务，断线后可直接重跑。详细输出选项见[命令参考](docs/afxx-commands.md)。
 
 ```bash
 afxx env check
 ```
 
-#### 3. 按需更新
+#### 4. 按需更新
 
 `env update` 以当前环境清单为基础，只更新命令明确指定的组件。默认不修改本地配置文件。
 
 ```bash
-# CANN 更新，不指定日期参数时默认latest；加 --ops 同时更新 OPS
-afxx env update --cann [YYYYMMDD] [--ops]
-
-# 可选安装或更新 Triton Ascend（nightly 索引）；也可指定精确版本
-afxx env update --triton-ascend
-
-# AFX 更新到最新版本
-afxx env update --afx
-
-# torch_npu 更新，不指定日期时默认latest
-afxx env update --torch-npu [YYYYMMDD]
-
-# torch 必须指定版本，同时更新匹配的 torch_npu
-afxx env update --torch 2.10.0+cpu --torch-npu [YYYYMMDD]
-
-# 支持多个组件组合更新
-afxx env update --afx --torch-npu
-afxx env update --cann --ops --afx
-
-# 成功后将实际版本回写配置
-afxx env update --afx --save-config
+afxx env update --<组件> <version/yyyymmdd>
 ```
 
-- `--cann`、`--torch-npu` 不带值时默认 `latest`，也可指定日期（`YYYYMMDD`）。
-- `--torch` 必须带确切版本；`--ops` 必须与 `--cann` 一起使用。
+支持的组件及参数如下；`--afx`、`--torch-npu`、`--triton-ascend` 和 `--cann` 的版本或日期可填 `latest`，省略值时也默认使用 `latest`。
 
-> - 组件更新前检查目标 venv 占用；更新 CANN 时另查其安装目录。发现占用则退出更新并返回 `ENVIRONMENT_IN_USE`、PID、进程启动程序及占用路径，不自动停止或重启 client。请先停止相关进程，再重试更新。未指定组件时直接报错，请指定具体组件。
-> - 外部升级造成的版本差异只记录，不直接阻断；Python 更新先建立当前实际环境的回滚基线。依赖可按需更新，未选择的 torch、torch-npu、AFX 保持版本不变。CANN-only 不依赖历史 Python 锁和 wheel 缓存。
-> - 不含 `--afx` 的更新仍需手动协调 client；多个 client、活动操作、非稳定 local 会话或 Python 环境不匹配会阻止自动更新。
-> - Python 更新失败会尝试回滚，CANN 安装失败不保证自动回滚，需保留报告检查。具体限制见[环境更新说明](docs/CONFIGURATION.md#初始化和更新环境)
+| 组件参数 | 版本或日期 | 说明 |
+| --- | --- | --- |
+| `--afx` | 版本号或 `latest` | 更新 AFX |
+| `--torch-npu` | `YYYYMMDD` 或 `latest` | 更新匹配当前或目标 torch 的 Daily 版本 |
+| `--torch` | 确切版本，如 `2.10.0+cpu` | 必须带值；变更版本时须同时指定 `--torch-npu` |
+| `--triton-ascend` | 版本号或 `latest` | 从 nightly 索引安装或更新 Triton Ascend |
+| `--cann` | `YYYYMMDD` 或 `latest` | 更新 CANN Toolkit |
+| `--ops` | 无需值 | 必须与 `--cann` 一起使用，更新同批次 OPS |
+
+同一命令可组合多个组件参数；追加 `--save-config` 可在更新成功后将实际版本回写配置。
+
+更新前请停止占用目标环境的进程；更新失败后先检查报告再重试。占用检查、版本保护和回滚限制见[环境更新说明](docs/CONFIGURATION.md#环境更新限制与失败恢复)。
 
 ### 源码部署
 
-部署进度可使用 `afxx deploy status --request-id ID [--run N]` 查询部署摘要，不下载报告或日志；`--full` 展开报告和环境，`deploy wait` 持续等待指定轮次。
+#### 1. 部署源码
 
 本地修改完成后执行：
-
 ```bash
-afxx deploy [--ignore-client] [--request-id repair-F001]
-
-# 可先运行离线检查并生成源码快照
-afxx deploy --dry-run
+afxx deploy
 ```
+自动完成环境检查、源码同步、编包安装和安装后验证。
 
-这一条 deploy 完成以下步骤：
+部署会自动复用未变化的源码和已验证的安装包，减少重复同步和编译。需要安装时，默认暂停并恢复 AFX client。详见[部署复用规则](docs/afxx-commands.md#deploy)和[客户端协调](docs/afxx-commands.md#deploy-客户端协调)。
 
-1. 采集远端环境，检查构建所需的 Python 依赖；编译前不导入 torch、torch_npu 或 AFX，避免旧 AF 库损坏阻止重新部署。
-2. 冻结本地源码快照，通过 npursync 同步到专用远端源码目录。
+可选参数：
 
-   - 同步包含未提交修改和未忽略的新文件。
-   - 凭据、agent 私有配置、构建目录及依赖缓存不会作为源码同步。远端专用源码目录以本次快照为准：覆盖修改、补齐缺失文件、删除多余源码；排除的构建产物和缓存保留。同步后校验文件集合及内容，不检查旧源码是否被修改。
+| 参数 | 说明 |
+| --- | --- |
+| `--source <目录>` | 指定本次部署的本地源码目录；默认使用配置中的 `local.source_dir` |
+ |
+| `--request-id <ID>` | 指定部署分组；同一 ID 下每次提交新增一轮，省略则自动创建新分组 |
+| `--dry-run` | 执行本地检查并生成源码快照，不执行远端部署 |
+| `--detach` | 提交后立即返回，不跟随远端日志；之后通过 `deploy status` 查询 |
+| `--force` | 强制上传和同步源码、重新构建安装，不复用已有部署 |
+| `--clean` | 删除远端源码目录下的 `build/` 后重新构建安装；源码一致时仍可复用同步，可与 `--force` 组合 |
+| `--ignore-client` | 跳过默认的 AFX client 停止和恢复；安装前仍检查目标库占用 |
+| `-h` / `--help` | 查看命令帮助 |
 
-3. 执行 `bash build.sh --pkg --enable-mlir -j <配置或自动探测的并行度>` 编包，优先使用配置中的 `build.jobs`；未配置时按远端有效 CPU 核数计算，最多 32，探测失败回退到 8。
+构建选项和并行度由配置及环境决定，详见[部署流程](docs/afxx-commands.md#deploy)。
 
-   - 源码目录和编译目录在远端复用
+#### 2. 部署进度查询
 
-4. 校验 AF run 包并升级安装，再检查 torch、torch_npu 和 AFX 导入，验证加载的 pyautofuse、adapter、codegen 与本轮构建产物一致。安装后检查失败仍判定部署失败。
-
-   - 安装前仍会检查环境占用，不会强行覆盖正在使用的库。
-
-> 默认实时跟随远端日志，完成后返回最终结果。`Ctrl+C` 只停止查看，不终止远端部署，可继续用 `deploy status` 查询。后台提交使用 `afxx deploy --detach`；MCP 自动使用后台提交。
-
-同一修复流程手动指定相同的 `request_id`，每次 deploy 自动新增部署轮次；省略时自动创建新分组。断线后先查询，不要重复提交。
+默认实时显示远端日志。`Ctrl+C` 只停止查看，不终止远端部署；断线后应先查询状态，避免重复提交。
 
 ```bash
 afxx deploy list --request-id repair-F001
@@ -221,47 +218,80 @@ afxx deploy status --request-id repair-F001          # 最新部署
 afxx deploy status --request-id repair-F001 --run 1  # 历史部署
 ```
 
-部署默认暂停并恢复唯一目标 AFX 客户端；`--ignore-client` 跳过客户端协调，但仍检查目标库占用。详见[部署客户端协调](docs/afxx-commands.md#deploy-客户端协调)。原来停止的客户端保持停止，运行会话重新启动，不保证原队列续跑。 同一 Python 环境下允许切换 CANN 路径，运行会话恢复后核对目标 AF 库；idle 只恢复 daemon，执行环境待下次启动 session 后刷新。
-
 ### AFX客户端管理
 
-AFXX 管理远端当前用户唯一存活的 client，采用其实际 home；发现多个存活 client 时直接报错。supervisor 与其管理的 daemon 算同一个 client，执行会话停止但 daemon 存活时仍算在线。任务调度、心跳、上传和平台复测领取由 AFX 负责。
+AFX 客户端由管理进程和执行进程协作运行：
+
+| 进程 | 职责 |
+| --- | --- |
+| supervisor | 监护 daemon，负责重启及升级回退 |
+| daemon | 常驻管理进程，负责平台心跳、任务领取、worker 管理及结果上传 |
+| worker | 在指定的 Python/CANN 环境中执行测试，保存结果和诊断产物 |
+
+执行会话由 daemon 管理，具体测试由 worker 执行。
+
+AFXX 管理远端当前用户唯一存活的 client，采用其实际 home；发现多个存活 client 时直接报错。
+
+下文列出本机 AFXX 命令及对应的远端 AFX 命令，无需重复执行。`<client_home>` 表示选定的客户端数据目录；远端命令为等价 CLI 表达，实际由 AFXX 调用 AFX 命令入口。
 
 #### 1. 查询状态：status
 
+查询 AFX daemon 是否在线，以及它管理的执行会话状态。
 ```bash
 afxx client status
-```
 
-向 AFX daemon 查询客户端及执行会话状态。没有存活 client 时返回 `stopped`、`daemon_running=false`；daemon 存活但没有运行中的会话时通常为 `idle`。
+# 对应远端命令
+afx daemon status
+```
 
 #### 2. 启动客户端：start
 
+启动 AFX daemon 进程。
 ```bash
 afxx client start
+
+# 对应远端命令
+afx daemon start
 ```
+#### 3. 停止执行会话：stop
 
-有存活 client 时复用其实际 home；没有时由 AFX 解析当前 home（`AUTOFUSEX_HOME`、active-home 或默认目录）。已有目录沿用 AFX 保存的身份和配置，首次初始化才使用 AFXX 的平台凭据及设备配置。启动进程使用 AFXX 配置的 Python/CANN 环境。
-
-start/restart 默认只启动 AFX daemon，不主动创建 fuzz 会话。复测由 AFX 独立管理，是否启用遵循已有 AFX 配置及平台控制；daemon 在线不等于已确认可领取复测。已有 fuzz 会话不会因 start 被停止，restart 会停止原会话并仅重启 daemon。
-
-#### 3. 停止客户端：stop
+直接调用 `afx stop` 请求停止执行会话，daemon 保持在线。返回成功表示请求已受理，使用 `afxx client status` 确认会话状态。
 
 ```bash
-afxx client stop --timeout 300
+afxx client stop
+
+# 对应远端命令
+afx stop
 ```
-
-先请求 AFX 停止执行会话，等待在途任务结束，再停止 daemon 并确认相关守护进程退出。停止的是整个 client，不只是暂停 fuzz；没有存活 client 时直接返回 `stopped`。
-
-`--timeout` 可省略，默认等待 300 秒；超时返回错误，不强杀进程。
 
 #### 4. 重启客户端：restart
 
+直接调用 `afx restart`，停止和启动行为由 AFX 管理，包括按其配置启动执行会话；AFXX 不再拼接命令或自行等待收尾。AFX 返回错误时直接报告，先查询状态再决定是否重试。没有存活 client 时应使用 start。
+
 ```bash
 afxx client restart --timeout 300
+
+# 对应远端命令
+afx restart --data-dir <client_home>
 ```
 
-先完成停止流程，再使用同一 home 和 AFXX 配置的 Python/CANN 环境启动。没有存活 client 时返回 `PLATFORM_CLIENT_NOT_RUNNING`，应改用 start。`--timeout` 可省略，默认 300 秒。
+#### 5. 分别停止 fuzz / retest
+
+仅停止指定业务，保留 daemon 在线，另一类业务不受此次控制影响：
+
+```bash
+afxx client fuzz stop    # 停止 fuzz
+afxx client retest stop  # 停止平台复测
+```
+
+这两个命令要求客户端在线且为 managed 模式，通过平台 `POST /api/clients/daemon` 分别下发 `workload=fuzz` 或 `retest`、`state=stopped`，不调用对应的远端 AFX CLI 命令。
+
+返回 `command_state=accepted` 仅表示请求已受理，使用对应的状态命令确认业务已停止：
+
+```bash
+afxx client fuzz status
+afxx client retest status
+```
 
 ### 用例复跑与定位
 
@@ -280,7 +310,9 @@ afxx replay --request-id repair-F001 --seed <seed> --backend af-legacy --backend
 afxx replay --request-id repair-F001 --seeds-file /absolute/path/seeds.txt
 ```
 
-replay 会校验当前环境中的 afx client 唯一性，多个存活 client 时直接报错。进入 client 队列的结果由 client 上传；独立执行的结果由 AFXX 调用 `afx sync once`。复跑结果统一上传；现有会话关闭上传时，先启用会话上传再复跑。
+replay 会校验当前环境中的 afx client 唯一性，多个存活 client 时直接报错。进入 client 队列的结果由 client 上传；独立执行的结果由 AFXX 调用 `afx sync once`。默认上传；现有会话关闭上传时，先启用会话上传再复跑。
+
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：结果仅保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不进入 client 队列，也不执行平台同步。MCP 对应 `afxx_replay(no_upload=true)`。省略该选项仍默认上传；平台 verify 不受影响。独立复跑不使用 client 队列优先级调度。
 
 多轮复跑需要归为同一组时，每次显式传入相同的 --request-id，工具自动新增 run 序号。省略该参数则每次创建新分组。断线后先查询记录，重复执行 replay 会重新提交用例。
 
@@ -330,7 +362,6 @@ repair-F001/
 
 新版 AFX 将 dump 保存到 `<client-home>/debug/<replay-id>-YYYYMMDD-HHmmss/`，按 seed、后端和 attempt 隔离。AFXX 从回执取得批次目录，读取 `manifest.json` 关联 task/attempt；共享输入位于 `<seed>/inputs/<case-id>/`。通过 `evidence list/read` 按需读取，不搬迁整个 dump 目录。
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：结果仅保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不进入 client 队列，也不执行平台同步。MCP 对应 `afxx_replay(no_upload=true)`。省略该选项仍默认上传；平台 verify 不受影响。独立复跑不使用 client 队列优先级调度。
 
 ```bash
 # 开启 dump 复跑
@@ -352,7 +383,7 @@ afxx evidence read --request-id repair-F001 --run 1 --path <返回的文件路�
 #### 1. 领取问题
 
 ```bash
-afxx issue claim --issue-id F001 --request-id claim-F001
+afxx issue claim --issue-id F001
 ```
 
 claim 必须指定 `issue_id`，领取后保存问题上下文和租约。
@@ -369,6 +400,7 @@ afxx issue preview --issue-id F001 --full
 afxx issue detail --issue-id F001
 # 展开完整历史事件、验证轮次和复现信息
 afxx issue detail --issue-id F001 --full
+
 # 查看关联用例
 afxx issue cases --issue-id F001
 ```
@@ -377,7 +409,8 @@ afxx issue cases --issue-id F001
 
 #### 3. 定位和修复
 
-通过[源码部署](#源码部署)、[用例复跑与定位](#用例复跑与定位)和[evidence 读取](#定位-dump-与结果)完成“部署基线 → 复现 → 定位 → 修改 → 再部署、复跑”。同一修复流程手动使用相同的 `--request-id repair-F001`。
+通过[源码部署](#源码部署)、[用例复跑与定位](#用例复跑与定位)和[evidence 读取](#定位-dump-与结果)完成“部署基线 → 复现 → 定位 → 修改 → 再部署、复跑”。
+建议同一修复流程指定相同的 `--request-id repair-F001`。
 完整修复流程可参考[修复 skill](skills/afx-issue-repair/SKILL.md)。
 
 #### 4. 平台验证与结果查询
@@ -385,8 +418,8 @@ afxx issue cases --issue-id F001
 确认最终部署成功后，按[客户端管理](#afx客户端管理)刷新执行进程。确认成功后提交验证。
 
 ```bash
-# 提交平台验证，使用当前 cann 目录中安装的包
-afxx verify submit --issue-id F001 --request-id repair-F001
+# 提交平台验证，使用当前远端 cann 目录中安装的包
+afxx verify submit --issue-id F001
 ```
 
 `verify submit` 的请求链路：
@@ -414,8 +447,8 @@ afxx verify wait --issue-id F001 --round-no <round_no>
 #### 5. 获取失败结果
 
 ```bash
-# 查看对应轮次的任务，从失败任务中取得 exec_uuid
-afxx verify tasks --issue-id F001 --round-no <round_no> --result fail
+# 查询验证及关联回归任务，从结果中选取 result=fail 且 exec_uuid 非空的任务
+afxx verify status --issue-id F001 --round-no <verify-round-no>
 
 # 获取具体执行结果和日志
 afxx case execution --exec-uuid <exec_uuid>
@@ -426,7 +459,7 @@ afxx case execution --exec-uuids <A> <B> <C>
 
 验证或关联回归失败时，使用对应的轮次查询失败任务，再回到定位和修复阶段。
 
-任务明细默认最多 20 条，按 `next_offset` 继续翻页；用 `--task-id ID --full` 展开单个任务。详见[任务分页](docs/afxx-commands.md#verify-tasks-分页与筛选)。
+`verify status` 默认包含 `verification.tasks` 和 `regression.tasks` 的精简任务信息及 `exec_uuid`。在返回结果中筛选失败任务；已有 UUID 时直接查询执行详情，需要完整任务字段时追加 `--full`。
 
 #### 6. 修复总结
 
@@ -483,7 +516,7 @@ afxx case execution --exec-uuid <exec_uuid>
 
 列表返回 `next_cursor` 时，用 `--after` 继续分页。
 
-`verify tasks` 返回任务目标后端的关联 `exec_uuid`，可直接用于下面的执行查询；为 null 时没有关联执行，不用同 seed 的历史记录替代。`case history` 中的 `env` 属于各条执行，AFX 版本字段为 `afx`。
+`verify status` 的 tasks 返回任务目标后端的关联 `exec_uuid`，可直接用于下面的执行查询；为 null 时没有关联执行，不用同 seed 的历史记录替代。`case history` 中的 `env` 属于各条执行，AFX 版本字段为 `afx`。
 
 批量 execution 保持输入顺序，每条独立返回 `ok/data/error`；单条失败不会中断整批。重复 UUID 只请求一次，结果保留重复位置。检查 `failed` 和每条 `ok`，不能只看顶层 `ok`。
 
@@ -539,7 +572,7 @@ MCP 使用 afxx_verify(action="wait", issue_id="F001", round_no=1, request_id="w
 安装随 AFXX 发布的修复和总结 skill：
 
 ```bash
-afxx skills install --agent codex
+afxx skills install
 # 或选择 Claude Code / OpenCode（只执行所用目标）
 afxx skills install --agent claude-code
 afxx skills install --agent opencode
@@ -549,16 +582,16 @@ afxx skills install --agent opencode
 
 | `--agent` | 用户级安装目录 | 调用示例 |
 | --- | --- | --- |
-| `codex` | `~/.agents/skills/` | `使用 $afx-issue-repair 修复 F001` |
+| 默认（或 `codex`） | `~/.agents/skills/` | `使用 $afx-issue-repair 修复 F001` |
 | `claude-code` | `~/.claude/skills/` | `/afx-issue-repair 修复 F001` |
 | `opencode` | `~/.config/opencode/skills/`，设置 `XDG_CONFIG_HOME` 时使用该目录下的 `opencode/skills/` | `使用 afx-issue-repair skill 修复 F001` |
 
 安装后确认宿主能发现 Skill；若当前会话尚未刷新，重新打开会话。两份 Skill 内容共用，Codex 的 `agents/openai.yaml` 元数据仅安装到 Codex。
 
 - 相同内容重复安装会跳过；
-- 已有内容不同则返回 `SKILL_CONFLICT`，保留旧文件；使用 `afxx skills upgrade --agent <目标>` 备份并替换。
+- 已有内容不同则返回 `SKILL_CONFLICT`，保留旧文件；使用 `afxx skills upgrade` 更新默认位置，其他目标追加 `--agent <目标>`；默认不保留旧 Skill，需要备份时追加 `--backup`。
 
-Skill 调用 Prompt 示例：`使用 $afx-issue-repair 修复 AFX issue F001，明确授权向https://autofuse.online 上传复跑及验证结果和相关诊断。验证和回归通过后 commit 修复代码并生成 summary.yaml ，等待检视。`
+Skill 调用 Prompt 示例：`使用 $afx-issue-repair 修复 AFX issue F001，完成本地复现、修复和平台验证，验证和回归通过后 commit 修复代码并生成 summary.yaml，等待检视。`
 
 ### MCP 配置与调用
 
@@ -624,10 +657,10 @@ Agent 可使用以下结构化工具：
 
 ### 远端目录结构
 
-默认按 `workflow_root` 推导目录；配置覆盖路径时，以实际配置为准。目录按需创建，并非初始化后全部存在。
+默认按 `afxx_root` 推导目录；配置覆盖路径时，以实际配置为准。目录按需创建，并非初始化后全部存在。
 
 ```text
-<workflow_root>/
+<afxx_root>/
 ├── python/                    workflow 专用 Python
 ├── venv/                      torch、torch_npu、AFX 等 Python 包
 ├── Ascend/cann/                CANN 和 deploy 安装的 AF 库
@@ -646,7 +679,7 @@ Agent 可使用以下结构化工具：
 
 任务目录仅展示常用文件，实际内容随操作类型变化。`env check` 不创建任务目录。deploy/replay 的远端目录与 request_id、类型和 run 对应。原有执行记录不搬迁，仍可按原索引查询。
 
-AFX client 数据目录由 AFX 自己管理，不随 workflow_root 改变；实际 home 可用 `afxx client status` 查看，常见默认布局为：
+AFX client 数据目录由 AFX 自己管理，不随 afxx_root 改变；实际 home 可用 `afxx client status` 查看，常见默认布局为：
 
 ```text
 ~/.local/share/autofusex/
@@ -725,11 +758,11 @@ wheel/sdist 位于 `dist/`，包含执行模块、模板和 skill，不包含用
 升级 AFXX 包后，执行以下命令同步当前包自带的 skill，并让 Codex MCP 使用当前 AFXX 所在的 Python 环境：
 
 ```bash
-afxx skills upgrade --agent codex  # Claude Code 改为 claude-code，OpenCode 改为 opencode
+afxx skills upgrade  # 默认更新 ~/.agents/skills/；其他目标使用 --agent claude-code 或 --agent opencode
 afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 ```
 
-旧内容自动备份，路径显示在返回结果中。命令不会升级 AFXX 包或重启现有 MCP；完成后重连 MCP，使新版本生效。
+Skill 更新默认不保留旧版本，追加 `--backup` 可保留备份，路径显示在返回结果的 `backup` 字段中；未备份时该字段为 `null`。MCP 配置变更仍自动备份。命令不会升级 AFXX 包或重启现有 MCP；完成后重连 MCP，使新版本生效。
 
 `deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
@@ -737,9 +770,9 @@ afxx mcp upgrade --agent codex  # MCP 自动配置仅支持 Codex
 
 部署与复跑分别使用 `deploy status` 和 `replay status`，传入 --request-id 和可选 --run；省略 run 查询最新轮次，--full 展开完整记录。replay status 不下载文件，dump 通过 evidence list/read 读取。
 
-查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务使用 `verify tasks`。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
+查询先看摘要：执行证据使用 `case execution --section logs|ascir|diagnostics` 分页读取，逐条任务读取 `verify status` 返回的 tasks。`--full` / `full=True` 仅作为分项查询不足时的排查兜底。参见[查询摘要与完整内容](docs/afxx-commands.md#查询摘要与完整内容)。
 
-verify status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，明细使用 verify tasks，--full 返回完整记录。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
+verify status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，精简任务及 exec_uuid 默认返回，--full 展开完整任务字段。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
 
 ### 独立控制 fuzz／retest 与客户端查询
 
@@ -756,7 +789,7 @@ afxx client retest status
 
 这些命令要求远端有唯一存活的 managed client，无需 run ID。AFXX 读取该 daemon 最近上报的 machine_id，结合 home 精确匹配平台客户端；使用该 client 自身的平台地址与凭据，通过 `POST /api/clients/daemon` 下发 workload=fuzz/retest、state=running/stopped。不直接修改 AFX 数据库或控制文件，也不启动第二个 client。仅读取 manager.sqlite 中已上报的身份；身份缺失或匹配不唯一时报错，不退回旧 config 身份。
 
-start/stop 返回 command_state=accepted 和平台 control 回执；顶层 state 是提交前最后一次心跳的实际状态，不代表已执行。用 client fuzz status / client retest status 查询 observed、pending、online 和 last_heartbeat_at，等待心跳确认。fuzz 与复测分别控制，daemon 保持运行；client stop 仍停止整个客户端。fuzz-start 的配置由 AFX 决定，重启 fuzz 不承诺恢复原 run。平台工作负载协议只支持 start/stop，不提供 pause/resume。
+start/stop 返回 command_state=accepted 和平台 control 回执；顶层 state 是提交前最后一次心跳的实际状态，不代表已执行。用 client fuzz status / client retest status 查询 observed、pending、online 和 last_heartbeat_at，等待心跳确认。fuzz 与复测分别控制，daemon 保持运行；client stop 则请求停止全部执行会话，daemon 保持在线。fuzz-start 的配置由 AFX 决定，重启 fuzz 不承诺恢复原 run。平台工作负载协议只支持 start/stop，不提供 pause/resume。
 
 MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", request_id=<本机操作ID>)；先查询 operation_status 获取平台回执，再用对应的 fuzz-status/retest-status 查询实际状态。两个状态查询不传 request_id。
 
@@ -765,6 +798,8 @@ MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", r
 afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 request_id；status 传 request_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
 
 deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 和旧调用的兼容入口，修复组查询优先使用上述工具。
+
+部署可用 `afxx deploy --force` 强制重新上传、同步源码并构建安装；`afxx deploy --clean` 删除远端源码目录的 `build/` 后重新构建安装（源码一致时仍可复用同步）。两者可组合，并保留 `--request-id` 分组。只删除受管源码目录下的 `build/`，拒绝符号链接。MCP `afxx_deploy(action="submit", force=True, clean=True)` 等价。deploy 成功或失败后在 `job.log` 输出远端阶段耗时及总耗时，明细在 `timing.json`；不含本地快照和上传时间。
 
 ### 切换客户端执行环境
 

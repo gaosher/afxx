@@ -37,7 +37,7 @@ status 和 issue-* 命令要求实际查询或操作，不支持 dry-run。init/
 
 ## 远端环境
 
-远端使用 Linux NPU 主机，需要用于任务启动的系统 Python 3.9+、curl、rsync、构建工具和 LLVM/LLD。系统 Python 不必是 3.11，也不要求其具备 SSL、SQLite 或 venv 能力。init 自动下载托管 Python 3.11 到 `<workflow_root>/python/`，通过完整能力检查后才准备 CANN 和目标 venv。检查包括 ssl、ctypes、venv、ensurepip、SQLite >=3.35，以及临时 venv/pip 创建验证。uv 默认安装在专用 venv 内；引导下载工具位于 python/bootstrap/，两者均自动准备。`python_env.base_python`、`uv_bin` 仅用于主动覆盖默认工具。
+远端使用 Linux NPU 主机，需要用于任务启动的系统 Python 3.9+、curl、rsync、构建工具和 LLVM/LLD。系统 Python 不必是 3.11，也不要求其具备 SSL、SQLite 或 venv 能力。init 自动下载托管 Python 3.11 到 `<afxx_root>/python/`，通过完整能力检查后才准备 CANN 和目标 venv。检查包括 ssl、ctypes、venv、ensurepip、SQLite >=3.35，以及临时 venv/pip 创建验证。uv 默认安装在专用 venv 内；引导下载工具位于 python/bootstrap/，两者均自动准备。`python_env.base_python`、`uv_bin` 仅用于主动覆盖默认工具。
 
 CANN 在 init 中检查或安装，AF run 包在 deploy 中构建和安装。远端需具备下载配置包源的访问能力。平台请求需要 HTTPS 连通性和有效用户凭据。AFX 官方客户端独立运行，按 AFX 文档准备其运行依赖。
 
