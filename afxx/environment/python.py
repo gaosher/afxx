@@ -207,12 +207,24 @@ def clean_env():
     return env
 
 
+def ordinary_indexes(c):
+    primary = c['python_env'].get('index_url') or workflow_config.package_source('python_index')
+    fallback = workflow_config.package_source('python_fallback_index')
+    indexes = []
+    if primary.rstrip('/') != fallback.rstrip('/'):
+        indexes.append({'name': 'primary', 'url': primary})
+    return indexes + [{'name': 'pypi', 'url': fallback, 'default': True}]
+
+
 def uv_env(c):
     env = clean_env()
     env["UV_CACHE_DIR"] = str(Path(c["python_env"]["state_dir"]) / "uv-cache")
     env["UV_PYTHON_DOWNLOADS"] = "never"
-    if c["python_env"].get("index_url"):
-        env["UV_DEFAULT_INDEX"] = c["python_env"]["index_url"]
+    indexes = ordinary_indexes(c)
+    env['UV_DEFAULT_INDEX'] = indexes[-1]['url']
+    if len(indexes) > 1:
+        env['UV_INDEX'] = indexes[0]['url']
+    env['UV_INDEX_STRATEGY'] = 'unsafe-first-match'
     return env
 
 
@@ -220,13 +232,19 @@ def uv(c, args, job):
     print(
         "uv " + " ".join(args[:2]) + " (log: " + str(job / "uv.log") + ")", flush=True
     )
+    configured = args[:2] == ['pip', 'compile'] and (job / 'uv.toml').is_file()
+    env = uv_env(c)
+    if configured:
+        # Named project indexes must remain authoritative for dedicated packages.
+        env.pop('UV_INDEX', None)
+        env.pop('UV_DEFAULT_INDEX', None)
     with (job / "uv.log").open("a") as log:
         return workflow_common.run(
             [c["python_env"]["uv_bin"],
              *(["--config-file", str(job / "uv.toml")]
-               if args[:2] == ["pip", "compile"] and (job / "uv.toml").is_file()
+               if configured
                else ["--no-config"]), *args],
-            env=uv_env(c),
+            env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
@@ -301,12 +319,9 @@ def resolve(c, artifacts, job, previous=None, changed=()):
                      not in {"torch", *DISTRIBUTIONS.values()})
     text = '[project]\nname = "afxx-environment"\nversion = "0.0.0"\nrequires-python = ">=3.11,<3.12"\n'
     text += "dependencies = " + json.dumps(roots) + "\n"
-    if p["index_url"]:
-        text += (
-            '\n[[tool.uv.index]]\nname = "default"\ndefault = true\nurl = '
-            + json.dumps(p["index_url"])
-            + "\n"
-        )
+    for index in ordinary_indexes(c):
+        text += '\n[[tool.uv.index]]\n' + ''.join(
+            key + ' = ' + json.dumps(value) + '\n' for key, value in index.items())
     sources = {}
     triton = artifacts.get("triton_ascend")
     if triton:
@@ -330,7 +345,8 @@ def resolve(c, artifacts, job, previous=None, changed=()):
         sources["torch"] = "torch-cpu"
     # Explicit configuration keeps named indexes active despite disabling ambient config.
     indexes = text[text.find("\n[[tool.uv.index]]"):] if "[[tool.uv.index]]" in text else ""
-    (job / "uv.toml").write_text(indexes.replace("tool.uv.index", "index"))
+    (job / "uv.toml").write_text('index-strategy = "unsafe-first-match"\n'
+                                  + indexes.replace("tool.uv.index", "index"))
     if sources:
         text += "\n[tool.uv.sources]\n"
         text += "".join(json.dumps(name) + " = { index = " + json.dumps(index) + " }\n"

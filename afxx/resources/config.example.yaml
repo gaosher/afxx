@@ -18,7 +18,7 @@ python_env:
   # 自动准备 afxx_root/python/ 内的 Python 3.11，检查合格后创建 venv；无需填写 base_python 或 uv_bin。
   torch_version: "2.10.0+cpu"  # 示例版本；按此安装 torch 并选择同系列 torch_npu Daily
   torch_index_url: null # +cpu 默认使用阿里云 Torch CPU 镜像；可覆盖为其他 Simple 索引
-  index_url: null       # 普通包 HTTPS 索引；null 使用华为云 PyPI 镜像
+  index_url: null       # 普通包首选 HTTPS 索引；null 使用华为镜像，缺少所需版本时由 PyPI 官方源兜底
   uv_download_mirror: null  # uv wheel HTTPS 镜像根地址，后接 /packages/...；null 使用华为云 PyPI 镜像
   python_install_mirror: null  # CPython 发布镜像根地址，后接 /<发布日期>/<归档文件名>；null 使用 uv 默认源
   torch_npu:

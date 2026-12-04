@@ -280,3 +280,5 @@ python_env:
 `env init` 和 `env update --cann` 共用 CANN 安装日志规则：安装器 stdout/stderr 写入本次任务目录的 `cann-install.log`；`job.log` 仅显示组件开始、完成和耗时。失败时额外输出错误、完整日志路径及当前组件末尾最多 40 行 / 16 KiB 日志。
 
 CANN 准备耗时细分为 `cann_hardware_detect`（硬件/OPS 探测）、`cann_release_select`（版本及包选择）、`cann_download_<组件>`（下载）、`cann_check_<组件>`（哈希与安装包自校验），组件为 toolkit、ops、nnal；未执行的组件不显示。
+
+普通 Python 包以 `python_env.index_url` 为首选源（默认华为镜像），固定使用 PyPI 官方源作为备用；首选源没有满足约束的版本时再查备用源，不跨源追求最新版本。uv 使用 `unsafe-first-match` 实现版本级回退；Torch 和 Triton Ascend 依赖的显式专用源绑定保持不变。精确版本约束不放宽，最终下载地址及哈希仍由 uv 写入锁文件。此策略不保证绕过网络错误，也不能恢复所有源都已不可获取的版本。

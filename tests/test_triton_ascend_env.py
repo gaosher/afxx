@@ -121,7 +121,7 @@ def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, 
     assert "torch" not in sources  # fixture has no dedicated torch index
     assert "numpy" not in sources
     indexes = project["tool"]["uv"]["index"]
-    assert indexes[0]["explicit"] is True
+    assert next(i for i in indexes if i["name"] == "triton-ascend-dependencies")["explicit"] is True
     triton = [v for v in project["project"]["dependencies"] if v.startswith("triton-ascend")]
     assert triton == ["triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri()]
     assert "triton-ascend==3.2.0" in seen["constraints"]

@@ -9,5 +9,6 @@
   "triton_ascend_nightly_index": "https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly",
   "triton_ascend_dependency_index": "https://repo.huaweicloud.com/repository/pypi/simple",
   "python_index": "https://repo.huaweicloud.com/repository/pypi/simple",
-  "uv_download_mirror": "https://repo.huaweicloud.com/repository/pypi"
+  "uv_download_mirror": "https://repo.huaweicloud.com/repository/pypi",
+  "python_fallback_index": "https://pypi.org/simple"
 }
