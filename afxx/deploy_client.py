@@ -24,7 +24,7 @@ class Coordination:
     def control(self, action, **kwargs):
         return launcher.control(self.c, action, home=self.home, lock_held=True, **kwargs)
 
-    def validate(self, before=None):
+    def validate(self, before=None, *, check_environment=True):
         before = self.before if before is None else before
         common.require_code(before['state'] in ('running', 'idle', 'stopped', 'uninitialized')
             and not before.get('active_operation'), 'DEPLOY_CLIENT_BUSY',
@@ -35,6 +35,8 @@ class Coordination:
             r.get('spec', {}).get('environment', {}).get('id') == 'local'
             for r in before.get('active_runs', [])), 'DEPLOY_CLIENT_UNSUPPORTED',
             'only stable local execution sessions can be coordinated')
+        if not check_environment:
+            return
         manifest = before['execution_environment']
         interpreter = manifest.get('python')
         # Resolve the venv directory, not the executable: different venvs may
@@ -44,7 +46,7 @@ class Coordination:
             'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH', 'registered client Python differs from workflow venv')
 
     def execution_env(self, manifest):
-        env = {k:v for k,v in os.environ.items() if k not in ('PYTHONPATH','PYTHONHOME','VIRTUAL_ENV')}
+        env = {k:v for k,v in os.environ.items() if not runtime.managed_environment_key(k)}
         env.update(manifest['env'])
         return env
 
@@ -54,6 +56,7 @@ class Coordination:
         options = {'daemon_only': self.before['state'] == 'idle'}
         if not self.installed:
             # Installation never started: recover the previous execution context.
+            options['local_python'] = self.before['execution_environment']['python']
             options['environment_override'] = self.execution_env(self.before['execution_environment'])
         result = self.control('start', **options)
         common.require_code(result['state'] == self.before['state'], 'DEPLOY_CLIENT_RESTORE_FAILED',
@@ -61,16 +64,14 @@ class Coordination:
         observed = self.control('status', inspect=True)
         common.require_code(observed['state'] == self.before['state'], 'DEPLOY_CLIENT_RESTORE_FAILED',
                             'client state changed during restoration')
-        self.validate(observed)
+        self.validate(observed, check_environment=self.installed)
         manifest = observed['execution_environment']
-        if self.before['state'] == 'idle':
-            self.save('restored', after=observed, execution_environment_state='pending_session_start')
-            return
         expected_root = (Path(self.c['runtime']['install_root'])/'cann' if self.installed
                          else Path(self.before['execution_environment']['env']['ASCEND_HOME_PATH']))
         root = manifest.get('env', {}).get('ASCEND_HOME_PATH')
         common.require_code(root and Path(root).resolve() == expected_root.resolve(),
-                            'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH', 'restored client CANN differs from expected environment')
+                            'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH',
+                            f'restored client CANN differs from expected environment: registered={root!r}, expected={str(expected_root)!r}')
         if self.installed:
             # Probe the registered execution interpreter and env, not the submitting CLI.
             env = self.execution_env(manifest)
@@ -102,7 +103,7 @@ def coordinate(c, job):
         controller = Coordination(c, job, before)
         controller.save('checking')
         try:
-            controller.validate()
+            controller.validate(check_environment=False)
         except BaseException as error:
             controller.save('blocked', error=str(error))
             raise
@@ -113,7 +114,7 @@ def coordinate(c, job):
         controller.save('stopping')
         common.phase(job, 'stop_client')
         try:
-            stopped = controller.control('stop')
+            stopped = controller.control('shutdown')
             common.require_code(stopped['state'] == 'stopped' and not stopped['daemon_running'],
                                 'DEPLOY_CLIENT_STOP_FAILED', 'client has not exited; installation aborted')
         except BaseException as error:
@@ -137,9 +138,10 @@ def coordinate(c, job):
             except BaseException as error:
                 cleanup = None
                 try:
-                    cleanup = controller.control('stop')
+                    cleanup = controller.control('shutdown')
                 except Exception as stop_error:
                     cleanup = {'error': str(stop_error)}
-                controller.save('restore_failed', error=str(error), cleanup=cleanup)
+                controller.save('restore_failed', error=str(error),
+                                error_code=getattr(error, 'code', type(error).__name__), cleanup=cleanup)
                 raise common.WorkflowError('DEPLOY_CLIENT_RESTORE_FAILED',
-                    'AF installation verified, but client restoration failed; inspect result.json before retrying') from error
+                    f'AF installation verified, but client restoration failed: {error}; inspect result.json before retrying') from error

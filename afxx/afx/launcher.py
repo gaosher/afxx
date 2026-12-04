@@ -35,16 +35,16 @@ def client_home(c):
         raise w.WorkflowError("PLATFORM_CLIENT_CONTROL_FAILED", "cannot resolve AFX client home using configured Python") from error
 
 
-def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=True, inspect=False, environment_override=None):
+def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=True, inspect=False, environment_override=None, local_python=None):
     """Control the one selected AFX home without replacing its identity."""
-    w.require_code(action in ("status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"), "INVALID_ARGUMENT", "invalid client action")
+    w.require_code(action in ("status", "start", "stop", "restart", "shutdown", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"), "INVALID_ARGUMENT", "invalid client action")
     try:
         selected = selected_client()
     except ClientError as error:
         raise w.WorkflowError(error.code, str(error)) from None
     if not selected and (action == "restart" or action.startswith(("fuzz-", "retest-"))):
         raise w.WorkflowError("PLATFORM_CLIENT_NOT_RUNNING", "no live client for this operation; use client start")
-    if not selected and action in ("status", "stop"):
+    if not selected and action in ("status", "stop", "shutdown"):
         return dict(state="stopped", daemon_running=False, home=None, runs=[], conflicts=[], retest_readiness="not_checked")
     if home is not None:
         home = Path(home)
@@ -68,9 +68,12 @@ def control(c, action, timeout=300, *, home=None, lock_held=False, daemon_only=T
                     "PLATFORM_CLIENT_UNTRACKED",
                     f"stop the legacy AFX client before initializing managed client: {path}",
                 )
-        env = (dict(environment_override) if environment_override is not None else runtime.environment(c)) if action in ("start", "restart") else dict(os.environ)
+        env = (dict(environment_override) if environment_override is not None else runtime.environment(c, clean=True)) if action in ("start", "restart") else dict(os.environ)
         env["AUTOFUSEX_HOME"] = str(home)
         request = dict(home=str(home), token_file=token, endpoint=settings.get("url"), action=action, timeout=timeout, daemon_only=daemon_only, inspect=inspect)
+        if action in ("start", "restart"):
+            request["local_environment"] = {"python": local_python or runtime.python(c),
+                "env": {k: v for k, v in env.items() if runtime.managed_environment_key(k)}}
         log_path = home / "client.log"
         try:
             with contextlib.nullcontext(sys.stderr) if action.endswith("status") else log_path.open("ab") as log:

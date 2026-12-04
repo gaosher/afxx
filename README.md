@@ -761,3 +761,7 @@ MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", r
 afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 request_id；status 传 request_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
 
 deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 和旧调用的兼容入口，修复组查询优先使用上述工具。
+
+### 切换客户端执行环境
+
+`client restart` 及部署后恢复会先确认旧客户端停机，再通过 AFX `env replace-local` 替换当前配置的 Python/CANN 环境，启动后核对注册值。旧路径不会拼接到新环境中；客户端身份、历史和 fuzz/retest 持久化开关由 AFX 保留。需要 AFX 0.13.3 或更新版本；残留执行进程导致的 `environment_in_use` 会直接报错。

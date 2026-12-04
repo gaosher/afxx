@@ -33,7 +33,13 @@ def venv_lock(c):
     )
 
 
-def environment(c):
+def managed_environment_key(key):
+    return key in {'PATH', 'LD_LIBRARY_PATH', 'LD_PRELOAD', 'LIBRARY_PATH',
+        'PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'CC', 'CXX',
+        'CMAKE_PREFIX_PATH', 'CPATH', 'CPLUS_INCLUDE_PATH'} or key.startswith(('ASCEND_', 'CANN_', 'TOOLCHAIN_'))
+
+
+def environment(c, *, clean=False):
     root = Path(c["runtime"]["install_root"]) / "cann"
     venv = Path(c["runtime"]["venv_dir"])
     # Source vendor scripts without nounset; use the selected interpreter to serialize env.
@@ -43,6 +49,13 @@ def environment(c):
         for k, v in os.environ.items()
         if k not in {"PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"}
     }
+    if clean:
+        from afxx.environment import cann
+        base_env = {k: v for k, v in base_env.items() if not managed_environment_key(k)}
+        base_env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        drivers = c.get("cann", {}).get("driver_library_dirs") or cann.driver_library_dirs()
+        if drivers:
+            base_env["LD_LIBRARY_PATH"] = os.pathsep.join(drivers)
     text = workflow_common.capture(
         [
             "bash",

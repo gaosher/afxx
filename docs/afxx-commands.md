@@ -388,7 +388,11 @@ afxx client restart --config "$TASK_CONFIG" --timeout 300
 
 没有存活 client 时：status/stop 返回 stopped、daemon_running=false、home=null；restart 返回 PLATFORM_CLIENT_NOT_RUNNING。只有 start 使用 AFX 当前 data_home（AUTOFUSEX_HOME → active-home.json → 系统默认目录）启动。已有目录沿用 AFX 保存的身份、平台地址、设备和凭据，不与 workflow 配置比较。首次创建才使用 platform.client_token_file 等配置。
 
-status 不启动 daemon、不加载 CANN、不读取平台 token；运行会话不等于可以领取复测，retest_readiness 当前固定为 not_checked。stop 等待在途任务退出后关闭 daemon；restart 完成停止后使用当前配置的 Python/CANN 环境启动同一个 home。start/restart 默认只启动 daemon，不主动开启 fuzz；不删除身份、历史和平台记录。超时返回 PLATFORM_CLIENT_TIMEOUT，先查询状态，不强杀 worker。进程扫描不替代 AFX 的并发启动互斥管理。
+status 不启动 daemon、不加载 CANN、不读取平台 token；retest_readiness 当前固定为 not_checked。start 默认只启动 daemon。stop 仍调用 `afx stop` 停止会话、保留 daemon。
+
+start（无存活 daemon）、restart 及部署后恢复通过 `afx env replace-local` 注册当前配置的 Python/CANN 环境。restart 先停止会话，等待 daemon/supervisor 退出，再替换 local 并启动；原来 idle 的客户端保持 idle，原来 running 的会话重新启动。环境从干净的受管理变量集合生成，不拼接旧 CANN/Python 路径；启动后复查 Python、env 和 revision。AFX 保留客户端身份、历史、上传进度及持久化 fuzz/retest 开关，AFXX 不重新创建 client home 或覆盖这些开关。AFX 若返回 environment_in_use，保留错误并停止恢复，不强杀残留进程。
+
+需要支持 `env replace-local` 的 AFX 版本（0.13.3 起）；旧版本不会通过直接写数据库回退。部署安装失败且未修改包时，恢复原先记录的 Python/env；安装成功后使用新环境并核验实际 AF 包。
 
 --timeout 范围为 (0,3600] 秒，默认 300，控制等待期限；SSH、准备和单次 AFX 请求另有开销。中断本地命令不意味着远端已取消，先查询 status。MCP 使用同名 `client status/start/stop/restart`，参数与 CLI 一致。
 

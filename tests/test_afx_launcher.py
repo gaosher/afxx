@@ -11,7 +11,7 @@ def launch_env(platform_cfg, monkeypatch):
     monkeypatch.setattr(l, "selected_client", lambda: None)
     c = platform_cfg
     c["platform"]["client_token_file"] = "/tokens/client.token"
-    monkeypatch.setattr(l.runtime, "environment", lambda c: {"VIRTUAL_ENV": c["runtime"]["venv_dir"]})
+    monkeypatch.setattr(l.runtime, "environment", lambda c, *, clean=False: {"VIRTUAL_ENV": c["runtime"]["venv_dir"]})
     monkeypatch.setattr(l, "process_identity", lambda pid: "100" if pid == 123 else None)
     monkeypatch.setattr(l, "client_home", lambda c: Path(c["remote"]["state_dir"]).parent / "afx-client")
     calls = []

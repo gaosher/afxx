@@ -377,3 +377,29 @@ def test_default_client_start_uses_public_daemon_route(afx, tmp_path, monkeypatc
     assert result['daemon_running'] and result['state'] == 'idle'
     assert any(argv[:2] == ['daemon', 'start'] for argv in daemon_calls)
     assert json.loads((home/'client.json').read_text())['platform']['retest'] is True
+
+
+def test_replace_local_public_cli_preserves_client_state(afx, tmp_path):
+    import json
+    from autofusex.client.store import Store
+    home = tmp_path / 'client'
+    store = Store(home)
+    retained = {'machine_id':'existing-client', 'fuzz_control':{'state':'running'},
+                'retest_control':{'state':'stopped'}, 'upload_cursor':42}
+    for key, value in retained.items():
+        store.put(key, value)
+    store.put('execution_facts', {'old': True})
+    with store.connect() as db:
+        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')",
+                   (json.dumps({'python':'/old/python', 'env':{'PATH':'/old/bin', 'PYTHONPATH':'/old/cann'}}),))
+    manifest = {'python':sys.executable, 'env':{'PATH':os.defpath}}
+    path = tmp_path / 'environment.json'
+    path.write_text(json.dumps(manifest))
+    result = subprocess.run([sys.executable, '-m', 'afx', 'env', 'replace-local', str(path),
+                             '--data-dir', str(home)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    selected = json.loads(result.stdout)['data']
+    assert selected['python'] == manifest['python'] and selected['env'] == manifest['env']
+    assert selected['revision']
+    assert store.get('execution_facts') is None
+    assert {key: store.get(key) for key in retained} == retained

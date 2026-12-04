@@ -17,7 +17,7 @@ def setup(cfg, tmp_path, monkeypatch):
     calls=[]
     def control(c, action, **kwargs):
         calls.append((action, kwargs))
-        if action == 'stop':
+        if action == 'shutdown':
             return {'state':'stopped', 'daemon_running':False}
         return dict(state)
     monkeypatch.setattr(d.launcher,'control',control)
@@ -35,7 +35,7 @@ def test_success_restores_only_original_intent(cfg, setup, initial):
     job,state,calls,evidence=setup
     state.update(state=initial,daemon_running=initial!='stopped')
     with d.coordinate(cfg,job) as coordination:
-        assert [a for a,_ in calls].count('stop') == (initial!='stopped')
+        assert [a for a,_ in calls].count('shutdown') == (initial!='stopped')
         coordination.install_started=True
         common.update_record(job/'result.json',state='success',runtime=evidence)
         coordination.installed=True
@@ -75,7 +75,7 @@ def test_python_mismatch_and_active_operation_leave_client_untouched(cfg,setup):
     job,state,calls,_=setup
     state['execution_environment']['python']='/other/venv/bin/python'
     with pytest.raises(common.WorkflowError,match='Python differs'):
-        with d.coordinate(cfg,job): pytest.fail('must not install')
+        d.Coordination(cfg, job, state).validate()
     state['active_operation']='upgrading'
     with pytest.raises(common.WorkflowError,match='active operation'):
         with d.coordinate(cfg,job): pytest.fail('must not install')
@@ -137,7 +137,7 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     state={'state':'running','daemon_running':True,'home':str(home),'execution_environment':manifest,
            'active_runs':[],'active_operation':None}
     def control(c,action,**kwargs):
-        if action=='stop':
+        if action=='shutdown':
             events.append('stop');return {'state':'stopped','daemon_running':False}
         if action=='start':
             events.append('restore')
@@ -218,8 +218,7 @@ def test_cann_switch_after_install(cfg, setup, monkeypatch, initial):
         result = original(c, action, **kwargs)
         if action == 'start':
             assert kwargs.get('environment_override') is None
-            if not kwargs['daemon_only']:
-                state['execution_environment']['env']['ASCEND_HOME_PATH'] = str(Path(c['runtime']['install_root'])/'cann')
+            state['execution_environment']['env']['ASCEND_HOME_PATH'] = str(Path(c['runtime']['install_root'])/'cann')
         return result
     monkeypatch.setattr(d.launcher, 'control', control)
     with d.coordinate(cfg, job) as coordination:
@@ -228,22 +227,30 @@ def test_cann_switch_after_install(cfg, setup, monkeypatch, initial):
         common.update_record(job/'result.json', runtime=evidence)
     record = common.read(job/'result.json')['client_coordination']
     assert record['state'] == 'restored'
-    assert record['execution_environment_state'] == ('verified' if initial == 'running' else 'pending_session_start')
+    assert record['execution_environment_state'] == 'verified'
 
 
-def test_stale_cann_after_restart_is_stopped(cfg, setup):
+@pytest.mark.parametrize('initial', ['running', 'idle'])
+def test_stale_cann_after_restart_is_stopped(cfg, setup, initial):
     job, state, calls, evidence = setup
+    state['state'] = initial
     state['execution_environment']['env']['ASCEND_HOME_PATH'] = '/old/cann'
-    with pytest.raises(common.WorkflowError, match='restoration failed'):
+    with pytest.raises(common.WorkflowError, match='registered=.*old/cann.*expected=') as error:
         with d.coordinate(cfg, job) as coordination:
             coordination.install_started = coordination.installed = True
             common.update_record(job/'result.json', runtime=evidence)
-    assert [action for action, _ in calls].count('stop') == 2
-    assert common.read(job/'result.json')['client_coordination']['state'] == 'restore_failed'
+    assert [action for action, _ in calls].count('shutdown') == 2
+    record = common.read(job/'result.json')
+    assert error.value.code == 'DEPLOY_CLIENT_RESTORE_FAILED'
+    assert record['runtime'] == evidence
+    assert record['client_coordination']['state'] == 'restore_failed'
+    assert record['client_coordination']['error_code'] == 'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH'
 
 
-def test_failure_before_install_recovers_original_cann(cfg, setup):
+@pytest.mark.parametrize('initial', ['running', 'idle'])
+def test_failure_before_install_recovers_original_cann(cfg, setup, initial):
     job, state, calls, _ = setup
+    state['state'] = initial
     state['execution_environment']['env']['ASCEND_HOME_PATH'] = '/old/cann'
     with pytest.raises(ValueError, match='before install'):
         with d.coordinate(cfg, job):
@@ -261,7 +268,7 @@ def test_python_check_does_not_confuse_venvs_sharing_binary(cfg, setup, tmp_path
         (directory/'python').symlink_to(shared)
     state['execution_environment']['python'] = str(tmp_path/'other/bin/python')
     with pytest.raises(common.WorkflowError, match='Python differs'):
-        with d.coordinate(cfg, job): pytest.fail('must not install')
+        d.Coordination(cfg, job, state).validate()
     assert all(action == 'status' for action, _ in calls)
 
 
@@ -290,3 +297,31 @@ def test_ignore_client_still_blocks_install_when_libraries_are_busy(cfg, tmp_pat
     monkeypatch.setattr(common, 'run', run)
     with pytest.raises(ValueError, match='target libraries are busy'):
         execution.deploy(cfg, job)
+
+
+@pytest.mark.parametrize('component', ['pyautofuse', 'adapter', 'codegen'])
+@pytest.mark.parametrize('field', ['path', 'sha256'])
+def test_idle_restore_probes_registered_environment_and_rejects_stale_af(cfg, setup, monkeypatch, component, field):
+    job, state, calls, deployed = setup
+    state['state'] = 'idle'
+    state['execution_environment']['env']['PYTHONPATH'] = '/registered/python'
+    observed = {k: dict(v) for k, v in deployed.items()}
+    observed[component][field] = 'old-value'
+    probes = []
+    def probe(c, env, job, *, interpreter):
+        assert interpreter == state['execution_environment']['python']
+        assert env['PYTHONPATH'] == '/registered/python'
+        probes.append(interpreter)
+        return observed
+    monkeypatch.setattr(d.runtime, 'probe', probe)
+    with pytest.raises(common.WorkflowError, match='restored execution AF differs') as error:
+        with d.coordinate(cfg, job) as coordination:
+            coordination.install_started = coordination.installed = True
+            common.update_record(job/'result.json', runtime=deployed)
+    assert len(probes) == 1
+    assert error.value.code == 'DEPLOY_CLIENT_RESTORE_FAILED'
+    assert [a for a, _ in calls].count('shutdown') == 2
+    assert next(kwargs for a, kwargs in calls if a == 'start')['daemon_only']
+    record = common.read(job/'result.json')
+    assert record['runtime'] == deployed
+    assert record['client_coordination']['error_code'] == 'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH'

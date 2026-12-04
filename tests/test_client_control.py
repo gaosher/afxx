@@ -68,31 +68,40 @@ def test_status_never_starts(client, initial, expected):
     assert 'secret-token' not in json.dumps(result)
 
 
-def test_stop_drains_then_stops_daemon_and_is_idempotent(client):
+@pytest.mark.parametrize('action', ['stop', 'restart'])
+def test_lifecycle_delegates_once_and_returns_afx_receipt(client, action):
     d = Daemon('running')
-    assert m.execute(dict(client, action='stop'), d.run, d.legacy)['state'] == 'stopped'
-    assert d.calls.index('stop') < d.calls.index('daemon-stop')
-    d.calls.clear()
-    assert m.execute(dict(client, action='stop'), d.run, d.legacy)['state'] == 'stopped'
+    before = (Path(client['home'])/'client.json').read_text()
+    calls = []
+    receipt = {'stopping': True} if action == 'stop' else {'run_ids': ['new-run']}
+    def public(argv):
+        calls.append(argv)
+        return receipt
+    result = m.execute(dict(client, action=action), public, d.legacy)
+    assert result is receipt
+    assert calls == [['--data-dir', client['home'], action]]
+    assert d.calls == ['daemon-status']
+    assert (Path(client['home'])/'client.json').read_text() == before
+
+
+@pytest.mark.parametrize('action', ['stop', 'restart'])
+def test_lifecycle_preserves_afx_errors_without_retry(client, action):
+    d = Daemon('running')
+    calls = []
+    def public(argv):
+        calls.append(argv)
+        raise m.ClientError('ValueError', 'finish active operations and tasks before stopping daemon')
+    with pytest.raises(m.ClientError, match='finish active operations') as error:
+        m.execute(dict(client, action=action), public, d.legacy)
+    assert error.value.code == 'ValueError'
+    assert len(calls) == 1
     assert d.calls == ['daemon-status']
 
 
-def test_restart_drains_before_start_and_preserves_identity(client):
-    d = Daemon('running')
-    result = m.execute(dict(client, action='restart'), d.run, d.legacy)
-    assert d.calls.index('daemon-stop') < d.calls.index('daemon-start')
-    assert 'start' not in d.calls
-    assert result['state'] == 'idle' and result['machine_id'] == 'stable-identity'
-
-
-def test_restart_reuses_afx_configuration(client):
-    d = Daemon('running')
-    before = (Path(client['home'])/'client.json').read_text()
-    result = m.execute(dict(client, action='restart', devices=['npu:1'],
-                            endpoint='https://different.test', token_file='/missing/token'), d.run, d.legacy)
-    assert result['state'] == 'idle'
-    assert (Path(client['home'])/'client.json').read_text() == before
-    assert 'init' not in d.calls
+def test_stop_without_daemon_is_idempotent(client):
+    d = Daemon()
+    assert m.execute(dict(client, action='stop'), d.run, d.legacy)['state'] == 'stopped'
+    assert d.calls == ['daemon-status']
 
 
 def test_restart_without_daemon_reports_error(client):
@@ -103,12 +112,18 @@ def test_restart_without_daemon_reports_error(client):
     assert 'start' not in d.calls
 
 
-def test_stop_timeout_does_not_kill(client, monkeypatch):
+def test_deploy_shutdown_drains_and_confirms_exit(client):
+    d = Daemon('running')
+    assert m.execute(dict(client, action='shutdown'), d.run, d.legacy)['state'] == 'stopped'
+    assert d.calls.index('stop') < d.calls.index('daemon-stop')
+
+
+def test_deploy_shutdown_timeout_does_not_kill(client, monkeypatch):
     d = Daemon('running')
     ticks = iter([0, 10])
     monkeypatch.setattr(m.time, 'monotonic', lambda: next(ticks))
     with pytest.raises(m.ClientError) as error:
-        m.execute(dict(client, action='stop', timeout=1), d.run, d.legacy)
+        m.execute(dict(client, action='shutdown', timeout=1), d.run, d.legacy)
     assert error.value.code == 'PLATFORM_CLIENT_TIMEOUT'
     assert 'daemon-stop' not in d.calls
 
@@ -266,7 +281,8 @@ def test_launcher_restart_environment_source(cfg, tmp_path, monkeypatch, rollbac
     monkeypatch.setattr(launcher, 'selected_client', lambda: None)
     target = {'ASCEND_HOME_PATH':'/target/cann', 'LD_LIBRARY_PATH':'/target/lib'}
     previous = {'ASCEND_HOME_PATH':'/previous/cann', 'LD_LIBRARY_PATH':'/previous/lib'}
-    def environment(c):
+    def environment(c, *, clean=False):
+        assert clean
         assert not rollback
         return dict(target)
     monkeypatch.setattr(launcher.runtime, 'environment', environment)
@@ -283,7 +299,7 @@ def test_launcher_restart_environment_source(cfg, tmp_path, monkeypatch, rollbac
 
 
 @pytest.mark.parametrize('code', ['ConnectionResetError', 'EOFError', 'JSONDecodeError', 'ConnectionRefusedError'])
-def test_stop_status_disconnect_waits_for_process_exit(client, monkeypatch, code):
+def test_deploy_shutdown_status_disconnect_waits_for_process_exit(client, monkeypatch, code):
     d = Daemon('running')
     original = d.legacy
     stopping = False
@@ -299,11 +315,11 @@ def test_stop_status_disconnect_waits_for_process_exit(client, monkeypatch, code
     monkeypatch.setattr(m, 'alive', lambda pid: next(probes, False) if stopping else True)
     sleeps = []
     monkeypatch.setattr(m.time, 'sleep', sleeps.append)
-    assert m.execute(dict(client, action='stop'), d.run, legacy)['state'] == 'stopped'
+    assert m.execute(dict(client, action='shutdown'), d.run, legacy)['state'] == 'stopped'
     assert sleeps
 
 
-def test_stop_preserves_non_transport_status_error(client):
+def test_deploy_shutdown_preserves_non_transport_status_error(client):
     d = Daemon('running')
     original = d.legacy
     def legacy(argv):
@@ -311,7 +327,7 @@ def test_stop_preserves_non_transport_status_error(client):
             raise m.ClientError('PermissionError', 'access denied')
         return original(argv)
     with pytest.raises(m.ClientError, match='access denied') as error:
-        m.execute(dict(client, action='stop'), d.run, legacy)
+        m.execute(dict(client, action='shutdown'), d.run, legacy)
     assert error.value.code == 'PermissionError'
 
 
@@ -330,7 +346,7 @@ def test_public_command_preserves_error_code_and_message(monkeypatch):
     assert error.value.code == 'PermissionError'
 
 
-def test_stop_does_not_hide_daemon_stop_error(client):
+def test_deploy_shutdown_does_not_hide_daemon_stop_error(client):
     d = Daemon('running')
     original = d.legacy
     def legacy(argv):
@@ -338,10 +354,10 @@ def test_stop_does_not_hide_daemon_stop_error(client):
             raise m.ClientError('ValueError', 'invalid configuration')
         return original(argv)
     with pytest.raises(m.ClientError, match='invalid configuration'):
-        m.execute(dict(client, action='stop'), d.run, legacy)
+        m.execute(dict(client, action='shutdown'), d.run, legacy)
 
 
-def test_stop_disconnect_with_live_process_times_out(client, monkeypatch):
+def test_deploy_shutdown_disconnect_with_live_process_times_out(client, monkeypatch):
     d = Daemon('running')
     original = d.legacy
     def legacy(argv):
@@ -352,12 +368,12 @@ def test_stop_disconnect_with_live_process_times_out(client, monkeypatch):
     ticks = iter([0, 10])
     monkeypatch.setattr(m.time, 'monotonic', lambda: next(ticks))
     with pytest.raises(m.ClientError) as error:
-        m.execute(dict(client, action='stop', timeout=1), d.run, legacy)
+        m.execute(dict(client, action='shutdown', timeout=1), d.run, legacy)
     assert error.value.code == 'PLATFORM_CLIENT_TIMEOUT'
 
 
 @pytest.mark.parametrize("prefix", ["", "ValueError: "])
-def test_stop_retries_explicit_busy_daemon(client, prefix):
+def test_deploy_shutdown_retries_explicit_busy_daemon(client, prefix):
     d = Daemon('running')
     original = d.legacy
     attempts = []
@@ -367,7 +383,7 @@ def test_stop_retries_explicit_busy_daemon(client, prefix):
             if len(attempts) == 1:
                 raise m.ClientError('ValueError', prefix + 'finish active operations and tasks before stopping daemon')
         return original(argv)
-    assert m.execute(dict(client, action='stop'), d.run, legacy)['state'] == 'stopped'
+    assert m.execute(dict(client, action='shutdown'), d.run, legacy)['state'] == 'stopped'
     assert len(attempts) == 2
 
 
@@ -493,3 +509,69 @@ def test_nested_client_response_name(workload, action):
 def test_flat_workload_command_removed(monkeypatch, old):
     monkeypatch.setattr(cli.sys,'argv',['afxx','client',old])
     with pytest.raises(cli.workflow_common.WorkflowError): cli.parse_arguments()
+
+
+@pytest.mark.parametrize('initial', ['idle', 'running'])
+def test_restart_replaces_local_only_after_shutdown(client, initial):
+    daemon = Daemon(initial)
+    manifest = {'python': '/new/venv/bin/python', 'env': {'PATH': '/new/venv/bin:/usr/bin',
+                'ASCEND_HOME_PATH': '/new/Ascend/cann'}}
+    registered = {}
+    original = (Path(client['home']) / 'client.json').read_text()
+    def run(argv):
+        if argv[2:4] == ['env', 'replace-local']:
+            assert daemon.state is None
+            daemon.calls.append('replace-local')
+            registered.update(json.loads(Path(argv[4]).read_text()), revision='new-revision')
+            return registered.copy()
+        return daemon.run(argv)
+    def legacy(argv):
+        if argv[:3] == ['env', 'status', 'local']:
+            return registered.copy()
+        return daemon.legacy(argv)
+    result = m.execute(dict(client, action='restart', local_environment=manifest), run, legacy)
+    assert result['state'] == initial
+    assert result['execution_environment_revision'] == 'new-revision'
+    assert daemon.calls.index('daemon-stop') < daemon.calls.index('replace-local')
+    assert (Path(client['home']) / 'client.json').read_text() == original
+    assert registered['env'] == manifest['env']
+
+
+def test_replace_local_busy_never_starts_daemon(client):
+    daemon = Daemon()
+    def run(argv):
+        assert argv[2:4] == ['env', 'replace-local']
+        raise m.ClientError('environment_in_use', 'execution processes are still running')
+    with pytest.raises(m.ClientError, match='execution processes') as error:
+        m.execute(dict(client, action='start', local_environment={'python':'/new/python', 'env':{'PATH':'/bin'}}), run, daemon.legacy)
+    assert error.value.code == 'environment_in_use'
+    assert 'daemon-start' not in daemon.calls
+
+
+def test_start_detects_changed_registration(client):
+    daemon = Daemon()
+    manifest = {'python':'/new/python', 'env':{'PATH':'/bin'}}
+    def run(argv):
+        return dict(manifest, revision='new')
+    def legacy(argv):
+        if argv[:2] == ['env', 'status']:
+            return dict(manifest, revision='changed')
+        return daemon.legacy(argv)
+    with pytest.raises(m.ClientError, match='changed during client startup'):
+        m.execute(dict(client, action='start', local_environment=manifest), run, legacy)
+
+
+def test_clean_execution_environment_drops_previous_root(cfg, monkeypatch):
+    from afxx.environment import runtime
+    monkeypatch.setenv('PATH', '/old/venv/bin:/old/cann/bin:/usr/bin')
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/old/cann/lib64')
+    monkeypatch.setenv('ASCEND_HOME_PATH', '/old/cann')
+    monkeypatch.setenv('CC', '/old/gcc')
+    cfg.setdefault('cann', {})['driver_library_dirs'] = ['/driver/lib64']
+    def capture(argv, *, env):
+        assert '/old/' not in json.dumps(env)
+        assert env['LD_LIBRARY_PATH'] == '/driver/lib64'
+        return json.dumps(env)
+    monkeypatch.setattr(runtime.workflow_common, 'capture', capture)
+    actual = runtime.environment(cfg, clean=True)
+    assert actual['ASCEND_HOME_PATH'] == str(Path(cfg['runtime']['install_root']) / 'cann')

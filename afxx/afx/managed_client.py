@@ -161,6 +161,16 @@ def execute(settings, run, legacy):
     if action == 'restart' and not current:
         raise ClientError('PLATFORM_CLIENT_NOT_RUNNING', 'no live client to restart; use client start')
 
+    if action == 'restart' and settings.get('local_environment'):
+        execute(dict(settings, action='shutdown'), run, legacy)
+        was_running = view(current)['state'] == 'running'
+        return execute(dict(settings, action='start', daemon_only=not was_running), run, legacy)
+
+    if action in ('stop', 'restart'):
+        if action == 'stop' and current is None:
+            return view(None)
+        return run(prefix + [action])
+
     # Existing client configuration belongs to AFX; workflow settings only seed a new home.
     if action == 'start' and not (home/'client.json').exists():
         token = Path(settings['token_file']).read_text().strip() if settings.get('token_file') else None
@@ -171,7 +181,8 @@ def execute(settings, run, legacy):
         argv = prefix + ['init','--endpoint',settings['endpoint'],'--token',token]
         run(argv)
 
-    if action in ('stop', 'restart') and current:
+    # Environment replacement requires confirmed daemon/supervisor shutdown.
+    if action == 'shutdown' and current:
         daemon_pid = current.get('pid')
         supervisor_pid = None
         try:
@@ -210,15 +221,34 @@ def execute(settings, run, legacy):
             wait()
         while status() is not None or (daemon_pid and alive(daemon_pid)) or (supervisor_pid and alive(supervisor_pid)):
             wait()
-    if action == 'stop':
+    if action == 'shutdown':
         return view(None)
+
+    replaced = None
+    if settings.get('local_environment') and current is None:
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', dir=home) as config_file:
+            json.dump(settings['local_environment'], config_file)
+            config_file.flush()
+            replaced = run(prefix + ['env', 'replace-local', config_file.name])
+        if (replaced.get('python') != settings['local_environment']['python'] or
+                replaced.get('env') != settings['local_environment']['env']):
+            raise ClientError('PLATFORM_CLIENT_ENVIRONMENT_MISMATCH', 'replace-local returned a different execution environment')
+
+    def verified(result):
+        if replaced is not None:
+            observed = legacy(['env', 'status', 'local', '--data-dir', str(home)])
+            if any(observed.get(key) != replaced.get(key) for key in ('python', 'env', 'revision')):
+                raise ClientError('PLATFORM_CLIENT_ENVIRONMENT_MISMATCH', 'local execution environment changed during client startup')
+            result['execution_environment_revision'] = replaced.get('revision')
+        return result
 
     if settings.get('daemon_only', True):
         legacy(['daemon', 'start', '--data-dir', str(home)])
         result = view(status())
         if not result['daemon_running']:
             raise ClientError('PLATFORM_CLIENT_START_FAILED', 'AFX daemon did not become available')
-        return result
+        return verified(result)
 
     session = run(prefix + ['start'])
     ids = session.get('run_ids') or [session.get('run_id')]
@@ -226,7 +256,7 @@ def execute(settings, run, legacy):
         current = status()
         states = {r['id']:r['state'] for r in current.get('runs', [])} if current else {}
         if ids and all(states.get(i) == 'running' for i in ids):
-            return dict(view(current), session=session, status=current)
+            return verified(dict(view(current), session=session, status=current))
         if not current or any(states.get(i) not in ('preparing','running') for i in ids):
             raise ClientError('PLATFORM_CLIENT_START_FAILED', 'AFX execution session did not become running')
         wait()
