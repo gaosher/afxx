@@ -231,6 +231,7 @@ def frozen_config(c, manifest):
         c["python_env"],
         torch_npu=daily["source"],
         afx={"version": afx["metadata"]["version"]},
+        triton_ascend=None,
     )
     if "triton_ascend" in wheels:
         p["triton_ascend"] = {"version": wheels["triton_ascend"]["metadata"]["version"]}

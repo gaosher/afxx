@@ -567,6 +567,7 @@ def test_job_yaml_restores_without_previous_job_or_dependency_resolution(
     workflow_execution.save_frozen_config(env_cfg, job, manifest)
     assert [path.name for path in job.glob("config.*")] == ["config.yaml"]
     frozen = workflow_config.config(job / "config.yaml")
+    assert frozen["python_env"]["triton_ascend"] is None
     assert frozen["python_env"]["torch_npu"] == daily
     assert frozen["python_env"]["afx"] == {"version": "0.1.2"}
     assert frozen["environment_lock"]["wheels"]["afx"] == artifacts["afx"]["sha256"]
