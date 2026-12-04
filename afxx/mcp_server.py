@@ -357,7 +357,8 @@ def create_server(default_config=None):
         status returns directly (default timeout 30s), does not prove retest readiness,
         and rejects request_id. start/stop/restart require request_id and return a durable
         invocation receipt; query afxx_operation_status (default timeout 300s).
-        Start/restart launch only the daemon, not a new fuzz session. Stop/restart drain work; timeout does not force-kill.
+        Start launches only the daemon. Stop delegates to afx stop and leaves the daemon online.
+        Restart waits for shutdown, replaces local execution environment, then restores idle/running and verifies registration.
         Restart reuses the same client and does not submit verify.
         fuzz/retest-start/stop submit independent platform controls for the unique live client.
         They return acceptance, not execution completion; fuzz/retest-status reads platform observations.

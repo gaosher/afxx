@@ -40,25 +40,25 @@ AFXX 的 verify 使用配置 venv/CANN 调用 AFX managed 接口，client 目录
 
 没有在本次任务中授权客户端协调时，报告进程/日志、候选身份及所需处理，等待用户处理或明确授权；不自行 kill 常驻进程。已有明确授权时在其范围内处理，不重复请求。AFX 环境信息可能缓存，不能只看到 PID 存活就认为它识别了新包。
 
-平台复测派发问题待平台侧定位。已观察到 runner 环境中 AF 哈希缺失、installed 为空，但这不等同于已确认平台派发问题的完整根因；保留轮次、pending/领取记录、执行身份与日志作为证据。仅看到心跳在线或 fuzz 运行不能宣称复测已接收。本阶段不改领取协议、不引入复测专用的第二个 client，也不将“只待命复测”写成现有能力。
+平台复测派发问题待平台侧定位。已观察到 runner 环境中 AF 哈希缺失、installed 为空，但这不等同于已确认平台派发问题的完整根因；保留轮次、pending/领取记录、执行身份与日志作为证据。仅看到心跳在线或 fuzz 运行不能宣称复测已接收。不改领取协议、不引入复测专用的第二个 client；fuzz 与 retest 开关分别通过 client fuzz/retest status 查询，不用 fuzz 运行推断复测已开启。
 
 ## 部署期间的客户端协调
 
 主线基线和每轮候选部署都使用 `afxx deploy --source <worktree绝对路径>`（沿用选定的环境配置）。deploy 默认协调目标安装的唯一 AFX 客户端；若仍有本轮平台 verify/回归未结束，先等待终态。其他共享任务不在本次协调范围内时，不直接停止它们；先处理共享任务，或使用 `--ignore-client`，安装前仍需通过库占用检查。
 
-远端 worker 先同步、编包并校验包，再记录客户端状态、核对注册的 Python 属于 AFXX 配置的 venv、停止并等待退出，检查本次待替换 AF 库的占用，然后安装和验证。安装成功后恢复原 running/idle 状态；原 stopped 保持停止。
+远端 worker 先同步、编包并校验包，再记录客户端状态及原 local 环境、停止并等待 daemon/supervisor 退出，检查本次待替换 AF 库的占用，然后安装和验证。安装成功后恢复原 running/idle 状态；原 stopped 保持停止。
 
-running 通过 start 新建执行会话，**不保证恢复原 run、队列进度或全部执行参数**；需要原任务精确续跑时先等待任务结束，或使用 `--ignore-client` 保留 client。paused、过渡/异常状态、活动管理 operation、不同 Python 环境均在停止前报错。
+running 通过 start 新建执行会话，**不保证恢复原 run、队列进度或全部执行参数**；需要原任务精确续跑时先等待任务结束，或使用 `--ignore-client` 保留 client。paused、过渡/异常状态、活动管理 operation 在停止前报错。旧注册 Python 与目标不同允许在停机后替换，不要求 agent 预先手动对齐。
 
-CANN 路径允许不同，恢复时使用 AFXX 的目标 CANN 环境重新启动 daemon。
+恢复时先通过 AFX `env replace-local` 注册目标 Python 和完整受管理环境，不拼接旧 Python/CANN 路径；省略的旧变量被移除，探测缓存由 AFX 清除。AFX 保留客户端身份、历史、上传进度和持久化 fuzz/retest 开关。agent 不直接修改注册数据库，也不重新初始化 client home。
 
 - 编包失败不影响客户端；停止超时不安装，查询原 deploy 和 client 状态，不强杀。
 - 安装前占用检查失败时尝试恢复旧会话；安装开始后失败保持停止，不在可能混装的环境运行。
-- `client_coordination.state=restored` 只表示原状态已恢复。running 成功恢复时 execution_environment_state=verified，已核对目标 CANN 和 AF 库；idle 为 pending_session_start，未启动执行会话，不代表 local 已刷新。unchanged 表示原本没有运行的 daemon。
+- `client_coordination.state=restored` 只表示原状态已恢复。安装成功后，running 和 idle 恢复均需 execution_environment_state=verified，已用 AFX 注册的 Python 和环境变量核对目标 CANN 和 AF 库；idle 不启动 fuzz。替换后启动时核对 Python/env/revision，环境不一致时会报恢复失败，不能继续 verify。unchanged 表示原本没有运行的 daemon。
 - `DEPLOY_CLIENT_RESTORE_FAILED` 表示安装已验证但恢复失败；报告保留安装与恢复结果，并尝试停止未验证的新会话。先处理错误，不进入 verify，不盲目重跑安装；超时/状态不明先查询现场。
 - AFXX 持有客户端生命周期锁覆盖停止到恢复，防止其他 AFXX 生命周期命令插入；**这不是 AFX 全局维护屏障**。期间不得从其他入口启动 client、replay 或其他使用目标 AF 库的任务。安装前发现残留占用则报 PID，不删除锁或跳过检查。
 
-部署后不要再次固定 restart。已恢复 running 的客户端供后续复现/验证复用；原 idle/stopped 若需要执行测试，应在测试阶段显式启动。不能用 source 成功、PID 存活或心跳在线代替实际执行环境身份。
+部署后不要再次固定 restart。已核验的 running/idle 客户端均可复用；原 stopped 需要验证时先 client start，再核对 retest 开关，不额外启动 fuzz。不能用 source 成功、PID 存活或心跳在线代替实际执行环境身份。
 
 ## 检视后的独立总结提交
 
@@ -72,6 +72,6 @@ YAML 直接包含 kind、title、symptom、root_cause、solution，可用 fix_re
 
 需要本地领取记录、有效租约、knowledge 权限及平台 summarizing 状态。网络重试复用原文件和 request-key；内容或租约改变不能复用旧键。只有返回 status=resolved 和 knowledge_id 才报告平台归档完成。此命令会发布知识，而非保存待审草稿。
 
-生命周期统一调用 `afxx client status/start/stop/restart`（沿用选定的环境配置），不自行拼 SSH。status 只查询，stop 排空并退出 daemon，restart 在停止完成后启动；PLATFORM_CLIENT_TIMEOUT 不代表已停止，PLATFORM_CLIENT_CONFLICT 表示存在其他 client，PLATFORM_CLIENT_MIGRATION_REQUIRED 表示旧身份迁移尚未明确。
+生命周期统一调用 `afxx client status/start/stop/restart`（沿用选定的环境配置），不自行拼 SSH。status 只查询；stop 调用 afx stop，请求停止会话并保留 daemon；restart 完成停机、replace-local、启动和注册核验，保留原 idle/running 模式；PLATFORM_CLIENT_TIMEOUT 不代表已停止，PLATFORM_CLIENT_CONFLICT 表示存在其他 client，PLATFORM_CLIENT_MIGRATION_REQUIRED 表示旧身份迁移尚未明确。
 
-start/stop/restart 返回成功只证明生命周期操作完成，retest_readiness=not_checked；平台复测派发仍待定位。
+stop 返回成功不证明所有会话已停止；start/restart 完成环境核验也不证明平台复测已领取。随后查询 client status 和 client retest status，确认实际状态；retest_readiness=not_checked。environment_in_use 表示 AFX 拒绝在进程仍占用时替换环境，保留原错误排查，不绕过。

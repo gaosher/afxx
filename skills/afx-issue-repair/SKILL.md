@@ -20,7 +20,7 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 ### 授权与凭据
 
 - 用户要求执行完整修复流程时，按授权范围领取、部署、verify 和本地 commit；已有授权不重复询问。只做诊断或讨论时不发起这些写操作。不自动 push、合并或关闭 issue。
-- 开始修复时说明本次配置的平台地址和数据范围：复跑默认向该平台上传执行结果及相关诊断；dump 在远端采集、按需读取，不自动上传整个 dump 目录。
+- 开始修复时说明本次配置的平台地址和数据范围：定位复跑使用 --no-upload，不上传执行结果及相关诊断；后续 verify 才提交平台验证；dump 在远端采集、按需读取，不自动上传整个 dump 目录。
 - 用户已明确授权同一平台及数据范围后，后续修复轮次沿用授权，不重复询问；目标平台或数据范围扩大时重新核对。重试前先核对是否已提交，避免重复复跑。
 - 远端 verify 使用 `platform.remote_token_file`，AFX client 使用 `platform.client_token_file`。配置 platform 后，env init 会复用或隐藏输入本地 token，并在环境成功后同步；异步 init 用 status/wait 完成同步。修复时复用已有凭据，遇到缺失或鉴权错误报告具体字段；不要为领取问题重建环境或重新签发 token。
 ### 客户端与任务记录
@@ -67,7 +67,7 @@ WORKTREE="/absolute/path/to/repair-worktree"
 
 以下示例使用默认环境配置。用户指定非默认配置时，继续传该配置，不为 worktree 另建副本。status、show、wait 和 evidence 从本地索引及冻结配置定位已有任务；自定义 local.state_dir 时仍需提供包含该路径的配置。replay、verify、client 使用选定的当前环境配置，不传源码位置。
 
-基线和候选复现均使用 `replay --dump`，通过 `afx fuzz replay` 复用现有队列。复跑结果统一上传。读取 [复现证据清单](references/replay-evidence.md)，仅把明确路径关联的 dump 当作本轮证据；不自动重启 client 开启全局 dump。
+基线和候选复现均使用 `replay --dump --no-upload`，通过 `afx fuzz replay` 在 NPU 本地执行，结果写入本轮独立数据库，不进入 client 上传队列。读取 [复现证据清单](references/replay-evidence.md)，优先按 AFX manifest 关联本轮 seed/task/attempt/backend，缺失关联时不凭目录时间猜测归属；不自动重启 client 开启全局 dump。
 
 ### 2.1 Deploy 主线基线
 
@@ -101,10 +101,10 @@ afxx deploy status --request-id <修复流程ID> --run <基线run>
 
 记录源码 commit、实际执行包身份和逐例结果。无覆盖单独记录，不计为通过；抽样均未复现仅记录“抽样未复现”，继续第 5/6 步平台验证及关联回归，不据此认定整个 issue 已解决。不为产生修复提交而修改代码。基线阶段不开展历史 PR 定位、git bisect 或版本回退实验；当前版本无需修改即验证通过时，按下述历史归因规则收尾。
 
-对 nnsmith seed，使用本次修复的流程 request_id。replay 复用现有队列；先确认需要的基线已安装，不能以提交进程的环境替代 worker 身份：
+对 nnsmith seed，使用本次修复的流程 request_id。replay 使用本轮独立数据库；先确认需要的基线已安装，不能以提交进程的环境替代 worker 身份：
 
 ```bash
-afxx replay --dump --seed <原始seed> --request-id <流程request-id>
+afxx replay --dump --no-upload --seed <原始seed> --request-id <流程request-id>
 afxx replay status --request-id <流程request-id> --run <run>
 ```
 
@@ -122,7 +122,7 @@ afxx evidence read --request-id <流程request-id> --run <run> \
   --path <list返回的远端文件路径> --offset 0 --limit 8192
 ```
 
-省略 --run 时查询最新一次，但翻页、续读和对比时必须固定首次返回的 run；不要在出现新复跑后混读另一轮。read 续读传 next_offset 和上次 sha256。MCP 使用 afxx_evidence_list/read(request_id=..., run=...)，定位 replay 设置 dump=true。复跑结果统一上传。
+省略 --run 时查询最新一次，但翻页、续读和对比时必须固定首次返回的 run；不要在出现新复跑后混读另一轮。read 续读传 next_offset 和上次 sha256。MCP 使用 afxx_evidence_list/read(request_id=..., run=...)，定位 replay 设置 dump=true、no_upload=true；所有定位复跑结果仅保留在 NPU 本地。
 
 非 nnsmith 用例使用平台给出的复现方式和目标环境，不强行传入 AFXX seed 接口。失败无法复现时，先比较环境、包版本和用例条件；明确“未复现”及缺失证据，不直接宣称修复。
 
@@ -155,17 +155,17 @@ afxx deploy wait --request-id <修复流程ID> --run <候选run>
 
 ## 5. 提交并等待 verify
 
-每轮候选 deploy 成功后，首次提交该候选的 verify 前，先查询 client status。若 deploy 返回 `client_coordination.state=restored`、原状态为 running，且当前仍运行，则复用本轮已核验的恢复结果，不重复重启。
+每轮候选 deploy 成功后，首次提交该候选的 verify 前，查询 client status。若本轮 `client_coordination.state=restored` 且 `execution_environment_state=verified`，客户端仍在线、期间环境未改变，则复用恢复结果，不重复重启；running 和 idle 均适用。
 
-恢复为 idle 或原本 stopped 时，不把它当作测试已启动；按本次测试授权启动。否则，存在唯一存活 client 时重启其实际 home；没有存活 client 时使用 client start，多个存活 client 报错时停止流程，不自行挑选或强杀：
+原本 stopped 或没有存活 client 时使用 `client start`。已有唯一存活 client 但没有本轮环境核验结果时，在已授权的客户端协调范围内执行：
 
 ```bash
 afxx client restart --timeout 300
 ```
 
-复用已核验且仍 running 的部署恢复结果，或本次 restart/start 返回 `ok=true` 且 `data.daemon_running=true` 后，才提交下面的 verify。start/restart 默认只启动 daemon，idle 不代表失败，不得为满足 running 状态额外启动 fuzz。失败或超时时先用 `client status` 检查并处理，不继续提交，不手工 kill 或新建 client。
+AFXX restart 会等待旧客户端停机，通过 AFX `env replace-local` 替换完整受管理 Python/CANN 环境，再启动并核对注册值和 revision。需要支持该接口的 AFX（0.13.3 起）；环境替换失败、environment_in_use 或恢复超时时先处理原错误，不手改 manager.sqlite、不强杀或新建第二个 client。完整协调规则见[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)。
 
-此重启是本修复流程的必要步骤，包含等待在途任务结束；已有完整修复流程授权时无需重复确认。重启可能按平台配置恢复 fuzz，但不代表复测领取或平台派发已经正常。
+start/restart 完成后确认 `client status` 中 daemon_running=true。idle 不代表失败，不为验证启动 fuzz；复测开关与 daemon 在线独立，使用 `client retest status` 核对，需要启用时在本次平台验证授权范围内执行 `client retest start`。请求接受或心跳在线仍不代表任务已领取，后续通过 verify wait 跟踪。
 
 同一候选的 verify 已提交或响应丢失时，先查询已有轮次或按原请求幂等重试，不为等待、轮询或提交重试再次重启，避免打断在途复测。
 

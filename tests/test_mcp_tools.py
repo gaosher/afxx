@@ -51,8 +51,8 @@ def test_typed_replay_and_generic_have_same_invocation(monkeypatch):
     monkeypatch.setattr(m, 'invoke', invoke)
     monkeypatch.setattr(op, 'submit', lambda *a: pytest.fail('replay must not reuse MCP receipt'))
     server=m.create_server('/config')
-    call(server,'afxx_replay',dict(request_id='r',seed='ABC',dump=True,backends=['af-legacy','af-mlir']))
-    call(server,'afxx_run',dict(command='replay',request_id='r',arguments=['--seed','ABC','--backend','af-legacy','--backend','af-mlir','--dump']))
+    call(server,'afxx_replay',dict(request_id='r',seed='ABC',dump=True,no_upload=True,backends=['af-legacy','af-mlir']))
+    call(server,'afxx_run',dict(command='replay',request_id='r',arguments=['--seed','ABC','--backend','af-legacy','--backend','af-mlir','--dump','--no-upload']))
     assert seen[0]==seen[1]
     assert seen[0][-2:]==['--request-id','r']
 
