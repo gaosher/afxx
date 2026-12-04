@@ -169,3 +169,50 @@ def test_metadata_pages_do_not_read_file_contents(scene, monkeypatch):
         assert page['next_offset'] > offset
         offset = page['next_offset']
     assert len(paths) == len(set(paths)) == 70
+
+
+def test_manifest_links_backends_and_shared_inputs(scene):
+    job, results = scene
+    home = job.parent / 'client'
+    root = home / 'debug' / 'replay-20261204-153025'
+    tasks = []
+    files = []
+    for backend in ('cpu', 'af-mlir'):
+        directory = root / 'seed' / backend / ('attempt-' + backend)
+        directory.mkdir(parents=True)
+        path = directory / 'graph.mlir'
+        path.write_text('module {}')
+        files.append(path)
+        tasks.append(dict(task_id='task-' + backend, attempt_id=backend, backend=backend, directory=str(directory)))
+    inputs = root / 'seed' / 'inputs' / 'case'
+    inputs.mkdir(parents=True)
+    shared = inputs / 'input.json'
+    shared.write_text('{}')
+    (root / 'manifest.json').write_text(json.dumps({'cases':{'case':{'seed':'seed', 'tasks':tasks}}}))
+    (job / 'result.json').write_text(json.dumps(dict(results_dir=str(results), client_home=str(home), debug_directories=[str(root)])))
+    data = replay.associate_evidence(replay.collect_evidence(job, results, True), [])
+    rows = {row['path']:row for row in data['files']}
+    for path, task in zip(files, tasks):
+        row = rows[str(path)]
+        assert row['association_state'] == 'referenced'
+        assert [a['attempt_id'] for a in row['associations']] == [task['attempt_id']]
+        assert row['associations'][0]['basis'] == 'afx_manifest'
+        assert replay.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
+    assert {a['backend'] for a in rows[str(shared)]['associations']} == {'cpu', 'af-mlir'}
+
+
+def test_manifest_rejects_outside_batch_and_symlink(scene):
+    job, results = scene
+    home = job.parent / 'client'
+    outside = job.parent / 'private'
+    outside.mkdir()
+    (outside / 'secret.log').write_text('secret')
+    (outside / 'manifest.json').write_text('{}')
+    debug = home / 'debug'
+    debug.mkdir(parents=True)
+    link = debug / 'linked'
+    link.symlink_to(outside, target_is_directory=True)
+    (job / 'result.json').write_text(json.dumps(dict(results_dir=str(results), client_home=str(home), debug_directories=[str(outside), str(link)])))
+    assert replay.diagnostic_manifests(job) == []
+    with pytest.raises(ValueError):
+        replay.read_evidence(job, str(outside / 'secret.log'), 0, 100)

@@ -328,6 +328,10 @@ repair-F001/
 
 #### 定位 dump 与结果
 
+新版 AFX 将 dump 保存到 `<client-home>/debug/<replay-id>-YYYYMMDD-HHmmss/`，按 seed、后端和 attempt 隔离。AFXX 从回执取得批次目录，读取 `manifest.json` 关联 task/attempt；共享输入位于 `<seed>/inputs/<case-id>/`。通过 `evidence list/read` 按需读取，不搬迁整个 dump 目录。
+
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：结果仅保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不进入 client 队列，也不执行平台同步。MCP 对应 `afxx_replay(no_upload=true)`。省略该选项仍默认上传；平台 verify 不受影响。独立复跑不使用 client 队列优先级调度。
+
 ```bash
 # 开启 dump 复跑
 afxx replay --request-id repair-F001 --seed <seed> --dump

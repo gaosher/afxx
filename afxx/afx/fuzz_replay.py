@@ -21,11 +21,13 @@ def validate_options(c, request):
                         and len(set(backends)) == len(backends)),
                         'INVALID_ARGUMENT', 'backends must be nonempty, unique supported backend names')
     common.require_code('upload' not in request and 'upload' not in c, 'INVALID_ARGUMENT',
-                        'replay always uploads; remove the upload option')
+                        'use no_upload instead of the upload option')
 
 
-def command(interpreter, seed, dump=False, backend=None):
+def command(interpreter, seed, dump=False, backend=None, database=None):
     argv = [interpreter, '-m', 'afx', 'fuzz', 'replay', seed, '--save']
+    if database is not None:
+        argv += ["--database", str(database)]
     if backend is not None:
         argv += ['--backend', backend]
     return argv + (['--dump'] if dump else [])
@@ -92,6 +94,9 @@ def resolve_receipt(receipt, home, database, deadline, checkpoint):
         ids = [a['attempt_id'] for a in receipt.get('attempts', [])]
         common.require_code(bool(ids) and len(ids) == len(set(ids)), 'AFX_PROTOCOL_ERROR', 'missing replay attempt IDs')
         return database, ids
+    if receipt.get('databases'):
+        common.require_code(len(receipt['databases']) == 1, 'AFX_PROTOCOL_ERROR', 'multiple replay result databases')
+        database = Path(receipt['databases'][0])
     queue = Path(receipt['queue'])
     while True:
         rows = task_rows(queue, receipt['task_ids'], home)
@@ -105,7 +110,7 @@ def resolve_receipt(receipt, home, database, deadline, checkpoint):
             # Empty identities is reserved for an explicitly confirmed coverage skip.
             return database, []
         if all(row['state'] == 'completed' and row['attempt_id'] for row in rows):
-            return (queue.parent / 'results.sqlite' if queue.parent.parent.name == 'runs' else database,
+            return (queue.parent / 'results.sqlite' if queue.parent.parent.name == 'runs' and not receipt.get('databases') else database,
                     [row['attempt_id'] for row in rows])
         common.require_code(time.monotonic() < deadline, 'REPLAY_WAIT_TIMEOUT',
                             'tasks are still running; receipt preserved; do not resubmit')
@@ -186,8 +191,10 @@ def execute(job):
     # Route through the unique live client even if active-home points elsewhere.
     os.environ['AUTOFUSEX_HOME'] = str(home)
     validate_options(c, request)
+    no_upload = request.get('no_upload', False)
+    common.require_code(isinstance(no_upload, bool), 'INVALID_ARGUMENT', 'no_upload must be boolean')
     active = []
-    if selected:
+    if selected and not no_upload:
         state = public(['daemon', 'status', '--data-dir', str(home)])
         active = [run for run in state.get('runs', []) if run['state'] in
                   ('running', 'preparing', 'paused', 'pausing', 'draining', 'needs_attention')]
@@ -197,17 +204,18 @@ def execute(job):
             common.require_code(spec.get('results', {}).get('upload', True) is True,
                                 'UPLOAD_POLICY_CONFLICT',
                                 'active AFX session has upload disabled; enable session upload before replay')
-    if not active:
+    if not active and not no_upload:
         settings = config.platform_settings(c)
         common.require_code(Path(settings.get('client_token_file') or settings['remote_token_file']).is_file(),
                             'PLATFORM_CREDENTIAL_MISSING',
                             'standalone upload requires platform.client_token_file')
-    results = Path(c['replay']['results_dir']) / common.execution_id(job)
+    results = job if no_upload else Path(c['replay']['results_dir']) / common.execution_id(job)
     results.mkdir(parents=True, exist_ok=True)
+    local_database = results / 'results.sqlite' if no_upload else None
     dump = c['replay']['dump']
     before = dump_directories(home) if dump else {}
     common.update_record(job / 'result.json', execution_mode='fuzz_replay', client_home=str(home),
-        results_dir=str(results), upload={'enabled': True, 'state': 'awaiting_execution'},
+        results_dir=str(results), upload={'enabled': not no_upload, 'state': 'disabled' if no_upload else 'awaiting_execution'},
         references=[], attempts=[], dump_enabled=dump)
     normalized = replay.normalized_seeds(common.capture(replay.seed_command(sys.executable, request['seeds'])))
     references, attempts = [], []
@@ -218,7 +226,9 @@ def execute(job):
     common.update_record(job / 'result.json', batch={'complete': False, 'total': len(targets)})
     try:
         for target_index, (index, seed, backend) in enumerate(targets):
-            argv = command(sys.executable, seed, dump=dump, backend=backend)
+            argv = command(sys.executable, seed, dump=dump, backend=backend, database=local_database)
+            if no_upload:
+                argv.extend(['--no-upload', '--standalone'])
             log = job / ('replay-' + str(target_index + 1) + '.log')
             entry = {'seed': seed, 'command': argv, 'log': str(log), 'state': 'submitting'}
             if backend is not None:
@@ -227,6 +237,11 @@ def execute(job):
             common.phase(job, 'fuzz_replay', seed=seed)
             def checkpoint(rows):
                 entry['tasks'] = rows
+                groups = {json.loads(row['execution']).get('dump_group') for row in rows}
+                entry['debug_directories'] = sorted(set(entry.get('debug_directories', [])) | {
+                    str(home / 'debug' / group) for group in groups if group})
+                common.update_record(job / 'result.json', debug_directories=sorted({
+                    path for ref in references for path in ref.get('debug_directories', [])}))
                 common.update_record(job / 'result.json', references=references)
             common.update_record(job / 'result.json', references=references)
             deadline = time.monotonic() + c['replay']['batch_timeout_seconds']
@@ -244,9 +259,13 @@ def execute(job):
                     raise common.WorkflowError('REPLAY_WAIT_TIMEOUT' if code is None else 'AFX_PROTOCOL_ERROR',
                                                'no task/attempt receipt; inspect ' + str(log) + '; do not resubmit')
                 entry['receipt'] = receipt
+                directories = sorted({path for value in values for path in value.get('debug_directories', [])})
+                entry['debug_directories'] = directories
+                common.update_record(job / 'result.json', debug_directories=sorted({
+                    path for ref in references for path in ref.get('debug_directories', [])}))
                 entry['upload_owner'] = 'client' if 'task_ids' in receipt else 'afxx'
                 stage = 'wait'
-                database, identities = resolve_receipt(receipt, home, results_database(home), deadline, checkpoint)
+                database, identities = resolve_receipt(receipt, home, local_database or results_database(home), deadline, checkpoint)
                 if not identities:
                     entry.update(state='collected')
                     continue
@@ -307,10 +326,10 @@ def execute(job):
                       execution_environments={a['id']: a.get('contexts', {}).get('environment', {}) for a in attempts})
         queued = any(e.get('upload_owner') == 'client' for e in references)
         common.update_record(job / 'result.json', **report, upload={
-            'enabled': True, 'owner': 'client' if queued else 'afxx',
-            'state': 'delegated' if queued else 'not_applicable',
+            'enabled': not no_upload, 'owner': None if no_upload else ('client' if queued else 'afxx'),
+            'state': 'disabled' if no_upload else ('delegated' if queued else 'not_applicable'),
             'client_attempt_ids': client_attempt_ids, 'server_confirmation': 'not_checked'})
-        if standalone_attempts:
+        if standalone_attempts and not no_upload:
             common.phase(job, 'replay_upload')
             try:
                 receipt = upload_results(c, standalone_attempts)
@@ -326,9 +345,12 @@ def execute(job):
         common.require_code(complete, 'REPLAY_INCOMPLETE', 'replay results incomplete; see result.json')
     finally:
         if dump:
-            common.update_record(job / 'result.json', dump_roots=sorted(path for path, stamp in dump_directories(home).items()
-                                  if before.get(path) != stamp),
-                dump_association='candidate_worker_directories; shared workers may contain other tasks')
+            if common.read(job / 'result.json').get('debug_directories'):
+                common.update_record(job / 'result.json', dump_association='afx_manifest')
+            else:
+                common.update_record(job / 'result.json', dump_roots=sorted(path for path, stamp in dump_directories(home).items()
+                                      if before.get(path) != stamp),
+                    dump_association='candidate_worker_directories; shared workers may contain other tasks')
 
 
 def main():

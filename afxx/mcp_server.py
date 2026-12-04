@@ -288,7 +288,7 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_replay(request_id: RequestId, seed: str | None = None,
-                         seeds_file: str | None = None, dump: bool = False,
+                         seeds_file: str | None = None, dump: bool = False, no_upload: bool = False,
                          backends: list[Literal["cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir"]] | None = None,
                          config: str | None = None, action: Literal["submit", "list", "status"] = "submit",
                          run: Annotated[int, Field(ge=1)] | None = None, full: bool = False) -> CallToolResult:
@@ -297,13 +297,13 @@ def create_server(default_config=None):
         Run afx fuzz replay using the current AFX queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in request_id, without a deployment reference.
         backends selects one or more targets; omitted defaults to CPU + AF-MLIR.
-        Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results are always uploaded.
+        Uses the configured Python/CANN environment; AFX manages devices and concurrency. dump=True enables task diagnostics; results upload by default. no_upload=True uses an isolated local result database, bypasses the client queue and never syncs results.
         Query with afxx_replay(action="list|status"), optionally run.
         Returns request_id, run and submission state; not an MCP operation receipt.
         """
         if action != "submit":
-            if seed is not None or seeds_file is not None or dump or backends is not None:
-                return tool_result(envelope("replay", "INVALID_ARGUMENT", "seed/seeds_file/dump/backends require submit"))
+            if seed is not None or seeds_file is not None or dump or no_upload or backends is not None:
+                return tool_result(envelope("replay", "INVALID_ARGUMENT", "seed/seeds_file/dump/no_upload/backends require submit"))
             return await group_query("replay", action, request_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("replay", "INVALID_ARGUMENT", "run/full require status"))
@@ -315,6 +315,7 @@ def create_server(default_config=None):
                 return tool_result(envelope("replay", "INVALID_ARGUMENT", "backends must be nonempty and unique"))
             for backend in backends: args += ["--backend", backend]
         if dump: args += ["--dump"]
+        if no_upload: args += ["--no-upload"]
         return await dispatch("replay",args,config,request_id)
 
     @server.tool()

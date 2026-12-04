@@ -98,6 +98,39 @@ def summarize(attempts, normalized, *, expected=None):
     return {"passed": not errors, "errors": errors, "attempts": attempts}
 
 
+def diagnostic_manifests(job):
+    """Read only batch directories explicitly returned by AFX for this run."""
+    report_path = job / 'result.json'
+    if not report_path.is_file():
+        return []
+    report = json.loads(report_path.read_text())
+    home = Path(report.get('client_home', '/nonexistent')).resolve()
+    found = []
+    for value in report.get('debug_directories', []):
+        root = Path(value)
+        if (not root.is_absolute() or root.parent != home / 'debug' or
+                any(p.is_symlink() for p in (root, *root.parents))):
+            continue
+        path = root / 'manifest.json'
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            manifest = json.loads(path.read_text())
+            tasks = []
+            for case_id, case in manifest.get('cases', {}).items():
+                for task in case.get('tasks', []):
+                    directory = Path(task['directory'])
+                    if (root in directory.parents and not any(p.is_symlink() for p in (directory, *directory.parents))
+                            and '..' not in directory.parts):
+                        if all(isinstance(task.get(key), str) and task[key] for key in ('task_id', 'attempt_id', 'backend')):
+                            tasks.append(dict(task, seed=case['seed'],
+                                inputs=str(root / case['seed'] / 'inputs' / case_id)))
+            found.append({'root': root, 'manifest': str(path), 'tasks': tasks})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
 def shared_dump_roots(job):
     """Only recorded worker diagnostic directories inside the resolved client home."""
     record = job / "result.json"
@@ -105,8 +138,8 @@ def shared_dump_roots(job):
         return []
     report = json.loads(record.read_text())
     home = Path(report.get("client_home", "/nonexistent"))
-    roots = []
-    for value in report.get("dump_roots", []):
+    roots = [item["root"] for item in diagnostic_manifests(job)]
+    for value in ([] if report.get("debug_directories") else report.get("dump_roots", [])):
         path = Path(value)
         if (path.is_absolute() and home in path.parents and "debug" in path.parts
                 and path.name.startswith("worker-")
@@ -154,6 +187,12 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
         except OSError as error:
             evidence["errors"].append({"path": str(path), "error": str(error)})
 
+    batches = diagnostic_manifests(job)
+    recorded = json.loads((job / 'result.json').read_text()) if (job / 'result.json').is_file() else {}
+    known = {str(item['root']) for item in batches}
+    for directory in recorded.get('debug_directories', []):
+        if directory not in known:
+            evidence['errors'].append({'path': directory, 'error': 'AFX dump manifest missing, invalid or unsafe'})
     # Logs first so a large compiler dump cannot crowd out the failure message.
     add(job / "job.log", "job_log")
     for log in sorted(job.glob("replay-*.log")):
@@ -161,7 +200,7 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
     add(results / "results.sqlite", "results_database")
     for category, root in {"af_dump": roots["af_dump"], "torch_debug": roots["torch_debug"],
                            "results": results,
-                           **{f"afx_dump_candidate_{i}": root for i, root in enumerate(shared_dump_roots(job))}}.items():
+                           **{f"afx_dump_{'batch' if str(root) in known else 'candidate'}_{i}": root for i, root in enumerate(shared_dump_roots(job))}}.items():
         info = {"path": str(root.absolute()), "exists": root.is_dir(), "files_returned": 0}
         evidence["directories"][category] = info
         if evidence["truncated"] or root.is_symlink() or not root.is_dir():
@@ -187,6 +226,12 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
             if evidence["truncated"]:
                 break
         info["files_returned"] = len(evidence["files"]) - before
+    evidence["manifests"] = [item["manifest"] for item in batches]
+    for row in evidence["files"]:
+        path = Path(row["path"])
+        row["manifest_associations"] = [dict(attempt_id=t["attempt_id"], task_id=t["task_id"],
+            seed=t["seed"], backend=t["backend"], basis="afx_manifest", reference_path=t["directory"], shape_indices=[])
+            for batch in batches for t in batch["tasks"] if Path(t["directory"]) in path.parents or Path(t['inputs']) in path.parents]
     evidence["next_offset"] = seen - 1 if evidence["truncated"] else None
     return evidence
 
@@ -204,7 +249,7 @@ def failure_index(attempts):
 
 
 def associate_evidence(evidence, attempts):
-    """Only exact file references in AFX diagnostics establish attempt ownership."""
+    """AFX manifests and exact diagnostic references establish attempt ownership."""
     def references(value, path):
         if isinstance(value, dict):
             return any(references(item, path) for item in value.values())
@@ -216,8 +261,8 @@ def associate_evidence(evidence, attempts):
 
     evidence["failures"] = failure_index(attempts)
     for row in evidence["files"]:
-        row["associations"] = []
-        row["association_state"] = "unassociated"
+        row["associations"] = row.pop("manifest_associations", [])
+        row["association_state"] = "referenced" if row["associations"] else "unassociated"
     for attempt in attempts:
         diagnostics = attempt.get("contexts", {}).get("execution", {}).get("diagnostics", {})
         if isinstance(diagnostics, str):

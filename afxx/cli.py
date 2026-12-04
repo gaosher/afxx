@@ -307,6 +307,7 @@ def parse_arguments():
         if name == "replay":
             cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 CPU + AF-MLIR")
             cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 evidence list/read 读取")
+            cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
             seeds.add_argument("--seeds-file")
@@ -371,7 +372,7 @@ def parse_arguments():
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("replay-"):
-        workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run or args.backends),
+        workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run or args.backends or args.no_upload),
                                      "INVALID_ARGUMENT", "replay 查询不接受执行参数")
     if args.command == "help":
         parser.print_help()
@@ -593,6 +594,8 @@ def main():
     }
     if args.command == "replay":
         request.pop("deployment")
+        if args.no_upload:
+            request["no_upload"] = True
         if args.backends:
             request["backends"] = args.backends
         return replay_runs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)

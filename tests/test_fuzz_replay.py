@@ -244,7 +244,7 @@ def test_coverage_skip_continues_batch(cfg, tmp_path, monkeypatch, all_skip):
     def rows(queue, ids, home):
         skip = ids == ['first'] or all_skip
         return [dict(id=backend, state='cancelled' if skip else 'completed',
-                     reason='no_autofuse_coverage' if skip else '', attempt_id=backend)
+                     reason='no_autofuse_coverage' if skip else '', attempt_id=backend, execution='{}')
                 for backend in ('cpu', 'af-mlir')]
     monkeypatch.setattr(m, 'task_rows', rows)
     monkeypatch.setattr(m, 'read_attempt', lambda db, identity: attempt(identity))
@@ -351,3 +351,12 @@ def test_multiple_backends_keep_results_and_continue(cfg, tmp_path, monkeypatch,
 def test_invalid_backend_selection(cfg, backends):
     with pytest.raises(common.WorkflowError, match='backends'):
         m.validate_options(cfg, {'backends': backends})
+
+
+def test_queue_receipt_uses_explicit_result_database(tmp_path, monkeypatch):
+    queue = tmp_path / 'runs' / 'run' / 'tasks.sqlite'
+    database = tmp_path / 'private.sqlite'
+    monkeypatch.setattr(m, 'task_rows', lambda *a: [dict(state='completed', attempt_id='a')])
+    result = m.resolve_receipt(dict(queue=str(queue), task_ids=['task'], databases=[str(database)]),
+                               tmp_path, tmp_path/'fallback', 0, lambda rows: None)
+    assert result == (database, ['a'])
