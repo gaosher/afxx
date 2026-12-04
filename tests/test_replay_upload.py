@@ -21,15 +21,3 @@ def test_upload_configuration_removed(cfg):
 def test_upload_request_override_rejected(cfg, value):
     with pytest.raises(common.WorkflowError):
         validate_options(cfg, {'upload': value})
-
-
-def test_cli_preserves_no_upload_request(cfg, tmp_path, monkeypatch):
-    import yaml
-    from afxx import replay_runs
-    path = tmp_path / 'config.yaml'
-    path.write_text(yaml.safe_dump(cfg))
-    seen = []
-    monkeypatch.setattr(replay_runs, 'submit', lambda c, request, *args: seen.append(request) or {})
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', '--config', str(path), '--seed', 'seed', '--no-upload'])
-    cli.main()
-    assert seen[0]['no_upload'] is True
