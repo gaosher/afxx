@@ -273,14 +273,14 @@ def test_evidence_read_rejects_invalid_remote_path(monkeypatch,path):
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
-@pytest.mark.parametrize('action', ['start','stop','restart'])
+@pytest.mark.parametrize('action', ['start','stop','shutdown','restart'])
 def test_client_actions_require_request_id(monkeypatch,action):
     monkeypatch.setattr(op,'submit',lambda *a: pytest.fail('missing key must not submit'))
     result=call(m.create_server(),'afxx_client',{'action':action})
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
-@pytest.mark.parametrize('action', ['start','stop','restart'])
+@pytest.mark.parametrize('action', ['start','stop','shutdown','restart'])
 def test_client_actions_dispatch_same_lifecycle(monkeypatch,action):
     seen=[]
     monkeypatch.setattr(op,'submit',lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
@@ -682,3 +682,12 @@ def test_workload_status_mcp_is_read_only(monkeypatch, action):
     monkeypatch.setattr(m,'invoke',invoke)
     monkeypatch.setattr(op,'submit',lambda *a:pytest.fail('query must not submit operation'))
     assert not call(m.create_server('/config'),'afxx_client',{'action':action}).isError
+
+
+def test_generic_shutdown_uses_durable_operation(monkeypatch):
+    seen = []
+    monkeypatch.setattr(op, 'submit', lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
+    call(m.create_server('/config'), 'afxx_run', {'command':'client shutdown','request_id':'shutdown-1',
+                                      'arguments':['--timeout','120']})
+    assert seen[0][0] == 'client shutdown'
+    assert seen[0][1] == ['client','shutdown','--config','/config','--timeout','120']

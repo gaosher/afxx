@@ -264,18 +264,28 @@ afxx client stop
 afx stop
 ```
 
-#### 4. 重启客户端：restart
+#### 4. 完整关闭客户端：shutdown
 
-直接调用 `afx restart`，停止和启动行为由 AFX 管理，包括按其配置启动执行会话；AFXX 不再拼接命令或自行等待收尾。AFX 返回错误时直接报告，先查询状态再决定是否重试。没有存活 client 时应使用 start。
+停止执行会话并等待收尾，再停止 daemon 和 supervisor、确认退出。更新 venv 中的包前使用此命令；`stop` 仍只停止会话。超时返回错误，不强杀进程；没有存活 client 时直接返回 stopped。保留客户端身份、历史及配置。
+
+```bash
+afxx client shutdown --timeout 300
+afxx env update --triton-ascend
+afxx client start
+```
+
+若更新仍报告 ENVIRONMENT_IN_USE，检查返回的其他占用进程。MCP 使用 `afxx_client(action="shutdown", request_id="shutdown-001")`，再用返回的调用 ID 查询 `afxx_operation_status`。
+
+#### 5. 重启客户端：restart
+
+复用完整 shutdown 流程，替换 local 执行环境后启动客户端，恢复原先 idle/running 状态并核验注册环境。失败或超时先查询状态；没有存活 client 时应使用 start。
 
 ```bash
 afxx client restart --timeout 300
 
-# 对应远端命令
-afx restart --data-dir <client_home>
 ```
 
-#### 5. 分别停止 fuzz / retest
+#### 6. 分别停止 fuzz / retest
 
 仅停止指定业务，保留 daemon 在线，另一类业务不受此次控制影响：
 

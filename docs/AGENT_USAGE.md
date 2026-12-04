@@ -247,3 +247,5 @@ MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 
 首次查询使用默认摘要；不得为进度、计数或成功确认使用 full。只有明确缺失证据时读取对应 section；跨 section 核对且分项不足时才使用 --full/full=True。
 
 修复 skill 的基线及候选复现使用 `replay --dump --no-upload`（MCP: `no_upload=true`），结果仅保存在 NPU 本地；平台 verify 保持原流程。
+
+环境更新前需要完整退出客户端时，使用 `afxx client shutdown --timeout 300`；`client stop` 只停止会话、保留 daemon。MCP 使用 `afxx_client(action="shutdown", request_id="shutdown-001")` 并等待 `afxx_operation_status` 完成。shutdown 超时不强杀，不继续更新；成功后仍由 env update 检查其他进程占用。

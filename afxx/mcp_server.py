@@ -33,6 +33,7 @@ Command = Literal[
     "client status",
     "client start",
     "client stop",
+    "client shutdown",
     "client restart",
     "client fuzz start",
     "client fuzz stop",
@@ -93,7 +94,7 @@ async def invoke(arguments):
 
 
 LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy",
-                 "client start", "client stop", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
+                 "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 JobId = Annotated[str, Field(pattern=re.compile(JOB_ID_PATTERN))]
 Timeout = Annotated[float, Field(gt=0, le=3600)]
@@ -217,7 +218,7 @@ def create_server(default_config=None):
         config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never request_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
-        Long commands: env init/update, deploy, client start/stop/restart, verify submit.
+        Long commands: env init/update, deploy, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
         env init/update allocate IDs automatically; env check returns the result directly. All env commands reject request_id; other long commands require it.
         Conflicting explicit config paths are rejected; server config is only a default.
@@ -355,14 +356,15 @@ def create_server(default_config=None):
         return await dispatch("status", args, config)
 
     @server.tool()
-    async def afxx_client(action: Literal["status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"],
+    async def afxx_client(action: Literal["status", "start", "stop", "shutdown", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"],
                           request_id: RequestId | None = None, config: str | None = None,
                           timeout: Timeout | None = None, full: bool = False) -> CallToolResult:
         """Manage the existing unique remote client.
         status returns directly (default timeout 30s), does not prove retest readiness,
-        and rejects request_id. start/stop/restart require request_id and return a durable
+        and rejects request_id. start/stop/shutdown/restart require request_id and return a durable
         invocation receipt; query afxx_operation_status (default timeout 300s).
         Start launches only the daemon. Stop delegates to afx stop and leaves the daemon online.
+        Shutdown drains execution, stops daemon/supervisor and confirms exit; timeout never force-kills.
         Restart waits for shutdown, replaces local execution environment, then restores idle/running and verifies registration.
         Restart reuses the same client and does not submit verify.
         fuzz/retest-start/stop submit independent platform controls for the unique live client.

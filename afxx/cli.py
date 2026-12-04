@@ -115,7 +115,7 @@ def parse_arguments():
         "issue-detail",
         "issue-submit-summary",
     )
-    clients = tuple("client-" + action for action in ("status", "start", "stop", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"))
+    clients = tuple("client-" + action for action in ("status", "start", "stop", "shutdown", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"))
     queries = ("platform-login", "platform-me", "platform-summary", "case-list", "case-spec", "case-history", "case-execution", "case-compare", "retest-list")
     descriptions = {
         "issue-list": "分页查询平台问题",

@@ -128,7 +128,7 @@ def test_deploy_shutdown_timeout_does_not_kill(client, monkeypatch):
     assert 'daemon-stop' not in d.calls
 
 
-@pytest.mark.parametrize('action', ['start', 'stop', 'restart', 'status'])
+@pytest.mark.parametrize('action', ['start', 'stop', 'shutdown', 'restart', 'status'])
 def test_multiple_clients_fail_before_actions(client, monkeypatch, action):
     monkeypatch.setattr(m, 'live_clients', lambda: [{'pid':1}, {'pid':2}])
     d = Daemon()
@@ -148,7 +148,7 @@ def test_status_without_credentials_or_cann(platform_cfg, monkeypatch):
     assert not home.exists()
 
 
-@pytest.mark.parametrize('action', ['start','status','stop','restart'])
+@pytest.mark.parametrize('action', ['start','status','stop','shutdown','restart'])
 def test_cli_client_dispatch(platform_cfg, monkeypatch, action):
     monkeypatch.setattr(cli.sys,'argv',['afxx','client',*action.split('-'),'--timeout','20'])
     monkeypatch.setattr(cli.workflow_config,'config',lambda p: platform_cfg)
@@ -575,3 +575,56 @@ def test_clean_execution_environment_drops_previous_root(cfg, monkeypatch):
     monkeypatch.setattr(runtime.workflow_common, 'capture', capture)
     actual = runtime.environment(cfg, clean=True)
     assert actual['ASCEND_HOME_PATH'] == str(Path(cfg['runtime']['install_root']) / 'cann')
+
+
+def test_shutdown_without_client_does_not_start_or_load_environment(platform_cfg, monkeypatch):
+    monkeypatch.setattr(launcher, 'selected_client', lambda: None)
+    monkeypatch.setattr(launcher, 'client_home', lambda *a: pytest.fail('must not resolve or start client'))
+    monkeypatch.setattr(launcher.runtime, 'environment', lambda *a, **k: pytest.fail('must not load CANN'))
+    result = launcher.control(platform_cfg, 'shutdown')
+    assert result['state'] == 'stopped' and result['daemon_running'] is False
+
+
+def test_launcher_shutdown_reuses_internal_action(platform_cfg, client, monkeypatch):
+    monkeypatch.setattr(launcher, 'selected_client', lambda: {'home':client['home']})
+    monkeypatch.setattr(launcher.runtime, 'environment', lambda *a, **k: pytest.fail('shutdown must not replace environment'))
+    calls = []
+    def capture(argv, **kwargs):
+        settings = json.loads(argv[-1])
+        calls.append(settings)
+        assert settings['action'] == 'shutdown' and settings['timeout'] == 20
+        assert 'local_environment' not in settings
+        return json.dumps(m.execute(settings, Daemon().run, Daemon().legacy))
+    monkeypatch.setattr(launcher.w, 'capture', capture)
+    result = launcher.control(platform_cfg, 'shutdown', 20)
+    assert result['state'] == 'stopped' and not result['daemon_running']
+    assert len(calls) == 1
+
+
+def test_shutdown_waits_for_supervisor_after_daemon_exit(client, monkeypatch):
+    d = Daemon('idle')
+    read_text, read_bytes = Path.read_text, Path.read_bytes
+    def text(path, *a, **kw):
+        if str(path) == '/proc/123/stat': return '123 (python) S 122 0'
+        return read_text(path, *a, **kw)
+    def binary(path, *a, **kw):
+        if str(path) == '/proc/122/cmdline':
+            return b'python\0-m\0autofusex.client\0daemon\0supervise\0'
+        return read_bytes(path, *a, **kw)
+    monkeypatch.setattr(Path, 'read_text', text)
+    monkeypatch.setattr(Path, 'read_bytes', binary)
+    original = d.legacy
+    def legacy(argv):
+        value = original(argv)
+        if argv[1] == 'status': value['pid'] = 123
+        return value
+    probes = []
+    supervisor = iter([True, False])
+    def alive(pid):
+        probes.append(pid)
+        return next(supervisor, False) if pid == 122 else False
+    monkeypatch.setattr(m, 'alive', alive)
+    result = m.execute(dict(client, action='shutdown'), d.run, legacy)
+    assert result['state'] == 'stopped' and not result['daemon_running']
+    assert probes.count(122) >= 2
+    assert d.calls.index('stop') < d.calls.index('daemon-stop')

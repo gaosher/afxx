@@ -393,12 +393,13 @@ afxx skills install --agent opencode
 afxx client status --config "$TASK_CONFIG"
 afxx client start --config "$TASK_CONFIG"
 afxx client stop --config "$TASK_CONFIG" --timeout 300
+afxx client shutdown --config "$TASK_CONFIG" --timeout 300
 afxx client restart --config "$TASK_CONFIG" --timeout 300
 ```
 
 四个接口不创建 workflow job，按远端当前用户的存活 client 选择目标。只有一个时使用其实际 home；daemon 与对应 supervisor 算一个 client，两个独立 daemon 即使 home 相同也算冲突。多个存活 client 时包括 status 在内均返回 PLATFORM_CLIENT_CONFLICT。无法识别 home 或发现旧版常驻 client 时返回 PLATFORM_CLIENT_UNTRACKED，不猜测目标、不强杀进程。
 
-没有存活 client 时：status/stop 返回 stopped、daemon_running=false、home=null；restart 返回 PLATFORM_CLIENT_NOT_RUNNING。只有 start 使用 AFX 当前 data_home（AUTOFUSEX_HOME → active-home.json → 系统默认目录）启动。已有目录沿用 AFX 保存的身份、平台地址、设备和凭据，不与 workflow 配置比较。首次创建才使用 platform.client_token_file 等配置。
+没有存活 client 时：status/stop/shutdown 返回 stopped、daemon_running=false、home=null；restart 返回 PLATFORM_CLIENT_NOT_RUNNING。只有 start 使用 AFX 当前 data_home（AUTOFUSEX_HOME → active-home.json → 系统默认目录）启动。已有目录沿用 AFX 保存的身份、平台地址、设备和凭据，不与 workflow 配置比较。首次创建才使用 platform.client_token_file 等配置。
 
 status 不启动 daemon、不加载 CANN、不读取平台 token；retest_readiness 当前固定为 not_checked。start 默认只启动 daemon。stop 仍调用 `afx stop` 停止会话、保留 daemon。
 
@@ -608,7 +609,7 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 
 `client stop/restart` 保留 AFX 返回的错误码和消息，不自动重试忙错误。stop 返回成功仅表示停止请求已受理，不证明会话或进程退出；restart 的后续行为由 AFX 管理，失败或超时后先查询 client status。
 
-部署安装需要确认旧进程退出，使用内部 shutdown 协调流程：请求会话停止、等待收尾、停止 daemon 并确认 daemon/supervisor 退出。该流程也用于 client restart，client stop 仍仅停止会话，也不提供独立 CLI 命令。连接断开时仍确认进程退出；AFX 的明确忙错误限时重试，其他错误直接返回，超时不强杀。
+部署安装需要确认旧进程退出，使用内部 shutdown 协调流程：请求会话停止、等待收尾、停止 daemon 并确认 daemon/supervisor 退出。该流程也用于 client restart，client stop 仍仅停止会话；`afxx client shutdown --timeout 300` 显式执行完整关闭，可在 env update 前使用。连接断开时仍确认进程退出；AFX 的明确忙错误限时重试，其他错误直接返回，超时不强杀。
 
 ### 多后端复跑
 
@@ -754,3 +755,6 @@ deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 
 自动分组 ID 使用 `DEPLOY-YYYYMMDDTHHMMSSffffffZ`、`REPLAY-YYYYMMDDTHHMMSSffffffZ`；环境任务使用 `ENV-INIT-<时间戳>`、`ENV-UPDATE-<组件名>-<时间戳>`。时间为 UTC，精确到微秒；本地加锁检查重名。手动 request_id 和历史 ID 保持兼容，内部执行 UUID 不变。
 
 部署可用 `afxx deploy --force` 强制重新上传、同步源码并构建安装；`afxx deploy --clean` 删除远端源码目录的 `build/` 后重新构建安装（源码一致时仍可复用同步）。两者可组合，并保留 `--request-id` 分组。只删除受管源码目录下的 `build/`，拒绝符号链接。MCP `afxx_deploy(action="submit", force=True, clean=True)` 等价。deploy 成功或失败后在 `job.log` 输出远端阶段耗时及总耗时，明细在 `timing.json`；不含本地快照和上传时间。
+
+
+`client shutdown` 保留 client home、身份、历史和配置，不自动重新启动；无存活客户端时返回 stopped。MCP 对应 `afxx_client(action="shutdown", request_id="shutdown-001")`，与其他生命周期操作一样返回调用回执，通过 `afxx_operation_status` 等待结果。超时不强杀，更新仍检测到其他 venv 占用时按错误中的进程信息处理。
