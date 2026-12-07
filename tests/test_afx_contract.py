@@ -403,24 +403,35 @@ def test_replace_local_public_cli_preserves_client_state(afx, tmp_path):
 
 def test_real_afx_dump_manifest_is_readable(afx, tmp_path):
     import json
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     from autofusex.workloads.fuzz.scheduling.debug import register_case
     home = tmp_path / 'client'
     job = tmp_path / 'job'
     job.mkdir()
     group = 'sample-20261204-153025'
     tasks = [dict(id='task', attempt_id='attempt', execution=json.dumps(dict(dump=True, dump_group=group, backend='af-mlir')))]
-    lease = register_case(home, tasks, 'seed', 'case')
+    seed = SamplingConfig().seed(42, dynamic=False)
+    lease = register_case(home, tasks, str(seed), 'case')
     try:
         root = home / 'debug' / group
-        path = root / 'seed' / 'af-mlir' / 'attempt-attempt' / 'graph.mlir'
+        path = root / seed.short / 'af-mlir' / 'attempt-attempt' / 'graph.mlir'
         path.parent.mkdir(parents=True)
         path.write_text('module {}')
+        shared = root / seed.short / 'inputs' / 'case' / 'input.json'
+        shared.parent.mkdir(parents=True)
+        shared.write_text('{}')
         workflow_common.write(job / 'result.json', dict(client_home=str(home), debug_directories=[str(root)], results_dir=str(job)))
         data = d.associate_evidence(d.collect_evidence(job, job, True), [])
         row = next(row for row in data['files'] if row['path'] == str(path))
         assert row['associations'][0]['task_id'] == 'task'
         assert row['associations'][0]['attempt_id'] == 'attempt'
         assert d.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
+        shared_row = next(row for row in data['files'] if row['path'] == str(shared))
+        assert shared_row['association_state'] == 'referenced'
+        assert shared_row['associations'][0]['task_id'] == 'task'
+        assert shared_row['associations'][0]['attempt_id'] == 'attempt'
+        assert shared_row['associations'][0]['seed'] == str(seed)
+        assert d.read_evidence(job, str(shared), 0, 100)['content'] == '{}'
     finally:
         lease.close()
 

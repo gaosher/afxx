@@ -137,7 +137,7 @@ afxx evidence read --workflow-id repair-F001 --run 1 --path <同一路径> --off
 
 list 只返回文件元数据和关联信息，每页最多 32 项，offset 是文件游标；read 的 offset/limit 是字节，单次最多 65536。固定 run，使用返回的 next_offset 续读，用 sha256 避免拼接变化中的文件。尽量在任务终态后分页，运行中新文件可能改变排序。
 
-根据 manifest 或诊断中明确引用的路径建立 attempt/seed/backend 关联；最新 AFX 的短 seed 共享输入目录目前存在[关联缺口](AFX_COMPATIBILITY_REVIEW.md#共享-dump-输入的任务关联)，不能将缺少关联理解为没有输入文件。`unassociated` 不按文件名推断归属，空 shape_indices 不表示精确匹配某个 shape。缺少 IR、kernel 或日志时明确报告证据缺口。
+根据 manifest 或诊断中明确引用的路径建立 attempt/seed/backend 关联；共享输入目录优先使用 manifest 的 `seed_short`，旧 manifest 缺少该字段时使用 `seed`，关联中保留原始 seed 身份。`unassociated` 不按文件名推断归属，空 shape_indices 不表示精确匹配某个 shape。缺少 IR、kernel 或日志时明确报告证据缺口。
 
 read 仅允许任务证据范围内的文本，拒绝符号链接、配置和二进制文件。列表能列出数据库并不表示可以把它作为文本读取。不绕过接口拼 SSH 读取命令，不搬迁整个共享 dump 目录。
 

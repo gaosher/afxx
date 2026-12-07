@@ -171,24 +171,33 @@ def test_metadata_pages_do_not_read_file_contents(scene, monkeypatch):
     assert len(paths) == len(set(paths)) == 70
 
 
-def test_manifest_links_backends_and_shared_inputs(scene):
+@pytest.mark.parametrize('seed_short', [None, 'E00000000000000000000000000'])
+def test_manifest_links_backends_and_shared_inputs(scene, seed_short):
     job, results = scene
     home = job.parent / 'client'
     root = home / 'debug' / 'replay-20261204-153025'
+    seed = '123456789'
+    seed_directory = seed_short or seed
     tasks = []
     files = []
     for backend in ('cpu', 'af-mlir'):
-        directory = root / 'seed' / backend / ('attempt-' + backend)
+        directory = root / seed_directory / backend / ('attempt-' + backend)
         directory.mkdir(parents=True)
         path = directory / 'graph.mlir'
         path.write_text('module {}')
         files.append(path)
         tasks.append(dict(task_id='task-' + backend, attempt_id=backend, backend=backend, directory=str(directory)))
-    inputs = root / 'seed' / 'inputs' / 'case'
+    inputs = root / seed_directory / 'inputs' / 'case'
     inputs.mkdir(parents=True)
     shared = inputs / 'input.json'
     shared.write_text('{}')
-    (root / 'manifest.json').write_text(json.dumps({'cases':{'case':{'seed':'seed', 'tasks':tasks}}}))
+    case = {'seed': seed, 'tasks': tasks}
+    if seed_short is not None:
+        case['seed_short'] = seed_short
+        unrelated = root / seed / 'inputs' / 'case' / 'input.json'
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text('{}')
+    (root / 'manifest.json').write_text(json.dumps({'cases': {'case': case}}))
     (job / 'result.json').write_text(json.dumps(dict(results_dir=str(results), client_home=str(home), debug_directories=[str(root)])))
     data = replay.associate_evidence(replay.collect_evidence(job, results, True), [])
     rows = {row['path']:row for row in data['files']}
@@ -199,6 +208,9 @@ def test_manifest_links_backends_and_shared_inputs(scene):
         assert row['associations'][0]['basis'] == 'afx_manifest'
         assert replay.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
     assert {a['backend'] for a in rows[str(shared)]['associations']} == {'cpu', 'af-mlir'}
+    assert {a['seed'] for a in rows[str(shared)]['associations']} == {seed}
+    if seed_short is not None:
+        assert rows[str(unrelated)]['association_state'] == 'unassociated'
 
 
 def test_manifest_rejects_outside_batch_and_symlink(scene):

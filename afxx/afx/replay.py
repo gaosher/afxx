@@ -124,7 +124,7 @@ def diagnostic_manifests(job):
                             and '..' not in directory.parts):
                         if all(isinstance(task.get(key), str) and task[key] for key in ('task_id', 'attempt_id', 'backend')):
                             tasks.append(dict(task, seed=case['seed'],
-                                inputs=str(root / case['seed'] / 'inputs' / case_id)))
+                                inputs=str(root / case.get('seed_short', case['seed']) / 'inputs' / case_id)))
             found.append({'root': root, 'manifest': str(path), 'tasks': tasks})
         except (OSError, ValueError, KeyError, TypeError):
             continue
