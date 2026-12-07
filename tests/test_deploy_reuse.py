@@ -26,7 +26,8 @@ def test_reuse_without_snapshot_rechecks_before_build(cfg, tmp_path, monkeypatch
         (remote/'build.sh').write_text('subsequent deploy')
         with pytest.raises(common.WorkflowError) as error:
             source.sync_source(cfg, job)
-        assert error.value.code == 'DEPLOY_SOURCE_CHANGED'
+        assert error.value.code == 'SOURCE_CHANGED'
+        assert f'重新提交 {command}' in str(error.value)
         assert (remote/'build.sh').read_text() == 'subsequent deploy'
     else:
         source.sync_source(cfg, job)
@@ -321,7 +322,7 @@ def test_deploy_rechecks_reused_source_after_acquiring_lock(cfg, tmp_path, monke
     monkeypatch.setattr(common, 'lock', lock)
     with pytest.raises(common.WorkflowError) as error:
         execution.deploy(cfg, job)
-    assert error.value.code == 'DEPLOY_SOURCE_CHANGED'
+    assert error.value.code == 'SOURCE_CHANGED'
     assert len(acquired) == 1
     assert (remote/'build.sh').read_text() == 'another deployment'
     assert not (job/'snapshot').exists()

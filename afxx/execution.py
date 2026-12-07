@@ -72,13 +72,9 @@ def reuse_installed(c, job, manifest, env):
 def deploy(c, job):
     request = workflow_common.read(job / "request.json") if (job / "request.json").is_file() else {}
     workflow_common.phase(job, "deploy_lock_wait")
-    source_path = Path(c["remote"]["source_dir"]).resolve()
-    source_lock = workflow_runtime.registry(c).parent / (
-        "source-" + workflow_common.digest(str(source_path)) + ".lock"
-    )
     with (
         workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
-        workflow_common.lock(source_lock),
+        workflow_common.lock(workflow_source.lock_path(c)),
         workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock")),
     ):
         record_environment(c, job)

@@ -429,6 +429,54 @@ def query_job(c, job_id, action="status"):
     )
 
 
+def upload_task(c, request, local, remote_job):
+    """Prepare source reuse and upload task metadata before any source delta."""
+    has_source = request["command"] in ("deploy", "test")
+    if has_source:
+        workflow_common.require_code(
+            (local / "snapshot").is_dir(),
+            "SNAPSHOT_UNAVAILABLE",
+            "本地冻结快照已不存在；不能使用此 job-id 重新上传。",
+        )
+        workflow_source.verify(
+            local / "snapshot", workflow_common.read(local / "source.json")
+        )
+    source_reused = (has_source and not request.get("force") and prepare_source_reuse(c, local, Path(remote_job)))
+    if has_source:
+        workflow_common.update_record(local / "source.json", reuse_workspace=source_reused)
+    try:
+        workflow_common.run(
+            [
+                "npursync",
+                "-a",
+                "--checksum",
+                *(["--exclude=/snapshot/"] if has_source else []),
+                str(local) + "/",
+                c["connection"]["environment"] + ":" + remote_job + "/",
+            ],
+            stdout=sys.stderr,
+            stderr=sys.stderr,
+            timeout=600,
+        )
+        if has_source and not source_reused:
+            # Stage the receiver code/config first, then populate this run's
+            # isolated snapshot from a locked remote basis plus delta bytes.
+            receiver = shlex.join([
+                "python3", str(Path(remote_job) / "afxx/source.py"), remote_job,
+            ])
+            workflow_common.run(
+                ["npursync", "-a", "--checksum", "--delete",
+                 "--rsync-path=" + receiver,
+                 str(local / "snapshot") + "/",
+                 c["connection"]["environment"] + ":" + remote_job + "/snapshot/"],
+                stdout=sys.stderr, stderr=sys.stderr, timeout=600,
+            )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise workflow_common.WorkflowError(
+            "TRANSFER_FAILED", "任务上传失败；使用相同 job-id 重试。"
+        ) from error
+
+
 def submit(c, request, job_id, dry_run):
     workflow_common.validate_job_id(job_id)
     state = Path(c["local"]["state_dir"])
@@ -484,10 +532,7 @@ def submit(c, request, job_id, dry_run):
                     dict(request, execution_id=job_id, submission={"request_key": identity}),
                 )
                 if request["command"] in ("deploy", "test"):
-                    workflow_common.write(
-                        local / "source.json",
-                        workflow_source.snapshot(c, local / "snapshot"),
-                    )
+                    workflow_source.freeze(c, local)
                 workflow_bundle.copy_to(local)
                 saved["prepared"] = True
                 workflow_common.write(record, saved)
@@ -502,49 +547,7 @@ def submit(c, request, job_id, dry_run):
                     "REMOTE_TASK_LOST",
                     "已确认启动的远端任务记录丢失；禁止重新启动，请检查远端目录。",
                 )
-                if request["command"] in ("deploy", "test"):
-                    workflow_common.require_code(
-                        (local / "snapshot").is_dir(),
-                        "SNAPSHOT_UNAVAILABLE",
-                        "本地冻结快照已不存在；不能使用此 job-id 重新上传。",
-                    )
-                    workflow_source.verify(
-                        local / "snapshot", workflow_common.read(local / "source.json")
-                    )
-                source_reused = (request["command"] in ("deploy", "test") and not request.get("force") and prepare_source_reuse(c, local, Path(data["remote"])))
-                if request["command"] in ("deploy", "test"):
-                    workflow_common.update_record(local / "source.json", reuse_workspace=source_reused)
-                try:
-                    workflow_common.run(
-                        [
-                            "npursync",
-                            "-a",
-                            "--checksum",
-                            *(["--exclude=/snapshot/"] if request["command"] in ("deploy", "test") else []),
-                            str(local) + "/",
-                            c["connection"]["environment"] + ":" + data["remote"] + "/",
-                        ],
-                        stdout=sys.stderr,
-                        stderr=sys.stderr,
-                        timeout=600,
-                    )
-                    if request["command"] in ("deploy", "test") and not source_reused:
-                        # Stage the receiver code/config first, then populate this run's
-                        # isolated snapshot from a locked remote basis plus delta bytes.
-                        receiver = shlex.join([
-                            "python3", str(Path(data["remote"]) / "afxx/source.py"), data["remote"],
-                        ])
-                        workflow_common.run(
-                            ["npursync", "-a", "--checksum", "--delete",
-                             "--rsync-path=" + receiver,
-                             str(local / "snapshot") + "/",
-                             c["connection"]["environment"] + ":" + data["remote"] + "/snapshot/"],
-                            stdout=sys.stderr, stderr=sys.stderr, timeout=600,
-                        )
-                except (OSError, subprocess.SubprocessError) as error:
-                    raise workflow_common.WorkflowError(
-                        "TRANSFER_FAILED", "任务上传失败；使用相同 job-id 重试。"
-                    ) from error
+                upload_task(c, request, local, data["remote"])
                 status = query_job(c, job_id, "launch")
                 workflow_common.require_code(status.get("error_code") != "REMOTE_PATH_CONFLICT",
                                              "REMOTE_PATH_CONFLICT", "远端轮次目录已属于其他执行。")

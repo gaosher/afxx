@@ -193,7 +193,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入，并验证 pyautofuse、adapter、codegen 的加载身份与本轮构建产物一致。安装后检查失败仍判定部署失败。
 
 
-源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单、任务元数据和执行代码，不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `DEPLOY_SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
+源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单、任务元数据和执行代码，不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
 
 源码不一致时先上传任务元数据，再用 rsync 增量上传本轮 snapshot：接收端持有同一源码锁，通过 `--copy-dest` 以受管理的远端源码为基准，相同文件在远端复制、修改文件传输差异数据；不使用硬链接，不修改正在构建的工作区。没有可用基准（首次部署）或指定 `--force` 时不使用 copy-dest。snapshot 仍是独立完整快照，同步到工作区前按本轮清单校验；`--delete` 清除上传重试中快照的多余文件。
 
@@ -796,3 +796,29 @@ CLI 默认跟随至结束；断线通过 workflow_id/run 查询，不能为等�
 MCP `afxx_test` 返回操作回执，先查 operation_status，再查 action=status 的固定 run。
 状态中的 passed 表示脚本成功退出，单例通过/跳过详情见 job.log，不从退出码推算用例数量。
 --source 仅覆盖本次运行，不修改默认配置；未提交源码也包含在快照内。
+
+### test / deploy 共用源码工作区
+
+两类任务共用源码快照、复用检查及增量上传流程，远端源码锁覆盖同步和后续测试/构建全过程。
+源码复用检查后发生变化时返回 `SOURCE_CHANGED`，提示重新提交原命令创建新轮次。
+不需要单独执行 sync 命令，也不新增 sync 任务目录。
+
+默认远端布局（已有配置可覆盖源码和状态目录）：
+```text
+<afxx_root>/
+├── graph-autofusion/                 # test/deploy 共用源码工作区
+│   └── build/                       # 共用构建目录，deploy --clean 可清理
+├── workflow-state/<workflow_id>/
+│   ├── test/run-N/                   # 测试请求、日志、结果和环境记录
+│   └── deploy/run-N/                 # 部署请求、日志、结果及 packages/
+├── workflow-env-state/              # 环境记录及缓存
+├── venv/
+└── Ascend/
+```
+
+每个 run 保存 `config.yaml`、`request.json`、`source.json` 及远端执行代码。
+源码变化时临时创建该 run 的 `snapshot/`，通过 rsync 增量上传，完整性验证和工作区同步成功后清理；
+源码一致时不上传源码，也不创建远端 `snapshot/`。本地仍创建冻结快照用于确定本轮源码身份。
+任务记录按 run 隔离，源码和 build 不按 run 复制；同一工作区上的 test/deploy 串行执行。
+
+源码锁沿用运行时注册目录下的 `source-<目录摘要>.lock`（系统临时目录中的用户专属 `af-workflow-<uid>/`），不放在各 run 内。

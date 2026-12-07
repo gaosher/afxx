@@ -12,6 +12,17 @@ if __name__ == "__main__":
 from afxx import common as workflow_common
 
 
+def lock_path(c):
+    """One lock identity for source comparison, transfer, build and tests."""
+    from afxx.environment import runtime
+    source = Path(c["remote"]["source_dir"]).resolve()
+    return runtime.registry(c).parent / ("source-" + workflow_common.digest(str(source)) + ".lock")
+
+
+def freeze(c, job):
+    workflow_common.write(job / "source.json", snapshot(c, job / "snapshot"))
+
+
 def entry(path):
     mode = path.lstat().st_mode
     workflow_common.require(
@@ -168,10 +179,8 @@ def matches(root, manifest):
 
 def prepare_reuse(c, job, manifest, request):
     """Check reuse eligibility; execution must recheck under the deployment lock."""
-    from afxx.environment import runtime
     source = Path(c['remote']['source_dir'])
-    source_lock = runtime.registry(c).parent / ('source-' + workflow_common.digest(str(source.resolve())) + '.lock')
-    with workflow_common.lock(source_lock):
+    with workflow_common.lock(lock_path(c)):
         if not (source / '.af-workflow').is_file() or not matches(source, manifest):
             return False
         workflow_common.require(not job.is_symlink(), 'unsafe job directory')
@@ -185,15 +194,11 @@ def prepare_reuse(c, job, manifest, request):
 
 def receive_snapshot(job, arguments):
     """Run the rsync receiver while the managed source basis is locked."""
-    from afxx.environment import runtime
     job = Path(job)
     c = workflow_common.read(job / "config.yaml")
     request = workflow_common.read(job / "request.json")
     source = Path(c["remote"]["source_dir"])
-    source_lock = runtime.registry(c).parent / (
-        "source-" + workflow_common.digest(str(source.resolve())) + ".lock"
-    )
-    with workflow_common.lock(source_lock):
+    with workflow_common.lock(lock_path(c)):
         workflow_common.require(not (job / "snapshot").is_symlink(), "unsafe snapshot directory")
         basis = []
         if not request.get("force") and not source.is_symlink() and (source / ".af-workflow").is_file():
@@ -236,8 +241,8 @@ def sync_source(c, job):
     if reuse_workspace:
         workflow_common.require_code(
             marker.is_file() and matches(source, new),
-            "DEPLOY_SOURCE_CHANGED",
-            "远端源码在复用检查后发生变化；本轮未上传源码快照，已停止部署。请重新提交 deploy 创建新轮次。",
+            "SOURCE_CHANGED",
+            f"远端源码在复用检查后发生变化；本轮未上传源码快照。请重新提交 {request.get('command', '任务')} 创建新轮次。",
         )
     else:
         workflow_common.require(not source.is_symlink(), "source directory may not be a symlink")

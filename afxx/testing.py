@@ -1,6 +1,4 @@
 """Run repository-owned tests using the same source and environment contract as deploy."""
-from pathlib import Path
-
 from afxx import build_resources, common, execution, source
 from afxx.environment import runtime
 
@@ -9,10 +7,8 @@ def execute(c, job, request):
     common.require_code(request.get('module') == 'mlir' and request.get('suite') in ('all', 'ut', 'st'),
                         'INVALID_ARGUMENT', 'test requires module=mlir and suite=all|ut|st')
     common.require_code(c['build']['enable_mlir'], 'INVALID_ARGUMENT', 'MLIR tests require build.enable_mlir=true')
-    source_path = Path(c['remote']['source_dir']).resolve()
-    source_lock = runtime.registry(c).parent / ('source-' + common.digest(str(source_path)) + '.lock')
     common.phase(job, 'test_lock_wait')
-    with (common.lock(runtime.venv_lock(c), shared=True), common.lock(source_lock),
+    with (common.lock(runtime.venv_lock(c), shared=True), common.lock(source.lock_path(c)),
           common.lock(runtime.registry(c).with_suffix('.lock'), shared=True)):
         execution.record_environment(c, job)
         env = runtime.environment(c)
