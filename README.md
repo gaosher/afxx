@@ -133,7 +133,7 @@ afxx deploy --workflow-id repair-F001
 afxx deploy status --workflow-id repair-F001
 ```
 
-同步本地源码、构建并安装到远端，默认显示实时日志；Ctrl+C 只停止查看。未变化的源码和已验证安装包可自动复用。`--detach` 后台提交，`--force` 强制重新同步与构建，`--clean` 清理 build 后重建，`--source` 指定另一源码目录。完整选项见[部署参考](docs/afxx-commands.md#deploy)。
+同步本地源码、构建并安装到远端，默认显示实时日志；Ctrl+C 只停止查看。未变化的源码和已验证安装包可自动复用；源码变化时通过 rsync 复用远端已有文件，增量上传到本轮独立快照。`--detach` 后台提交，`--force` 强制重新同步与构建，`--clean` 清理 build 后重建，`--source` 指定另一源码目录。完整选项见[部署参考](docs/afxx-commands.md#deploy)。
 
 ### AFX客户端管理
 

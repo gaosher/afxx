@@ -508,13 +508,15 @@ def submit(c, request, job_id, dry_run):
                         local / "snapshot", workflow_common.read(local / "source.json")
                     )
                 source_reused = (request["command"] == "deploy" and not request.get("force") and prepare_source_reuse(c, local, Path(data["remote"])))
+                if request["command"] == "deploy":
+                    workflow_common.update_record(local / "source.json", reuse_workspace=source_reused)
                 try:
                     workflow_common.run(
                         [
                             "npursync",
                             "-a",
                             "--checksum",
-                            *(["--exclude=/snapshot/"] if source_reused else []),
+                            *(["--exclude=/snapshot/"] if request["command"] == "deploy" else []),
                             str(local) + "/",
                             c["connection"]["environment"] + ":" + data["remote"] + "/",
                         ],
@@ -522,6 +524,19 @@ def submit(c, request, job_id, dry_run):
                         stderr=sys.stderr,
                         timeout=600,
                     )
+                    if request["command"] == "deploy" and not source_reused:
+                        # Stage the receiver code/config first, then populate this run's
+                        # isolated snapshot from a locked remote basis plus delta bytes.
+                        receiver = shlex.join([
+                            "python3", str(Path(data["remote"]) / "afxx/source.py"), data["remote"],
+                        ])
+                        workflow_common.run(
+                            ["npursync", "-a", "--checksum", "--delete",
+                             "--rsync-path=" + receiver,
+                             str(local / "snapshot") + "/",
+                             c["connection"]["environment"] + ":" + data["remote"] + "/snapshot/"],
+                            stdout=sys.stderr, stderr=sys.stderr, timeout=600,
+                        )
                 except (OSError, subprocess.SubprocessError) as error:
                     raise workflow_common.WorkflowError(
                         "TRANSFER_FAILED", "任务上传失败；使用相同 job-id 重试。"

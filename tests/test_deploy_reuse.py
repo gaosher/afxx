@@ -9,19 +9,28 @@ from afxx.environment import runtime
 from test_afxx import job_snapshot
 
 
-def test_matching_remote_snapshot_skips_upload_and_survives_later_changes(cfg, tmp_path, monkeypatch):
+@pytest.mark.parametrize('changed', [False, True])
+def test_reuse_without_snapshot_rechecks_before_build(cfg, tmp_path, monkeypatch, changed):
     remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
     local = job_snapshot(cfg, tmp_path/'local-job')
     manifest = common.read(local/'source.json')
     job = tmp_path/'remote-job'
     request = {'command': 'deploy', 'execution_id': 'new'}
+    monkeypatch.setattr(source.shutil, 'copy2', lambda *a, **k: pytest.fail('must not copy source'))
     assert source.prepare_reuse(cfg, job, manifest, request)
-    common.write(job/'source.json', manifest)
-    # The remote snapshot must not share writable inodes with the workspace.
-    (remote/'build.sh').write_text('subsequent deploy')
-    source.sync_source(cfg, job)
-    assert (remote/'build.sh').read_bytes() == (local/'snapshot/build.sh').read_bytes()
-    assert common.read(job/'result.json')['source_sync']['state'] == 'synced'
+    assert not (job/'snapshot').exists()
+    common.write(job/'source.json', dict(manifest, reuse_workspace=True))
+    monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('must not rsync or build'))
+    if changed:
+        (remote/'build.sh').write_text('subsequent deploy')
+        with pytest.raises(common.WorkflowError) as error:
+            source.sync_source(cfg, job)
+        assert error.value.code == 'DEPLOY_SOURCE_CHANGED'
+        assert (remote/'build.sh').read_text() == 'subsequent deploy'
+    else:
+        source.sync_source(cfg, job)
+        assert common.read(job/'result.json')['source_sync']['state'] == 'reused'
+    assert not (job/'snapshot').exists()
 
 
 @pytest.mark.parametrize('change', ['content', 'mode', 'missing', 'extra', 'link'])
@@ -56,12 +65,20 @@ def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, 
     monkeypatch.setattr(jobs, 'prepare_source_reuse', lambda *a: matching)
     original = common.run
     def run(argv, **kwargs):
-        if argv[0] == 'npursync': calls.append(argv); return
+        if argv[0] == 'npursync':
+            calls.append(argv)
+            if '--exclude=/snapshot/' in argv:
+                assert common.read(Path(argv[-2])/'source.json')['reuse_workspace'] == matching
+            return
         return original(argv, **kwargs)
     monkeypatch.setattr(common, 'run', run)
     jobs.submit(cfg, request('deploy'), 'reuse-test', False)
-    assert len(calls) == 1
-    assert ('--exclude=/snapshot/' in calls[0]) == matching
+    assert len(calls) == (1 if matching else 2)
+    assert '--exclude=/snapshot/' in calls[0]
+    if not matching:
+        assert calls[1][-2].endswith('/snapshot/')
+        assert '--delete' in calls[1]
+        assert any(a.startswith('--rsync-path=') for a in calls[1])
 
 
 @pytest.fixture
@@ -150,7 +167,7 @@ def test_installed_reuse_rejects_mismatches(cfg, installed, monkeypatch, change)
     assert not execution.reuse_installed(cfg, job, manifest, {})
 
 
-def test_remote_adapter_stages_matching_source_without_network(cfg, tmp_path, monkeypatch):
+def test_remote_adapter_checks_matching_source_without_copying(cfg, tmp_path, monkeypatch):
     import shlex
     import subprocess
     import sys
@@ -166,7 +183,7 @@ def test_remote_adapter_stages_matching_source_without_network(cfg, tmp_path, mo
     monkeypatch.setattr(common, 'capture', capture)
     remote = tmp_path/'remote-job'
     assert jobs.prepare_source_reuse(cfg, local, remote)
-    assert source.matches(remote/'snapshot', common.read(local/'source.json'))
+    assert not (remote/'snapshot').exists()
 
 
 def test_reuse_is_visible_in_deploy_status(cfg, installed, monkeypatch):
@@ -206,11 +223,16 @@ def test_force_uploads_even_matching_source(cfg, tmp_path, monkeypatch, force):
     calls = []
     original = common.run
     def run(argv, **kwargs):
-        if argv[0] == 'npursync': calls.append(argv); return
+        if argv[0] == 'npursync':
+            calls.append(argv)
+            if '--exclude=/snapshot/' in argv:
+                assert common.read(Path(argv[-2])/'source.json')['reuse_workspace'] == (not force)
+            return
         return original(argv, **kwargs)
     monkeypatch.setattr(common, 'run', run)
     jobs.submit(cfg, dict(request('deploy'), force=force), 'force-upload', False)
-    assert ('--exclude=/snapshot/' in calls[0]) == (not force)
+    assert '--exclude=/snapshot/' in calls[0]
+    assert len(calls) == (2 if force else 1)
 
 
 def test_force_syncs_matching_workspace(cfg, tmp_path, monkeypatch):
@@ -267,3 +289,38 @@ def test_clean_refuses_build_symlink(cfg, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='symlink'):
         execution.deploy(cfg, job)
     assert (outside / 'keep').exists()
+
+
+def test_deploy_rechecks_reused_source_after_acquiring_lock(cfg, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first-lock'))
+    local = job_snapshot(cfg, tmp_path/'local-lock')
+    manifest = common.read(local/'source.json')
+    job = tmp_path/'remote-lock'
+    assert source.prepare_reuse(cfg, job, manifest, {'command': 'deploy'})
+    common.write(job/'source.json', dict(manifest, reuse_workspace=True))
+    monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
+    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
+    monkeypatch.setattr(execution, 'reuse_installed', lambda *a: pytest.fail('must fail before package reuse'))
+    monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('must not build or sync'))
+    original_lock = common.lock
+    acquired = []
+
+    @contextmanager
+    def lock(path, *args, **kwargs):
+        with original_lock(path, *args, **kwargs):
+            if Path(path).name.startswith('source-'):
+                # Another deployment changed the workspace while this run waited.
+                (remote/'build.sh').write_text('another deployment')
+                acquired.append(path)
+            yield
+
+    monkeypatch.setattr(common, 'lock', lock)
+    with pytest.raises(common.WorkflowError) as error:
+        execution.deploy(cfg, job)
+    assert error.value.code == 'DEPLOY_SOURCE_CHANGED'
+    assert len(acquired) == 1
+    assert (remote/'build.sh').read_text() == 'another deployment'
+    assert not (job/'snapshot').exists()
+    assert not (job/'packages').exists()
