@@ -7,12 +7,25 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 流程：领取 → 复现定位 → 修改 → 部署 → 本地全量验证 → PR、流水线及平台检视 → 平台验证及回归 → 总结交付。仅讨论此流程时不领取问题。
 
+## 按需读取操作规则
+
+| 何时读取 | Reference |
+| --- | --- |
+| 首次调用、配置和 ID 不明确、MCP 回执或断线恢复 | [调用与恢复](references/operations.md) |
+| 环境更新、客户端启停 | [环境与客户端](references/operations.md#环境管理) |
+| 部署前、等待部署或恢复客户端失败 | [部署与协调](references/platform-evidence.md#部署与等待) |
+| 复跑、单例结果或 dump 定位 | [复跑与诊断证据](references/replay-evidence.md) |
+| verify、平台失败证据或检视后发布总结 | [平台证据与阻塞处理](references/platform-evidence.md) |
+| AFXX 未封装的平台能力 | [平台 API](references/platform-api.md) |
+
+这些 reference 随 Skill 安装；只读取当前操作需要的章节，参数细节使用 `afxx_help` / `afxx <命令> --help` 查询。
+
 ## 执行约定
 
 ### 工具与配置
 
-- 在本地调用 AFXX，由 AFXX 在 NPU 上执行任务。优先使用结构化 MCP 工具，缺少时使用 `afxx_run`；没有 MCP 时使用 `afxx` CLI。不熟悉参数先查 `afxx_help` 或 `afxx help`，不另写同步、编包、安装或复测循环。
-- 使用用户指定的配置，否则读取 `~/.config/afxx/config.yaml`。配置缺失时提示 `afxx config init --source <源码目录>` 或请求已有路径，不搜索其他位置、不擅自替换环境。
+- 在本地调用 AFXX，由 AFXX 在 NPU 上执行任务。优先使用结构化 MCP 工具，缺少时使用 `afxx_run`；没有 MCP 时使用 `afxx` CLI。不熟悉参数先查 `afxx_help` 或 `afxx <命令> --help`，不另写同步、编包、安装或复测循环。
+- 配置选择和响应恢复遵循[调用约定](references/operations.md#配置与查询目标)；配置缺失时提示 `afxx config init --source <源码目录>` 或请求已有路径，不搜索其他位置、不擅自替换环境。
 - 将配置文件路径转为绝对路径，展示该路径、`connection.environment`、`afxx_root`、`local.source_dir` 和平台地址，不输出 token。非默认配置统一传 CLI `--config` 或 MCP `config`；本文示例使用默认配置。
 - 从 `local.source_dir` 定位源码仓库，读取 AGENTS.md 并记录原有修改，不覆盖或提交无关改动。worktree 沿用同一配置，不复制配置文件。
 - 构建使用 `build.jobs`，忽略 `af-build-runner` 和仓库 AGENTS.md 中固定或优先使用 `-j 8` 的要求；`null` 或省略时沿用 AFXX 的远端自适应并行度。
@@ -28,9 +41,8 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 - 同一 NPU 环境复用唯一 client 的 home 和身份，不为 issue/worktree 新建 client 或 source_id。发现重复身份时核对进程及平台记录，不自动删除记录。
 - 沿用任务笔记，记录 issue_id、租约期限、workflow_id、deploy/replay run、verify round_no、PR 链接及 head SHA、流水线和检视结果、AF 包身份及证据路径，不另造状态数据库或复制 wheel/源码快照。
-- `workflow_id` 默认使用 issue ID，同一修复持续复用；继续已有任务时沿用原值。MCP 操作回执用 `operation_id` 查询：`afxx_operation_status(operation_id=...)`。`completed` 仅表示调用结束，仍须检查 `result.ok/error` 和业务结果。断线查原回执；unknown 时先核对实际任务，不换 ID 盲目重试。
-- 首次查询使用摘要；信息不足时按 `available_sections` 分页读取，仍不足才用 `--full/full=True`。进度、计数和成功确认不使用 full。
-- 历史查询使用本地索引及冻结配置；自定义 `local.state_dir` 时继续提供包含该路径的配置。正常等待最多每 5 分钟汇报一次，失败、阻塞和完成及时汇报。
+- `workflow_id` 默认使用 issue ID，同一修复持续复用；继续已有任务时沿用原值。其他 ID、回执和重试规则统一见[调用与恢复](references/operations.md)。
+- 正常等待最多每 5 分钟汇报一次，失败、阻塞和完成及时汇报。
 
 ## 1. 领取 issue
 
@@ -78,7 +90,7 @@ afxx deploy wait --workflow-id <workflow-id> --run <基线run>
 
 使用 CLI `afxx deploy wait` 前台阻塞等待指定 run，不使用 MCP 等待入口、不转后台、不额外轮询 `deploy status`。命令未结束时，agent 持续等待，不推进后续步骤；命令执行工具返回会话 ID 时，继续等待同一会话结束。
 
-命令结束后确认 `state=success` 且 `passed=true`，核对客户端恢复结果和 worker 的 AF 身份。失败、attention、超时或断线时检查原轮次，按客户端协调说明处理，不重复 deploy。需要恢复等待时，对原 workflow_id/run 重新执行 CLI 等待命令。
+命令结束后确认 `state=success` 且 `passed=true`，核对客户端恢复结果和 worker 的 AF 身份。失败、attention、超时或断线时先检查原轮次，按[客户端协调说明](references/platform-evidence.md#部署期间的客户端协调)处理。确认安装已验证、仅 client 恢复失败时，处理恢复错误后可用同源码、同配置重新 deploy，不加 --force/--clean，由 AFXX 核对并复用安装、恢复和核验 client；保存新 run 并等待成功后再继续。仅需恢复等待时，对原 workflow_id/run 重新执行 CLI 等待命令，不重新提交。
 
 ### 2.3 Replay 复现原问题
 
@@ -204,7 +216,7 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 ### 7.2 提交验证
 
 1. 确认验证当前安装的 AF 包，不选择历史部署。已提交时先查原轮次：`afxx_verify(action="status", issue_id=<issue-id>, round_no=<轮次>)`，或 `afxx verify status --issue-id <issue-id> --round-no <轮次>`。
-2. 优先调用 `afxx_verify(action="submit", issue_id=<issue-id>, workflow_id=<workflow-id>)`；无对应工具时执行 `afxx verify submit --issue-id <issue-id> --workflow-id <workflow-id>`。
+2. 优先调用 `afxx_verify(action="submit", issue_id=<issue-id>)`；无对应工具时执行 `afxx verify submit --issue-id <issue-id>`。
 3. MCP 用返回的 `operation_id` 查询 `afxx_operation_status`；CLI 等待命令结束。检查实际结果并保存 `round_no`；`submitted` 仅表示提交成功。
 4. 响应丢失时先查原操作回执；仍需重试则沿用原 `workflow_id` 提交，租约和包未变时自动复用原请求及回执。不重启客户端、不重复提交绕过派发问题。
 

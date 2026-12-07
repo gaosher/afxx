@@ -1,21 +1,43 @@
-# 复现证据清单
+# 复跑与诊断证据
 
-本 skill 的基线和候选复现均使用 `afxx replay --dump --no-upload`（MCP: `dump=true, no_upload=true`）。整批任务进入 client 共享复测队列，结果单独保存在远端 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`，不上传平台。平台 verify 不受影响。需要 AFX 0.13.4+，旧版先升级，不回退到独立执行或默认上传。
+本 Skill 的基线和候选复现均使用 `--dump --no-upload`（MCP：`dump=true, no_upload=true`）；旧版 AFX 先升级，不回退到独立执行或默认上传。
 
-## 精确查询与归档
+```bash
+afxx replay --workflow-id repair-F001 --seeds-file /absolute/path/seeds.txt --dump --no-upload
+afxx replay status --workflow-id repair-F001 --run <返回的run>
+afxx replay status --workflow-id repair-F001 --run <返回的run> --full
+```
 
-AFXX workflow_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
+- **调用**：AFX 0.13.4+ 一次接收整批 seed × 后端，最多 1000 个 seed。AFXX 默认指定 af-mlir，可重复指定不同 `--backend`；`--seed` 与本机 `--seeds-file` 互斥。复用 client 的队列和注册执行环境，未运行时 AFX 启动 daemon，仍需初始化配置，结束后不自动关闭。
+- **查询**：status 摘要含 counts、failed_seeds、skipped_seeds 和批次进度。full 中 `result.references` 是任务状态、原因和 ID，`result.attempts` 是已收集的单例结果，另含执行环境。
+- **成功条件**：`state=success` 仅表示收集完整，不代表用例通过。counts 分别保留任务、执行和精度状态；用例失败看原始结果，修复验收遵循所用 Skill。
+- **异常恢复**：超时或查询失败保留回执和已收集结果，远端任务可能仍运行。`submission_state=unknown` 或分组 `submission_unknown` 不代表未入队。status 读取保存的报告，不会重启已退出的收集进程；按[通用恢复规则](operations.md#中断与重试)检查现场。
 
-记录原始 seed、issue_id、平台执行 UUID、workflow_id/run；使用 `replay status --workflow-id ID --run N` 查询原运行。入队或 task completed 不等于精度通过，需核对全部 backend/shape；CPU not_checked 可为正常参考状态。超时保留原回执，先查询，勿盲目重复提交。
+`failed_seeds` 来自 task failed、attempt fail/error/unsupported 或 correctness fail/error；`skipped_seeds` 仅来自 cancelled 且 reason=no_autofuse_coverage。列表去重排序，多后端结果可能交叉。
 
-执行环境以 attempt.contexts.environment 为准，environment.json 只是提交端快照。使用 replay status --full 按需读取完整报告和环境；日志和 dump 使用 evidence list/read 读取，不自动下载共享目录。
+`--no-upload` 使用本轮远端私有数据库，不上传；省略时由 client 配置决定。AFXX 只记录 delegated/disabled，`server_confirmation=not_checked`，不确认平台收到结果。私有结果不能通过平台 case API 查询。
 
-AFXX 首先保存回执，再按同一 AFX request_id 等待。AFXX 等待超时不会取消 AFX 任务；必要时在同一 client home 下使用 `afx replay --request-id <afx_request_id> --wait` 查询原批次，不重新提交 seed。提交响应丢失时先核查 replay-submit.log，不盲目重试。
+执行环境以 attempt.contexts.environment 为准，environment.json 仅为提交端快照。AFXX 先保存 AFX 回执，再用同一 afx_request_id 等待并按 attempt ID 读取结果。必要时在同一 client home 下通过 `afx replay --request-id <afx_request_id> --wait` 查询原批次，不重新提交 seed；提交响应丢失先检查 replay-submit.log。
 
-## Dump
+## Dump 与分页
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。优先使用 AFX 回执的 debug_directories 和批次 manifest.json，按 seed/task/attempt/backend 关联证据，共享 inputs 关联同一 case 的任务。旧版新增或变化的 worker 目录仍仅作候选，须有诊断明确路径才能关联；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+| 来源 | 入口 | 分页单位与检查 |
+| --- | --- | --- |
+| 远端复跑文件清单 | `evidence list --workflow-id ID --run N` | offset 为文件游标，每页最多 32 项；固定 run，按 next_offset 继续 |
+| 远端诊断文本 | `evidence read --workflow-id ID --run N --path <返回路径>` | offset/limit 为字节，最多 65536；续读带首次 sha256，防止拼接变化的文件 |
 
-新版 dump 根目录为 `<client-home>/debug/<replay-id>-YYYYMMDD-HHmmss/`（北京时间），其中 `<seed>/inputs/<case-id>/` 保存共享输入，`<seed>/<backend>/attempt-<attempt-id>/` 保存后端产物。AFX replay-id 与 AFXX workflow_id/run 不同；整批 seed/后端共用一个 dump 批次，以回执和 manifest 为准。manifest 缺失或损坏时报告证据缺口，不猜测最新目录。
+`--dump` 仅开启采集，不支持单独重定向目录。产物以 AFX 回执的 debug_directories 和 manifest 为准。list 不返回内容摘录，优先在任务终态分页，避免新增文件改变排序。
 
-省略 --run 选择最新一次，返回值包含 workflow_id 和解析后的 run。翻页或续读固定该 run，并使用 next_offset；文件续读可传上次 sha256 检查内容未改变。evidence 命令不接受 --job-id，不创建复跑、不下载整库。
+文件归属依据 manifest 或诊断明确引用的路径；共享输入优先使用 seed_short，旧 manifest 回退 seed，关联保留原始 seed 身份。unassociated 不按文件名推断，空 shape_indices 不表示精确关联某个 shape。缺少 IR、kernel 或日志需报告证据缺口。
+
+远端 read 只读取证据范围内的文本，拒绝符号链接、配置和二进制；清单列出数据库不代表能作为文本读取。不绕过接口拼 SSH 读取命令，不搬迁整个共享 dump 目录。
+
+dump 位于 `<client-home>/debug/<批次目录>/`，批次名由 AFX 分配，不等于 workflow_id/run。共享输入位于 `<seed_short>/inputs/<case-id>/`，后端产物位于 `<seed_short>/<backend>/attempt-<attempt-id>/`；旧 manifest 可能使用原始 seed 目录，以回执和 manifest 为准。旧 worker 候选目录只有诊断明确引用路径时才关联。
+
+```bash
+afxx evidence list --workflow-id repair-F001 --run 1
+afxx evidence read --workflow-id repair-F001 --run 1 --path <返回路径> --offset 0 --limit 8192
+afxx evidence read --workflow-id repair-F001 --run 1 --path <同一路径> --offset <next_offset> --limit 8192 --sha256 <首次sha256>
+```
+
+平台执行 UUID 的证据与字符分页见[平台参考](platform-evidence.md#获取证据)，不能与本节字节偏移混用。
