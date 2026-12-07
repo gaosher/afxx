@@ -68,6 +68,9 @@ def test_mcp_stdio(tmp_path):
             assert grouped.isError
             assert grouped.structuredContent["command"] == "issue claim"
             assert grouped.structuredContent["error"]["code"] == "CONFIG_INVALID"
+            assert "structuredContent" in grouped.content[0].text
+            assert "CONFIG_INVALID" in grouped.content[0].text
+            assert len(grouped.content[0].text) < 600
             result = await session.call_tool(
                 "afxx_run",
                 {

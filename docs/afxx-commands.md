@@ -348,6 +348,8 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 业务工具均支持可选的 config。其余操作可用 `afxx_run(command, arguments, config, workflow_id, operation_id, request_key)`；arguments 是 CLI 参数数组，不经 shell。`afxx_help` 提供 CLI 帮助。
 
+业务工具的 `content.text` 仅返回调用结果、顶层 state 和错误摘要（错误消息最多 240 字符，截断时注明）；完整 JSON 只保存在 `structuredContent`，包括 `--full` 的查询结果，不再重复输出两份。调用成功不代表任务完成或用例通过，agent 应读取结构化状态、计数和查询标识。`afxx_help` 仍返回帮助文本。仅消费文本结果的 MCP 客户端应改用 CLI 获取完整 JSON。
+
 ### 配置冲突
 
 工具 config 和 arguments 中的 `--config PATH` / `--config=PATH` 同时出现时，展开为绝对路径后必须一致；不同则返回 CONFIG_CONFLICT，不执行 CLI。同一路径会去重。显式配置覆盖 MCP 服务 `--config`，服务配置仅作为默认值；都未设置时使用 `~/.config/afxx/config.yaml`。`config init` 仅通过 CLI 执行，不在 `afxx_run` 允许命令中；`afxx_help(command="config init")` 仍可查看帮助。

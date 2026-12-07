@@ -107,8 +107,19 @@ def envelope(command, code, message):
 
 
 def tool_result(payload, code=0):
-    return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
-                          structuredContent=payload, isError=code != 0 or not payload["ok"])
+    failed = code != 0 or not payload["ok"]
+    summary = f"{str(payload.get('command') or 'AFXX')[:80]}：调用{'失败' if failed else '成功'}。"
+    data = payload.get("data")
+    if isinstance(data, dict) and isinstance(data.get("state"), str):
+        summary += f" state={data['state'][:64]}。"
+    error = payload.get("error")
+    if failed and isinstance(error, dict):
+        summary += f" {str(error.get('code') or 'ERROR')[:64]}："
+        message = str(error.get("message") or "")
+        summary += message[:240] + ("…（错误摘要已截断）" if len(message) > 240 else "")
+    summary += " 完整结果见 structuredContent；调用成功不代表任务完成或用例通过。"
+    return CallToolResult(content=[TextContent(type="text", text=summary)],
+                          structuredContent=payload, isError=failed)
 
 
 def prepare(command, arguments, config, default_config):

@@ -744,3 +744,39 @@ def test_generic_deploy_wait_separates_group_and_receipt(monkeypatch):
     assert seen[0][3] == 'wait-repair-1'
     assert seen[0][1][-2:] == ['--workflow-id', 'repair']
     assert '--operation-id' not in seen[0][1]
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_mcp_large_result_only_in_structured_content(monkeypatch, full):
+    detail = "unique-diagnostic-body" * 10000
+    payload = {"schema_version": 1, "ok": True, "command": "case execution",
+               "data": {"exec_uuid": "exec-0001", "diagnostics": detail}, "error": None}
+    async def invoke(args):
+        assert ("--full" in args) == full
+        return 0, json.dumps(payload)
+    monkeypatch.setattr(m, "invoke", invoke)
+    result = call(m.create_server(), "afxx_case_execution", {"exec_uuid": "exec-0001", "full": full})
+    assert result.structuredContent == payload and not result.isError
+    text = result.content[0].text
+    assert len(text) < 600 and "unique-diagnostic-body" not in text
+    assert "structuredContent" in text
+
+
+@pytest.mark.parametrize("ok,code", [(False, 0), (True, 2)])
+def test_mcp_error_summary_preserves_full_diagnostic(ok, code):
+    payload = {"ok": ok, "command": "deploy", "data": None,
+               "error": {"code": "BUILD_FAILED", "message": "compile error " * 1000}}
+    result = m.tool_result(payload, code)
+    assert result.isError and result.structuredContent == payload
+    text = result.content[0].text
+    assert "BUILD_FAILED" in text and "截断" in text and len(text) < 600
+    assert payload["error"]["message"] not in text
+
+
+@pytest.mark.parametrize("state", ["running", "completed", "failed"])
+def test_mcp_call_success_does_not_claim_task_success(state):
+    payload = {"ok": True, "command": "status", "data": {"state": state}, "error": None}
+    result = m.tool_result(payload)
+    assert not result.isError
+    assert f"state={state}" in result.content[0].text
+    assert "调用成功不代表任务完成或用例通过" in result.content[0].text
