@@ -28,7 +28,7 @@ def validate_options(c, request):
 
 def command(interpreter, seeds, *, dump=False, backends=None, database=None, no_upload=False):
     argv = [interpreter, '-m', 'afx', 'replay', *seeds]
-    for backend in backends or ['cpu', 'af-mlir']:
+    for backend in backends or ['af-mlir']:
         argv += ['--backend', backend]
     if database is not None:
         argv += ['--database', str(database)]
@@ -125,7 +125,7 @@ def execute(job):
     os.environ['AUTOFUSEX_HOME'] = str(home)
     normalized = replay.normalized_seeds(common.capture(replay.seed_command(sys.executable, request['seeds'])))
     seeds = dict(normalized)  # Preserve the validated canonical seed order.
-    backends = request.get('backends') or ['cpu', 'af-mlir']
+    backends = request.get('backends') or ['af-mlir']
     targets = [(seed, backend) for seed in seeds for backend in backends]
     previous = common.read(job / 'result.json') if (job / 'result.json').exists() else {}
     receipt = previous.get('afx_receipt')

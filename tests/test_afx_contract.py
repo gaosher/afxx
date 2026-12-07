@@ -237,7 +237,7 @@ def test_batch_replay_command_contract(afx, tmp_path, backends):
                    database=tmp_path/'results.sqlite', no_upload=True)
     args = parser().parse_args(argv[3:])
     assert args.seeds == ["seed1", "seed2"]
-    assert args.backends == (backends or ['cpu','af-mlir'])
+    assert args.backends == (backends or ['af-mlir'])
     assert args.no_upload and args.dump and not args.wait
     assert args.database == str(tmp_path/'results.sqlite')
     waiting = parser().parse_args(['replay','--request-id','request','--wait','--timeout','60'])

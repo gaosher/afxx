@@ -19,7 +19,7 @@ def batch(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(managed_client, 'selected_client', lambda: None)
     cfg['replay']['dump'] = True
     common.write(job / 'config.yaml', cfg)
-    common.write(job / 'request.json', {'seeds': ['123', '456']})
+    common.write(job / 'request.json', {'seeds': ['123', '456'], 'backends': ['cpu', 'af-mlir']})
     monkeypatch.setattr(common, 'capture', lambda *a: '[["123",1],["456",1]]')
     receipt = dict(request_id='batch-id', queue=str(tmp_path/'retest/shared/tasks.sqlite'),
         database=str(tmp_path/'retest/shared/results.sqlite'), no_upload=False,
@@ -35,6 +35,20 @@ def batch(cfg, tmp_path, monkeypatch):
         return dict(receipt)
     monkeypatch.setattr(m, 'call', call)
     return job, receipt, attempts, calls
+
+
+def test_default_batch_only_submits_and_collects_af_mlir(batch):
+    job, receipt, attempts, calls = batch
+    common.write(job / 'request.json', {'seeds': ['123', '456']})
+    for key in ('task_ids', 'attempt_ids', 'states', 'reasons'):
+        receipt[key] = receipt[key][1::2]
+    m.execute(job)
+    assert calls[0][6:] == ['--backend', 'af-mlir', '--dump']
+    report = common.read(job / 'result.json')
+    assert report['batch']['complete']
+    assert report['batch']['total'] == 2
+    assert len(report['attempts']) == 2
+    assert {row['backend'] for row in report['attempts']} == {'af-mlir'}
 
 
 def test_one_batch_and_resume(batch):
@@ -54,7 +68,7 @@ def test_one_batch_and_resume(batch):
 
 def test_private_database_uses_same_queue(batch):
     job, receipt, attempts, calls = batch
-    common.write(job/'request.json', {'seeds':['123','456'], 'no_upload':True})
+    common.write(job/'request.json', {'seeds':['123','456'], 'backends':['cpu','af-mlir'], 'no_upload':True})
     receipt.update(database=str(job/'results.sqlite'), no_upload=True)
     m.execute(job)
     assert '--no-upload' in calls[0] and '--standalone' not in calls[0]
@@ -183,6 +197,6 @@ def test_job_database_does_not_expose_bundle_as_evidence(batch):
 
 def test_private_policy_rejection(batch):
     job, receipt, _, _=batch
-    common.write(job/'request.json',{'seeds':['123','456'],'no_upload':True})
+    common.write(job/'request.json',{'seeds':['123','456'],'backends':['cpu','af-mlir'],'no_upload':True})
     with pytest.raises(common.WorkflowError,match='did not honor no_upload'):m.execute(job)
     assert common.read(job/'result.json')['afx_request_id']=='batch-id'
