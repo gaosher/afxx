@@ -419,10 +419,12 @@ def create_server(default_config=None):
                           operation_id: OperationId | None = None,
                           timeout: Annotated[float, Field(gt=0)] | None = None,
                           full: bool | None = None,
+                          failed_only: bool | None = None,
                           config: str | None = None) -> CallToolResult:
         """Submit, inspect or wait for platform verification and its associated regression.
         submit requires repair workflow_id; uses the currently installed NPU package, returns an operation receipt.
         status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
+        failed_only filters task lists to result=fail, preserving whole-round states/counts; source and execution_missing mark provenance and missing UUIDs.
         wait requires round_no and operation_id (local operation key); polls every 120s without renewing leases.
         It returns on failure/invalid/cancelled, attention or completion; skip alone continues. Optional timeout.
         submit/wait receipts are queried with afxx_operation_status.
@@ -431,9 +433,9 @@ def create_server(default_config=None):
         Parameters belonging to other actions are rejected.
         """
         command = "verify " + action
-        values = dict(round_no=round_no, workflow_id=workflow_id, operation_id=operation_id, timeout=timeout, full=full)
+        values = dict(round_no=round_no, workflow_id=workflow_id, operation_id=operation_id, timeout=timeout, full=full, failed_only=failed_only)
         supplied = {k for k, v in values.items() if v is not None}
-        allowed = {"submit": {"workflow_id"}, "status": {"round_no", "full"},
+        allowed = {"submit": {"workflow_id"}, "status": {"round_no", "full", "failed_only"},
                    "wait": {"round_no", "operation_id", "timeout"}}[action]
         required = {"workflow_id"} if action == "submit" else {"round_no", "operation_id"} if action == "wait" else {"round_no"}
         if supplied - allowed or required - supplied:
@@ -442,8 +444,8 @@ def create_server(default_config=None):
         args = ["--issue-id", issue_id]
         for key, value in values.items():
             if value is None or key in ("workflow_id", "operation_id"): continue
-            if key == "full":
-                if value: args += ["--full"]
+            if key in ("full", "failed_only"):
+                if value: args += ["--" + key.replace("_", "-")]
             else: args += ["--" + key.replace("_", "-"), str(value)]
         return await dispatch(command, args, config, workflow_id=workflow_id, operation_id=operation_id)
 

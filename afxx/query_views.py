@@ -164,9 +164,24 @@ def task_summary(tasks):
     }
 
 
-def issue_status(value, full=False):
+def failed_tasks(value):
+    """Filter only task rows; preserve round states, counts and source grouping."""
+    out = dict(value)
+    for source in ("verification", "regression"):
+        rnd = value.get(source)
+        if rnd is None or "tasks" not in rnd:
+            continue
+        out[source] = dict(rnd, tasks=[
+            dict(task, source=source, exec_uuid=task.get("exec_uuid"),
+                 execution_missing=not bool(task.get("exec_uuid")))
+            for task in rnd["tasks"] if task.get("result") == "fail"
+        ])
+    return out
+
+
+def issue_status(value, full=False, *, failed_only=False):
     if full:
-        return value
+        return failed_tasks(value) if failed_only else value
     out = dict(value)
     for name in ("verification", "regression"):
         rnd = value.get(name)
@@ -186,7 +201,7 @@ def issue_status(value, full=False):
             for task in tasks
         ]
         out[name]["tasks_compacted"] = True
-    return out
+    return failed_tasks(out) if failed_only else out
 
 
 def operation_result(value):

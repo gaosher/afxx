@@ -760,3 +760,10 @@ deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 
 
 
 `client shutdown` 保留 client home、身份、历史和配置，不自动重新启动；无存活客户端时返回 stopped。MCP 对应 `afxx_client(action="shutdown", operation_id="shutdown-001")`，与其他生命周期操作一样返回调用回执，通过 `afxx_operation_status` 等待结果。超时不强杀，更新仍检测到其他 venv 占用时按错误中的进程信息处理。
+
+
+### 验证失败任务筛选
+
+`afxx verify status --issue-id F001 --round-no 1 --failed-only` 仅返回验证及关联回归中 `result=fail` 的任务；MCP 对应 `afxx_verify(action="status", issue_id="F001", round_no=1, failed_only=true)`。省略此参数时行为不变，仅 status 支持它。
+
+筛选只影响 `verification.tasks` 和 `regression.tasks`，整轮状态、task_count、task_counts、task_joint_counts 及 non_pass_seeds 不变。任务保留 case_key、backend、task_id、exec_uuid 等定位字段，并增加 `source=verification|regression`、`execution_missing`。exec_uuid 缺失或为空的失败任务仍返回；不得使用同 seed 的最新历史替代。无失败时 tasks 为空；没有关联回归时 regression 仍为 null。可组合 `--full` 获取筛选后的完整任务字段。

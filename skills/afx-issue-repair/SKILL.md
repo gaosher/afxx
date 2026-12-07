@@ -214,7 +214,7 @@ afxx verify wait --issue-id <issue-id> --round-no <verify-round-no>
 
 ### 6.4 读取失败证据
 
-直接使用本轮失败任务的非空 `exec_uuid` 查询 execution。只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <round_no>`，从 `verification.tasks` 或 `regression.tasks` 筛选 `result=fail` 且 exec_uuid 非空的任务；不按 seed/history 猜本轮 UUID。
+直接使用本轮失败任务的非空 `exec_uuid` 查询 execution。只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <round_no> --failed-only`，直接读取 `verification.tasks` 或 `regression.tasks` 中的失败任务。对非空 exec_uuid 查询 execution；`execution_missing=true` 的失败任务也必须记录，不能丢弃；不按 seed/history 猜本轮 UUID。
 
 历史环境对比使用 `case history` 各记录自身的 env。失败取证、客户端身份和环境阻塞按[平台定位参考](references/platform-evidence.md)处理。
 

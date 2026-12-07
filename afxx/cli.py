@@ -239,6 +239,7 @@ def parse_arguments():
         if name in ("verify-status", "case-execution", "case-history", "issue-detail", "retest-list"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "verify-status":
+            cmd.add_argument("--failed-only", action="store_true", help="仅返回验证及关联回归中 result=fail 的任务；保留整轮状态和统计")
             cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；默认返回精简任务，追加 --full 展开完整字段")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
@@ -523,7 +524,7 @@ def main():
         if args.command == "issue-preview":
             return platform.preview(c, args.issue_id, full=args.full)
         if args.command == "verify-status":
-            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full)
+            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, failed_only=args.failed_only)
         workflow_jobs.local_preflight("status")
         if args.workflow_id:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
