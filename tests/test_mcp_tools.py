@@ -390,7 +390,8 @@ def test_consolidated_tool_inventory():
     assert 'afxx_case' in names
     assert not names.intersection({'afxx_case_spec','afxx_case_history','afxx_retest_list','afxx_issue_tasks'})
     assert 'afxx_deploy_wait' in names
-    assert len(names)==14
+    assert 'afxx_test' in names
+    assert len(names)==15
 
 
 def test_verify_check_mcp_is_direct_readonly(monkeypatch):

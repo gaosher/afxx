@@ -23,6 +23,9 @@ Command = Literal[
     "env init",
     "env update",
     "env check",
+    "test",
+    "test list",
+    "test status",
     "deploy",
     "deploy list",
     "deploy status",
@@ -93,7 +96,7 @@ async def invoke(arguments):
     return process.returncode, stdout.decode("utf-8", errors="replace")
 
 
-LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy",
+LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy", "test",
                  "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
@@ -147,7 +150,7 @@ def prepare(command, arguments, config, default_config):
     if len(set(paths)) > 1:
         raise ValueError("conflicting explicit config paths")
     path = paths[0] if paths else str(Path(default_config or default_config_path()).expanduser().resolve())
-    if command in ("env init", "env update", "deploy") and "--detach" not in clean:
+    if command in ("env init", "env update", "deploy", "test") and "--detach" not in clean:
         clean.append("--detach")
     return ["--config", path, *clean], path
 
@@ -178,12 +181,12 @@ def create_server(default_config=None):
         environment_command = command in ("env init", "env update", "env check")
         current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
-        grouped = command in {"deploy", "deploy list", "deploy status", "deploy wait",
+        grouped = command in {"test", "test list", "test status", "deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status", "status",
                               "evidence list", "evidence read"}
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
-        if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command == "deploy" or current_verify):
+        if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command in ("deploy", "test") or current_verify):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "operation_id is only supplied for client lifecycle, legacy verify submit and wait operations; other receipts are allocated automatically"))
         if any(a.split("=", 1)[0] in {"--request-id", "--operation-id"} for a in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "use --workflow-id for workflows; operation_id is an MCP parameter"))
@@ -196,9 +199,9 @@ def create_server(default_config=None):
                 return tool_result(envelope(command, "REQUEST_CONFLICT", "tool and CLI workflow_id differ"))
             if workflow_id is not None and not keys:
                 arguments += ["--workflow-id", workflow_id]
-        if command == "deploy" and workflow_id is None:
+        if command in ("deploy", "test") and workflow_id is None:
             return tool_result(envelope(command, "INVALID_ARGUMENT", "submission requires workflow_id"))
-        if command in LONG_COMMANDS and not environment_command and command != "deploy" and not current_verify and operation_id is None:
+        if command in LONG_COMMANDS and not environment_command and command not in ("deploy", "test") and not current_verify and operation_id is None:
             return tool_result(envelope(command, "INVALID_ARGUMENT", "long MCP commands require operation_id for recovery"))
         try:
             args, path = prepare(command, arguments, config, default_config)
@@ -206,9 +209,9 @@ def create_server(default_config=None):
             return tool_result(envelope(command, "CONFIG_CONFLICT", str(error)))
         if command in LONG_COMMANDS:
             try:
-                receipt_id = uuid.uuid4().hex if command == "deploy" or current_verify else operation_id
+                receipt_id = uuid.uuid4().hex if command in ("deploy", "test") or current_verify else operation_id
                 payload = mcp_operations.submit(command, [*command.split(), *args], path, receipt_id)
-                if command == "deploy" and payload.get("ok"):
+                if command in ("deploy", "test") and payload.get("ok"):
                     payload["data"]["workflow_id"] = workflow_id
             except (OSError, ValueError) as error:
                 return tool_result(envelope(command,"OPERATION_STORAGE_ERROR",str(error)))
@@ -236,9 +239,9 @@ def create_server(default_config=None):
         config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never workflow_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
-        Long commands: env init/update, deploy, client start/stop/shutdown/restart, verify submit.
+        Long commands: env init/update, deploy, test, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy requires workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
+        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
         return await dispatch(command, arguments, config, workflow_id, request_key, operation_id)
@@ -259,6 +262,31 @@ def create_server(default_config=None):
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
         return await dispatch(kind + " " + action, args, config)
+
+    @server.tool()
+    async def afxx_test(workflow_id: WorkflowId, action: Literal["submit", "list", "status"] = "submit",
+                        source: str | None = None, module: Literal["mlir"] | None = None,
+                        suite: Literal["all", "ut", "st"] | None = None, dry_run: bool = False,
+                        run: int | None = None, full: bool = False, config: str | None = None) -> CallToolResult:
+        """Run run_autofuse_test.sh in the configured NPU environment, without installation or result upload.
+        submit snapshots source and returns an operation_id; query operation_status for workflow_id/run,
+        then action=status for the test outcome. Configured toolchain and adaptive/configured jobs are reused.
+        module defaults to mlir; suite defaults to all (UT, lit, ST, E2E). ut selects UT/lit; st selects ST/E2E.
+        source overrides local.source_dir only for this run. Each submission allocates a new test run.
+        Script success is not an individual-test pass/skip count; inspect logs for detailed coverage.
+        """
+        if action != "submit":
+            if source is not None or module is not None or suite is not None or dry_run:
+                return tool_result(envelope("test", "INVALID_ARGUMENT", "source/module/suite/dry_run require submit"))
+            return await group_query("test", action, workflow_id, run, full, config)
+        if run is not None or full:
+            return tool_result(envelope("test", "INVALID_ARGUMENT", "run/full require status"))
+        args = []
+        if source is not None: args += ["--source", source]
+        if module is not None: args += ["--module", module]
+        if suite is not None: args += ["--suite", suite]
+        if dry_run: args += ["--dry-run"]
+        return await dispatch("test", args, config, workflow_id)
 
     @server.tool()
     async def afxx_deploy(workflow_id: WorkflowId, source: str | None = None,

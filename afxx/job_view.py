@@ -77,6 +77,9 @@ def status_view(data, full=False, attempt_id=None, fields=None):
         for key in ("rollback", "environment_drift", "package_plan"):
             if key in report:
                 out["update"][key] = report[key]
+    if data.get("task_type") == "test":
+        out["test"] = {key: report[key] for key in
+                       ("passed", "module", "suite", "source", "build_resources", "error", "error_code") if key in report}
     if "client_coordination" in report:
         coordination = report["client_coordination"]
         out["client_coordination"] = {k: coordination[k] for k in

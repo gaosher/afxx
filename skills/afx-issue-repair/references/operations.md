@@ -14,7 +14,7 @@
 
 | 标识 | 用途 |
 | --- | --- |
-| `workflow_id` + 类型 + `run` | deploy/replay 分组与轮次；同组两类 run 独立递增 |
+| `workflow_id` + 类型 + `run` | deploy/replay/test 分组与轮次；同组各类 run 独立递增 |
 | `job_id` | 底层远端任务；env init/update 自动生成 ENV ID，用返回值查询 |
 | `operation_id` | MCP 本机长操作回执，用于 operation_status |
 | `request_key` | 平台写请求去重键，如 issue claim/release/submit-summary |
@@ -53,6 +53,7 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 | `afxx_help` / `afxx_run` | 命令帮助与通用 AFXX 调用 |
 | `afxx_deploy` | submit 返回操作回执；list/status 直接查询 workflow_id/run |
 | `afxx_deploy_wait` | 传 workflow_id/run 和 operation_id，后台等待部署 |
+| `afxx_test` | submit 返回 operation_id；取得 workflow_id/run 后以 list/status 查询仓库测试，不安装、不上传结果 |
 | `afxx_replay` | submit 直接返回 workflow_id/run；list/status 直接查询，不走 operation_status |
 | `afxx_job_status` | 按 job_id 查询环境任务或底层执行记录 |
 | `afxx_client` | 状态直接返回；变更操作使用 operation_id 并跟踪回执 |

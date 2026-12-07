@@ -64,11 +64,11 @@ def worker(job):
     try:
         c = workflow_config.validate_config(workflow_common.read(job / "config.yaml"))
         request = workflow_common.read(job / "request.json")
-        if request.get("command") in ("init", "deploy"):
+        if request.get("command") in ("init", "deploy", "test"):
             workflow_common.task_timing(job, start=True, task=request["command"])
             timed_job = True
         workflow_common.require_code(
-            request.get("command") in ("deploy", "init", "update", "replay", "check"),
+            request.get("command") in ("deploy", "test", "init", "update", "replay", "check"),
             "INVALID_ARGUMENT", "unsupported worker command",
         )
         source = Path(c["remote"]["source_dir"]).resolve()
@@ -94,6 +94,9 @@ def worker(job):
         workflow_common.phase(job, "starting")
         if request["command"] == "deploy":
             workflow_execution.deploy(c, job)
+        elif request["command"] == "test":
+            from afxx.testing import execute
+            execute(c, job, request)
         elif request["command"] in ("init", "update"):
             workflow_common.phase(job, request["command"])
             from afxx.environment import bootstrap
@@ -143,6 +146,7 @@ def worker(job):
                             "init": "result.json",
                             "update": "result.json",
                             "deploy": "result.json",
+                            "test": "result.json",
                             "replay": "result.json",
                             "check": "environment.json",
                         }[request["command"]]
@@ -188,7 +192,7 @@ def local_preflight(command, dry_run=False):
         "status 不支持 --dry-run；查询状态需要连接远端。",
     )
     checks = {}
-    if command == "deploy":
+    if command in ("deploy", "test"):
         checks["git"] = (["--version"], "请安装 Git 并加入 PATH。")
     if not dry_run:
         checks.update(
@@ -479,7 +483,7 @@ def submit(c, request, job_id, dry_run):
                     local / "request.json",
                     dict(request, execution_id=job_id, submission={"request_key": identity}),
                 )
-                if request["command"] == "deploy":
+                if request["command"] in ("deploy", "test"):
                     workflow_common.write(
                         local / "source.json",
                         workflow_source.snapshot(c, local / "snapshot"),
@@ -498,7 +502,7 @@ def submit(c, request, job_id, dry_run):
                     "REMOTE_TASK_LOST",
                     "已确认启动的远端任务记录丢失；禁止重新启动，请检查远端目录。",
                 )
-                if request["command"] == "deploy":
+                if request["command"] in ("deploy", "test"):
                     workflow_common.require_code(
                         (local / "snapshot").is_dir(),
                         "SNAPSHOT_UNAVAILABLE",
@@ -507,8 +511,8 @@ def submit(c, request, job_id, dry_run):
                     workflow_source.verify(
                         local / "snapshot", workflow_common.read(local / "source.json")
                     )
-                source_reused = (request["command"] == "deploy" and not request.get("force") and prepare_source_reuse(c, local, Path(data["remote"])))
-                if request["command"] == "deploy":
+                source_reused = (request["command"] in ("deploy", "test") and not request.get("force") and prepare_source_reuse(c, local, Path(data["remote"])))
+                if request["command"] in ("deploy", "test"):
                     workflow_common.update_record(local / "source.json", reuse_workspace=source_reused)
                 try:
                     workflow_common.run(
@@ -516,7 +520,7 @@ def submit(c, request, job_id, dry_run):
                             "npursync",
                             "-a",
                             "--checksum",
-                            *(["--exclude=/snapshot/"] if request["command"] == "deploy" else []),
+                            *(["--exclude=/snapshot/"] if request["command"] in ("deploy", "test") else []),
                             str(local) + "/",
                             c["connection"]["environment"] + ":" + data["remote"] + "/",
                         ],
@@ -524,7 +528,7 @@ def submit(c, request, job_id, dry_run):
                         stderr=sys.stderr,
                         timeout=600,
                     )
-                    if request["command"] == "deploy" and not source_reused:
+                    if request["command"] in ("deploy", "test") and not source_reused:
                         # Stage the receiver code/config first, then populate this run's
                         # isolated snapshot from a locked remote basis plus delta bytes.
                         receiver = shlex.join([

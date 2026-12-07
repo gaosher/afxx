@@ -17,7 +17,7 @@ import uuid
 
 # Safe single directory component; exclude shared state namespaces.
 ISSUE_ID_PATTERN = r"^[A-Z]{1,8}[0-9]{1,9}$"
-JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!(?:requests|issues|verification|deploy-groups|replay-groups|mcp-operations)$)[A-Za-z0-9_.-]{1,128}$"
+JOB_ID_PATTERN = r"^(?!\.{1,2}$)(?!(?:requests|issues|verification|deploy-groups|replay-groups|test-groups|mcp-operations)$)[A-Za-z0-9_.-]{1,128}$"
 
 
 def timestamp_id():
@@ -36,7 +36,7 @@ def grouped_path(request, execution):
     kind = request.get("command")
     if kind == "update" and execution.startswith("ENV-UPDATE-"):
         return "ENV-UPDATE/" + validate_job_id(execution.removeprefix("ENV-UPDATE-"))
-    if kind not in ("deploy", "replay") or "run" not in request:
+    if kind not in ("deploy", "replay", "test") or "run" not in request:
         return validate_job_id(execution)
     group = validate_job_id(request.get("workflow_id", request.get("request_id")))
     run = request["run"]

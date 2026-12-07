@@ -9,13 +9,14 @@ from afxx.environment import runtime
 from test_afxx import job_snapshot
 
 
+@pytest.mark.parametrize('command', ['deploy', 'test'])
 @pytest.mark.parametrize('changed', [False, True])
-def test_reuse_without_snapshot_rechecks_before_build(cfg, tmp_path, monkeypatch, changed):
+def test_reuse_without_snapshot_rechecks_before_build(cfg, tmp_path, monkeypatch, changed, command):
     remote, _ = source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
     local = job_snapshot(cfg, tmp_path/'local-job')
     manifest = common.read(local/'source.json')
     job = tmp_path/'remote-job'
-    request = {'command': 'deploy', 'execution_id': 'new'}
+    request = {'command': command, 'execution_id': 'new'}
     monkeypatch.setattr(source.shutil, 'copy2', lambda *a, **k: pytest.fail('must not copy source'))
     assert source.prepare_reuse(cfg, job, manifest, request)
     assert not (job/'snapshot').exists()
@@ -57,8 +58,9 @@ def test_identical_source_skips_rsync_but_ignores_build_products(cfg, tmp_path, 
     assert (remote/'build/object').read_text() == 'cached'
 
 
+@pytest.mark.parametrize('command', ['deploy', 'test'])
 @pytest.mark.parametrize('matching', [True, False])
-def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, monkeypatch, matching):
+def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, monkeypatch, matching, command):
     from test_agent_interface import request
     monkeypatch.setattr(jobs, 'query_job', lambda c, job, action: {'state': 'not_found' if action == 'prepare' else 'queued'})
     calls = []
@@ -72,7 +74,7 @@ def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, 
             return
         return original(argv, **kwargs)
     monkeypatch.setattr(common, 'run', run)
-    jobs.submit(cfg, request('deploy'), 'reuse-test', False)
+    jobs.submit(cfg, request(command), 'reuse-test', False)
     assert len(calls) == (1 if matching else 2)
     assert '--exclude=/snapshot/' in calls[0]
     if not matching:

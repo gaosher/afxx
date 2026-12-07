@@ -21,6 +21,8 @@ FILES = (
     "afxx/source.py",
     "afxx/environment/runtime.py",
     "afxx/execution.py",
+    "afxx/testing.py",
+    "afxx/test_runs.py",
     "afxx/deploy_client.py",
     "afxx/jobs.py",
     "afxx/replay_runs.py",

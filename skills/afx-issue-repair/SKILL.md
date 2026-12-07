@@ -128,7 +128,10 @@ afxx evidence read --workflow-id <workflow-id> --run <run> \
 ## 3. 实施修改
 
 - 根据证据形成根因假设，在 graph-autofusion 或其 worktree 中完成最小完整修复及必要测试。记录“新证据 → 修改原因 → 预期改变”，不按 seed 硬编码、不修改验收标准。
-- 按仓库规范验证缺陷。UT/ST 必须复用 AFXX 配置的完整构建环境，尤其不能遗漏 `LLD_BIN`（`build.lld_bin`），并行度使用 `build.jobs`。
+- 按仓库规范验证缺陷。MLIR 测试从本机发起、在配置的远端 NPU 环境执行，使用 `afxx test --source "$WORKTREE" --workflow-id <workflow-id> --module mlir`，不再手工拼接 SSH/CMake 环境。默认调用仓库 `scripts/test/run_autofuse_test.sh -m mlir -j <解析后的jobs>`，包括 UT、lit、ST、E2E；按验证范围可指定 `--suite ut`（UT/lit）或 `--suite st`（ST/E2E）。
+- test 复用部署的环境注入机制，使用当前配置的 GCC、LLVM、`LLD_BIN`、CANN、venv 和 `build.jobs`；jobs 为 null 时在远端自动计算。源码从 `--source`（默认 local.source_dir）冻结并同步，结果记录实际源码快照；不隐式选择历史部署、不安装 AF、不操作 client、不上传测试结果。测试与部署共用源码锁。
+- CLI 默认跟随日志至结束，`--detach` 仅提交。MCP 使用 `afxx_test(action="submit", workflow_id=..., source=..., module="mlir", suite="all")`，先查返回的 operation_id，再用 `afxx_test(action="status", workflow_id=..., run=...)` 查询固定轮次；CLI 对应 `afxx test status --workflow-id <workflow-id> --run <run>`，`--full` 查看环境及完整执行报告，`test list` 查询历史。断线只查原 run，不重复提交。
+- `state=success` 且 `passed=true` 表示仓库脚本成功退出，不等于所有单例均通过；按 job.log 检查 skip 和覆盖，不编造单例计数。仓库脚本缺失或失败应报告，不能回退到临时拼装的构建命令。
 - 不修改除 graph-autofusion 外的其他仓库源码；仓外问题记录证据和遗留项。环境配置、安装、复跑仍按已有授权执行。
 - 同一失败没有新证据时先补定位，不盲目部署。环境、资源、权限或任务缺失单独报告，不当作代码缺陷。
 

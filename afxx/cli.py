@@ -18,7 +18,7 @@ from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx import jobs as workflow_jobs
 from afxx import credentials
-from afxx import replay_runs, deploy_runs, run_groups, query_views
+from afxx import replay_runs, deploy_runs, run_groups, query_views, test_runs
 from afxx.job_view import status_view
 from afxx.environment import runtime as workflow_runtime
 
@@ -72,12 +72,12 @@ def response(command, data=None, error=None):
         if isinstance(data.get("status"), dict):
             status = status_view(data.pop("status"))
             data.update({key: value for key, value in status.items() if key not in data})
-    if command == "deploy" and isinstance(data, dict):
+    if command in ("deploy", "test") and isinstance(data, dict):
         data.pop("job_id", None)
     return {
         "schema_version": 1,
         "ok": error is None,
-        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-")) else command,
+        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-")) else command,
         "data": data,
         "error": None if error is None else {"code": error.code, "message": str(error)},
     }
@@ -98,6 +98,7 @@ def parse_arguments():
     )
     jobs = (
         "deploy",
+        "test",
         "replay",
     )
     issues = (
@@ -132,6 +133,7 @@ def parse_arguments():
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
+        "test": "同步源码并运行仓库 MLIR 测试；不安装、不上传测试结果",
         "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 workflow_id 归组",
         "status": "远端工作流：查询 workflow 任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
@@ -199,7 +201,7 @@ def parse_arguments():
         if name in clients:
             cmd.add_argument("--full", action="store_true", help="包含历史会话和清理记录")
             cmd.add_argument("--timeout", type=float, default=300, help="等待生命周期完成的秒数，默认 300；超时不强杀")
-        if name in ("init", "update", "deploy"):
+        if name in ("init", "update", "deploy", "test"):
             cmd.add_argument("--detach", action="store_true", help="提交后立即返回，不跟随远端日志")
         if name == "deploy":
             cmd.add_argument("--ignore-client", action="store_true", help="跳过默认的 AFX client 停止和恢复；安装前仍检查库占用")
@@ -215,6 +217,19 @@ def parse_arguments():
                     query.add_argument("--timeout", type=float, help="total wait seconds; default waits until completion")
                 if action == "status":
                     query.add_argument("--full", action="store_true", help="包含完整部署报告和环境快照")
+        if name == "test":
+            cmd.add_argument("--source", help="本次测试源码目录，默认 local.source_dir")
+            cmd.add_argument("--module", choices=["mlir"], default=None)
+            cmd.add_argument("--suite", choices=["all", "ut", "st"], default=None)
+            history = cmd.add_subparsers(dest="test_action")
+            for action in ("list", "status"):
+                query = history.add_parser(action, allow_abbrev=False)
+                query.set_defaults(command="test-" + action)
+                query.add_argument("--config", default=argparse.SUPPRESS)
+                query.add_argument("--workflow-id", required=True)
+                if action == "status":
+                    query.add_argument("--run", type=int)
+                    query.add_argument("--full", action="store_true")
         if name == "check":
             cmd.add_argument("--full", action="store_true", help="返回完整环境快照和全部依赖检查")
         if name == "update":
@@ -373,6 +388,9 @@ def parse_arguments():
                                      "INVALID_ARGUMENT", "--workflow-id requires --type; --job-id cannot use --type")
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
+    if args.command.startswith("test-"):
+        workflow_common.require_code(not (args.source or args.module or args.suite or args.dry_run or args.detach),
+                                     "INVALID_ARGUMENT", "test 查询不接受执行参数")
     if args.command.startswith("replay-"):
         workflow_common.require_code(not (args.dump or args.seed or args.seeds_file or args.dry_run or args.backends or args.no_upload),
                                      "INVALID_ARGUMENT", "replay 查询不接受执行参数")
@@ -430,11 +448,11 @@ def main():
         if (args.command.startswith(("case-", "platform-")) or args.command == "retest-list"
                 or args.command.startswith(("issue-", "verify-")) and args.command != "verify-submit"):
             scope = "platform"
-        elif args.command.startswith(("deploy-", "replay-", "evidence-")) or args.command == "status":
+        elif args.command.startswith(("deploy-", "test-", "replay-", "evidence-")) or args.command == "status":
             scope = "history"
         if args.command == "platform-login" and args.sync:
             scope = "full"
-        if args.command == "deploy" and args.source is not None:
+        if args.command in ("deploy", "test") and args.source is not None:
             c = workflow_config.config(args.config, "full", args.source)
         else:
             c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
@@ -459,6 +477,9 @@ def main():
             raise workflow_common.WorkflowError(error.code, str(error),
                 query_views.environment_check(error.data, full=args.full)) from error
         return query_views.environment_check(report, full=args.full)
+    if args.command.startswith("test-"):
+        workflow_jobs.local_preflight("status")
+        return test_runs.list_runs(c, args.workflow_id) if args.command == "test-list" else test_runs.status(c, args.workflow_id, args.run, full=args.full)
     if args.command.startswith("deploy-"):
         workflow_jobs.local_preflight("status")
         if args.command == "deploy-wait":
@@ -614,6 +635,9 @@ def main():
             request["backends"] = args.backends
         from afxx.run_groups import auto_workflow_id
         return replay_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "replay"), args.dry_run)
+    if args.command == "test":
+        workflow_common.require_code(c["build"]["enable_mlir"], "INVALID_ARGUMENT", "MLIR tests require build.enable_mlir=true")
+        request.update(module=args.module or "mlir", suite=args.suite or "all")
     if args.command == "deploy":
         request["ignore_client"] = args.ignore_client
         if args.force:
@@ -627,6 +651,8 @@ def main():
             request["save_config"] = prepare(args.config, request["updates"])
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
+    elif args.command == "test":
+        data = run_groups.submit(c, request, args.workflow_id or run_groups.auto_workflow_id(c, "test"), args.dry_run, kind="test")
     elif args.command == "deploy":
         from afxx.run_groups import auto_workflow_id
         data = deploy_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "deploy"), args.dry_run)
@@ -634,11 +660,11 @@ def main():
         data = workflow_jobs.submit(c, request, uuid.uuid4().hex, args.dry_run)
     if (
         args.command
-        in ("init", "update", "deploy")
+        in ("init", "update", "deploy", "test")
         and not args.dry_run
         and not getattr(args, "detach", False)
     ):
-        label = f"deploy {data['workflow_id']} run {data['run']}" if args.command == "deploy" else f"{args.command} job {data['job']}"
+        label = f"{args.command} {data['workflow_id']} run {data['run']}" if args.command in ("deploy", "test") else f"{args.command} job {data['job']}"
         print(
             f"{label} (Ctrl+C stops viewing)",
             file=sys.stderr,
@@ -677,7 +703,7 @@ def main():
             workflow_common.WorkflowError,
         ) as error:
             data["follow_command"] = follow_command
-            query_hint = "deploy status" if args.command == "deploy" else "status"
+            query_hint = args.command + " status" if args.command in ("deploy", "test") else "status"
             raise workflow_common.WorkflowError(
                 "REMOTE_UNAVAILABLE", "日志连接中断，请用 " + query_hint + " 查询任务。继续跟随日志：\n" + follow_command + "\n此命令不会自动退出，按 Ctrl+C 停止查看。", data
             ) from error
@@ -708,7 +734,7 @@ def cli():
         mcp_main(sys.argv[2:])
         return 0
     command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
+    if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
     if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
         command += "-" + sys.argv[3]

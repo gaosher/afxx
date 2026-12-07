@@ -778,3 +778,21 @@ deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 
 筛选只影响 `verification.tasks` 和 `regression.tasks`，整轮状态、task_count、task_counts、task_joint_counts 及 non_pass_seeds 不变。任务保留 case_key、backend、task_id、exec_uuid 等定位字段，并增加 `source=verification|regression`、`execution_missing`。exec_uuid 缺失或为空的失败任务仍返回；不得使用同 seed 的最新历史替代。无失败时 tasks 为空；没有关联回归时 regression 仍为 null。可组合 `--full` 获取筛选后的完整任务字段。
 
 MCP `afxx_operation_status` 的默认结果摘要保留 verify wait 的 `failures`（最多 20 项）、`failure_count` 和 `failures_truncated`，包含任务来源轮次和执行 UUID；UUID 为空也保留。列表截断时使用 `verify status --failed-only` 获取其余失败任务。
+
+## 仓库 MLIR 测试
+
+```bash
+afxx test --workflow-id MF14566 --source /path/to/graph-autofusion --module mlir
+afxx test --workflow-id MF14566 --suite ut --detach
+afxx test status --workflow-id MF14566 --run 1 --full
+afxx test list --workflow-id MF14566
+```
+
+默认 suite=all；ut 对应仓库脚本的 `-u`（UT/lit），st 对应 `-s`（ST/E2E）。
+AFXX 冻结并同步本次源码，复用运行环境注入和配置并行度（null 时远端自动计算），
+执行 `bash scripts/test/run_autofuse_test.sh -m mlir -j <jobs>`。要求 build.enable_mlir=true。
+不安装包、不操作 client、不上传测试结果；同步和测试持有与 deploy 相同的源码锁。
+CLI 默认跟随至结束；断线通过 workflow_id/run 查询，不能为等待结果重复提交。
+MCP `afxx_test` 返回操作回执，先查 operation_status，再查 action=status 的固定 run。
+状态中的 passed 表示脚本成功退出，单例通过/跳过详情见 job.log，不从退出码推算用例数量。
+--source 仅覆盖本次运行，不修改默认配置；未提交源码也包含在快照内。
