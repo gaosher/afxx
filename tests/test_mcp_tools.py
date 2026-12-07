@@ -768,7 +768,8 @@ def test_mcp_error_summary_preserves_full_diagnostic(ok, code):
     payload = {"ok": ok, "command": "deploy", "data": None,
                "error": {"code": "BUILD_FAILED", "message": "compile error " * 1000}}
     result = m.tool_result(payload, code)
-    assert result.isError and result.structuredContent == payload
+    assert result.isError
+    assert {k: result.structuredContent[k] for k in payload} == payload
     text = result.content[0].text
     assert "BUILD_FAILED" in text and "截断" in text and len(text) < 600
     assert payload["error"]["message"] not in text

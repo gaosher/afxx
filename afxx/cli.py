@@ -28,7 +28,8 @@ class AgentParser(argparse.ArgumentParser):
         raise workflow_common.WorkflowError("INVALID_ARGUMENT", message)
 
 
-def response(command, data=None, error=None):
+def response(command, data=None, error=None, *, context=None):
+    from afxx.business_status import enrich
     if command and command.startswith(("client-fuzz-", "client-retest-")):
         command = command.replace("-", " ")
     if command in ("init", "update") and data and "job" in data:
@@ -74,13 +75,13 @@ def response(command, data=None, error=None):
             data.update({key: value for key, value in status.items() if key not in data})
     if command in ("deploy", "test") and isinstance(data, dict):
         data.pop("job_id", None)
-    return {
+    return enrich({
         "schema_version": 1,
         "ok": error is None,
         "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-")) else command,
         "data": data,
         "error": None if error is None else {"code": error.code, "message": str(error)},
-    }
+    }, context)
 
 
 def parse_arguments():
@@ -740,11 +741,13 @@ def cli():
         command += "-" + sys.argv[3]
     if command in ("_worker", "_python_check"):
         return main()
+    from afxx.business_status import context_from_arguments
+    context = context_from_arguments(sys.argv[1:])
     indent = 2 if sys.stdout.isatty() else None
     try:
         data = main()
         print(
-            json.dumps(response(command, data), ensure_ascii=False, indent=indent),
+            json.dumps(response(command, data, context=context), ensure_ascii=False, indent=indent),
             flush=True,
         )
         return 0
@@ -755,7 +758,7 @@ def cli():
                 "Python/uv 路径、下载源、CANN/驱动库等高级字段见 docs/CONFIGURATION.md 的“环境异常时手动配置”。",
                 error.data)
         print(
-            json.dumps(response(command, error.data, error), ensure_ascii=False, indent=indent),
+            json.dumps(response(command, error.data, error, context=context), ensure_ascii=False, indent=indent),
             flush=True,
         )
     except ValueError as error:
@@ -764,6 +767,7 @@ def cli():
                 response(
                     command,
                     error=workflow_common.WorkflowError("INVALID_ARGUMENT", str(error)),
+                    context=context,
                 ),
                 ensure_ascii=False,
                 indent=indent,
@@ -776,6 +780,7 @@ def cli():
                 response(
                     command,
                     error=workflow_common.WorkflowError("INTERNAL_ERROR", str(error)),
+                    context=context,
                 ),
                 ensure_ascii=False,
                 indent=indent,

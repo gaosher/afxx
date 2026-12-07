@@ -350,6 +350,20 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 业务工具的 `content.text` 仅返回调用结果、顶层 state 和错误摘要（错误消息最多 240 字符，截断时注明）；完整 JSON 只保存在 `structuredContent`，包括 `--full` 的查询结果，不再重复输出两份。调用成功不代表任务完成或用例通过，agent 应读取结构化状态、计数和查询标识。`afxx_help` 仍返回帮助文本。仅消费文本结果的 MCP 客户端应改用 CLI 获取完整 JSON。
 
+### 统一业务摘要与只读查询
+
+`deploy` 的提交/status/wait、`replay` 的提交/status、`verify` 的 submit/status/wait、环境任务提交及 `status`、MCP operation 回执新增顶层 `summary` 和 `next_query`。原始 `data`、`ok` 和三种 ID 保留；完整诊断仍按原来的 `--full` 获取。CLI、MCP 和等待器共用状态转换，不能将 `ok=true` 或 operation 的 `completed` 当作业务通过。
+
+`summary` 包含 `phase`、`outcome`、`terminal`、`reason`。outcome 为 pending/running/passed/failed/blocked/unknown；terminal 仅说明当前业务任务是否结束。验证提前发现失败可为 failed 且 terminal=false。部署安装已验证但 client 恢复失败为 blocked、phase=restore_client；查询失败或缺少业务结果为 unknown。回归尚待生成时仍为 running。replay 采集完成不构成精度通过证明：有失败结果为 failed，否则保留 unknown，结合原始计数和单例结果诊断。
+
+`next_query` 为只读查询描述，或信息不足时为 null：
+
+```json
+{"command":"deploy status","arguments":{"workflow_id":"F001","run":2}}
+```
+
+MCP 调用仍 pending 时返回 `{"tool":"afxx_operation_status","arguments":{"operation_id":"..."}}`；调用完成后，改为对应 deploy/replay run、verify round 或环境 job 的查询。安装恢复失败指向 client status。arguments 使用命名参数；CLI 将下划线转换为连字符选项，true 表示开关；也可通过 afxx_run 调用 command。显式配置保留为 config，run/round 使用已返回编号，不猜最新轮次。next_query 不会触发提交、重启或安装，也不表示终态后必须继续轮询。
+
 ### 配置冲突
 
 工具 config 和 arguments 中的 `--config PATH` / `--config=PATH` 同时出现时，展开为绝对路径后必须一致；不同则返回 CONFIG_CONFLICT，不执行 CLI。同一路径会去重。显式配置覆盖 MCP 服务 `--config`，服务配置仅作为默认值；都未设置时使用 `~/.config/afxx/config.yaml`。`config init` 仅通过 CLI 执行，不在 `afxx_run` 允许命令中；`afxx_help(command="config init")` 仍可查看帮助。
@@ -376,7 +390,7 @@ MCP 断开、取消提交响应的等待或服务退出，不会停止已启动�
 
 replay 不创建调用回执，直接返回 workflow_id/run，用 replay status 查询。
 
-completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.data.workflow_id/run 继续查询 deploy status；env 从任务 ID 继续调用 afxx_job_status。verify 的回执也不等于回归通过，从返回轮次继续调用 afxx_verify(action="status")。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
+completed 不代表 deploy/env 的远端 job 完成或 verify 通过：读取顶层 summary，并按 next_query 查询，无需自行从嵌套回执拼接标识。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
 
 ## MCP 服务
 

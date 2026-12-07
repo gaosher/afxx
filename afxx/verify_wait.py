@@ -4,6 +4,7 @@ import sys
 import time
 
 from afxx import common
+from afxx.business_status import summarize
 from afxx.afx import platform
 
 
@@ -24,11 +25,10 @@ def wait_for_verify(c, issue_id, round_no, *, timeout=None):
             text = f"{issue_id} round {round_no} {phase}: {latest['state']} {counts}"
             print(('\r\033[2K' if sys.stderr.isatty() else '') + text,
                   end='' if sys.stderr.isatty() else '\n', file=sys.stderr, flush=True)
-            state = latest['state']
-            terminal = latest.get('terminal', state in ('passed', 'failed', 'invalid'))
-            if latest.get('failure_count', 0) or (state != 'running' and not latest.get('awaiting_regression')):
-                event = 'failure_detected' if latest.get('failure_count', 0) else 'completed' if state == 'passed' else 'attention'
-                return dict(latest, event=event, terminal=terminal)
+            business = summarize('verify', latest)
+            if business['terminal'] or business['outcome'] not in ('pending', 'running'):
+                event = 'failure_detected' if latest.get('failure_count', 0) else 'completed' if business['outcome'] == 'passed' else 'attention'
+                return dict(latest, event=event, terminal=business['terminal'])
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 return dict(latest, event='timeout', timed_out=True, terminal=False)

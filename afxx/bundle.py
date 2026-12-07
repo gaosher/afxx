@@ -30,6 +30,7 @@ FILES = (
     "afxx/deploy_runs.py",
     "afxx/job_view.py",
     "afxx/query_views.py",
+    "afxx/business_status.py",
     "afxx/build_resources.py",
     "afxx/evidence_bundle.py",
     "afxx/bundle.py",

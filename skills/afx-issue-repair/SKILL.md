@@ -90,7 +90,7 @@ afxx deploy wait --workflow-id <workflow-id> --run <基线run>
 
 使用 CLI `afxx deploy wait` 前台阻塞等待指定 run，不使用 MCP 等待入口、不转后台、不额外轮询 `deploy status`。命令未结束时，agent 持续等待，不推进后续步骤；命令执行工具返回会话 ID 时，继续等待同一会话结束。
 
-命令结束后确认 `state=success` 且 `passed=true`，核对客户端恢复结果和 worker 的 AF 身份。失败、attention、超时或断线时先检查原轮次，按[客户端协调说明](references/platform-evidence.md#部署期间的客户端协调)处理。确认安装已验证、仅 client 恢复失败时，处理恢复错误后可用同源码、同配置重新 deploy，不加 --force/--clean，由 AFXX 核对并复用安装、恢复和核验 client；保存新 run 并等待成功后再继续。仅需恢复等待时，对原 workflow_id/run 重新执行 CLI 等待命令，不重新提交。
+命令结束后读取顶层 `summary`，确认 `summary.terminal=true` 且 `summary.outcome=passed`，核对客户端恢复结果和 worker 的 AF 身份。失败、attention、超时或断线时先检查原轮次，按[客户端协调说明](references/platform-evidence.md#部署期间的客户端协调)处理。确认安装已验证、仅 client 恢复失败时，处理恢复错误后可用同源码、同配置重新 deploy，不加 --force/--clean，由 AFXX 核对并复用安装、恢复和核验 client；保存新 run 并等待成功后再继续。仅需恢复等待时，对原 workflow_id/run 重新执行 CLI 等待命令，不重新提交。
 
 ### 2.3 Replay 复现原问题
 
@@ -161,7 +161,7 @@ afxx deploy --source "$WORKTREE" --detach --workflow-id <workflow-id>
 afxx deploy wait --workflow-id <workflow-id> --run <候选run>
 ```
 
-确认 `state=success` 且 `passed=true` 后记录部署源码清单和实际包身份；有未提交修改时，不用 HEAD SHA 代表部署内容。源码或配置变化仍沿用同一 workflow_id，每次提交新增 run。
+确认 `summary.terminal=true` 且 `summary.outcome=passed` 后记录部署源码清单和实际包身份；有未提交修改时，不用 HEAD SHA 代表部署内容。源码或配置变化仍沿用同一 workflow_id，每次提交新增 run。
 
 核对环境一致性 WARNING，确认候选环境可用于本问题；存在差异时不声称精确复现。平台任务仍在运行时，不覆盖其候选环境。
 
@@ -227,14 +227,8 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 
 1. 固定已提交的 `issue_id/round_no`，优先调用 `afxx_verify(action="wait", issue_id=<issue-id>, round_no=<轮次>, operation_id=<等待ID>)`；无对应工具时执行 `afxx verify wait --issue-id <issue-id> --round-no <轮次>`。
 2. 只保留一个等待器，由其每 120 秒检查验证及关联回归。MCP 查询 `afxx_operation_status(operation_id=<等待ID>)`；CLI 等待同一命令或进程会话结束。最多每 120 秒查询一次回执或进程，不并行轮询平台状态，不续租、重启或重复提交。
-3. 读取实际业务结果，按以下分支处理；MCP 回执 `completed` 不代表验证通过。
-
-- verification 未结束：继续等待。排队、领取和执行结果分别取证；运行中的 skip 不算通过。
-- verification.outcome=failed：按[第 7.4 步：读取失败证据](#74-读取失败证据)取证，再按[第 3 步：停止条件](#停止条件)处理。
-- invalid、cancelled、attention：检查包身份、环境和结果缺失，不能计为通过。
-- verification.outcome=passed：转[第 8 步：等待关联回归](#8-等待关联回归)。
-
-4. `failure_count>0` 且 `terminal=false` 时先检查失败，不覆盖候选包。超时、断线或中断后恢复原 issue/round 的等待：原等待器仍在运行则继续查询；已退出则重新启动，MCP 使用新的 `operation_id`，CLI 重跑上述 wait 命令，不重提 verify。
+3. 读取顶层 `summary`，按其 outcome 消费结果，不根据 MCP completed 或内层 ok 判断通过：pending/running 继续同一等待器；failed 按[第 7.4 步](#74-读取失败证据)取证并遵循[停止条件](#停止条件)；blocked/unknown 按 next_query 和诊断核实。summary.phase=regression 表示正在跟踪关联回归，见[第 8 步](#8-等待关联回归)。
+4. summary.terminal=false 时仍可能有任务执行，不覆盖候选包。超时、断线或中断后按 next_query 核实原轮次；原等待器仍在运行则继续查询，已退出则恢复原 issue/round 的 wait，MCP 使用新的 operation_id，不重提 verify。
 
 ### 7.4 读取失败证据
 
@@ -246,11 +240,8 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 
 沿用同一个 verify wait，不重新提交验证或另起轮询，只使用本次候选轮次的证据。
 
-- regression 未结束或 `awaiting_regression=true`：继续等待。
-- regression.outcome=failed：按[第 7.4 步：读取失败证据](#74-读取失败证据)取证和[第 3 步：停止条件](#停止条件)处理。
-- invalid、attention：处理环境或证据问题，不计为通过。
-- `state=passed` 且 `regression.outcome=passed`：完成验证，转[第 9 步：总结交接、等待检视](#9-总结交接等待检视)。
-- `regression=null`：继续跟踪；仅当 `state=passed` 且 `reason=no_regression_candidates` 时记录“平台未选择回归候选”。用户要求必须回归时，补足该要求后再完成。
+- 消费同一等待器的顶层 summary：pending/running 继续等待；failed 取证并按停止条件处理；blocked/unknown 核实环境和证据。
+- summary.terminal=true 且 summary.outcome=passed 后转[第 9 步](#9-总结交接等待检视)。若 summary.reason=no_regression_candidates，记录“平台未选择回归候选”；用户要求必须回归时，补足该要求后再完成。
 
 ## 9. 总结交接、等待检视
 

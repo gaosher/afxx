@@ -78,13 +78,18 @@ def status(operation_id, full=False):
             else:
                 key = 'job_id'
             result_data[key] = result_data.pop('request_id')
+    from afxx.business_status import context_from_arguments, enrich
+    context = context_from_arguments(request.get('input', {}).get('arguments', []))
+    if request.get('config'):
+        context['config'] = request['config']
+    payload = enrich({'schema_version':1, 'ok':True, 'command':'mcp operation', 'data':data, 'error':None}, context)
     if not full:
         from afxx.query_views import operation_result
         data.pop('config', None)
         if 'result' in data:
             data['result'] = operation_result(data['result'])
         data['full_available'] = True
-    return {'schema_version':1, 'ok':True, 'command':'mcp operation', 'data':data, 'error':None}
+    return payload
 
 
 def submit(command, arguments, config, operation_id):

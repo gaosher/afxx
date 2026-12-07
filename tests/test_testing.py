@@ -141,6 +141,11 @@ def test_worker_runs_frozen_source_without_install(cfg, monkeypatch):
     assert (Path(cfg['remote']['source_dir']) / 'scripts/test/run_autofuse_test.sh').read_text() == script.read_text()
 
 
+def test_cli_summary_selects_test_run():
+    result = cli.response('test', {'workflow_id': 'repair', 'run': 2, 'state': 'queued'})
+    assert result['summary']['outcome'] == 'pending'
+    assert result['next_query'] == {'command': 'test status', 'arguments': {'workflow_id': 'repair', 'run': 2}}
+
 
 def test_cli_source_override_and_module_gate(cfg, monkeypatch):
     seen = []

@@ -3,6 +3,7 @@ import math
 import sys
 import time
 from afxx import common, jobs, run_groups
+from afxx.business_status import summarize
 
 
 def wait_for_deploy(c, workflow_id, run=None, *, timeout=None):
@@ -25,14 +26,11 @@ def wait_for_deploy(c, workflow_id, run=None, *, timeout=None):
                 text += ' client=' + coordination
             print(('\r\033[2K' if sys.stderr.isatty() else '') + text,
                   end='' if sys.stderr.isatty() else '\n', file=sys.stderr, flush=True)
-            if state == 'failed':
-                return dict(latest, event='failed', terminal=True, passed=False)
-            if state == 'success':
-                # Package installation alone cannot establish successful client restoration.
-                passed = coordination in (None, 'restored', 'unchanged')
-                return dict(latest, event='completed' if passed else 'attention', terminal=True, passed=passed)
-            if state not in ('queued', 'running'):
-                return dict(latest, event='attention', terminal=False, passed=False)
+            summary = summarize('deploy', latest)
+            if summary['terminal'] or summary['outcome'] not in ('pending', 'running'):
+                passed = summary['outcome'] == 'passed'
+                event = 'completed' if passed else 'failed' if summary['outcome'] == 'failed' else 'attention'
+                return dict(latest, event=event, terminal=summary['terminal'], passed=passed)
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 return dict(latest, event='timeout', timed_out=True, terminal=False, passed=False)

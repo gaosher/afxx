@@ -14,7 +14,7 @@
 
 | 标识 | 用途 |
 | --- | --- |
-| `workflow_id` + 类型 + `run` | deploy/replay/test 分组与轮次；同组各类 run 独立递增 |
+| `workflow_id` + 类型 + `run` | deploy/replay/test 分组与轮次；同组两类 run 独立递增 |
 | `job_id` | 底层远端任务；env init/update 自动生成 ENV ID，用返回值查询 |
 | `operation_id` | MCP 本机长操作回执，用于 operation_status |
 | `request_key` | 平台写请求去重键，如 issue claim/release/submit-summary |
@@ -33,8 +33,10 @@ CLI 的 stdout 返回 JSON，日志走 stderr；`--help` 返回帮助文本。�
 | --- | --- |
 | 外层 `ok=true` | 本次提交或查询成功，不代表异步业务完成 |
 | `accepted` | 控制请求被受理，实际状态需后续查询 |
-| MCP `completed` | 本机调用结束，仍需检查 `data.result` 中的 CLI 响应 |
-| 远端 `state`、平台 `terminal/outcome` | 按对应操作 reference 的成功条件判断 |
+| MCP `completed` | 本机调用结束；读取顶层 summary 和 next_query |
+| 顶层 `summary` | AFXX 解释的业务状态；terminal 只表示任务结束，outcome 才是结论 |
+
+deploy/replay/verify、环境任务及 operation 查询优先消费顶层 `summary`；只有 `summary.terminal=true` 且 `summary.outcome=passed` 才确认该业务通过。pending/running 继续已有等待，failed/blocked 读取诊断，unknown 按 `next_query` 核实。`next_query.command` 使用命名 arguments（CLI 转成选项），`next_query.tool` 直接调用对应 MCP；保留配置和编号，不自行从多层响应拼参数。next_query 仅只读，终态后不为执行该提示持续轮询；replay 采集结束仍可能是 unknown，需读取原始用例结果。
 
 查询先读摘要，定位时按 section 或 evidence 文件读取；分项不足再用 `--full`。复跑单例结果通过 `replay status --full` 查看。缺失、截断、pending 和未知结果均不能计为通过。
 
@@ -70,7 +72,7 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 
 - **调用**：`env init` 初始化；`env update` 只更新显式指定组件；`env check` 同步检查。init/update 默认跟随日志，`--detach` 后台提交。
 - **查询**：init/update 用 `status --job-id <返回的ENV任务ID>`；check 无远端任务或 MCP 操作回执。
-- **成功条件**：init/update 为远端 `state=success`，并检查环境清单；check 依赖检查通过，同时检查采集错误，不能将部分采集失败理解为全部探测成功。
+- **成功条件**：init/update 读取 `summary.outcome=passed` 且 `summary.terminal=true`，并检查环境清单；check 依赖检查通过，同时检查采集错误，不能将部分采集失败理解为全部探测成功。
 - **异常恢复**：check 断线可重跑；init/update 查询原任务。Python 更新失败同时查看原始错误和 rollback，CANN 不保证自动回滚。`CONFIG_SAVE_CONFLICT` 单独处理配置回写，不为回写重复更新环境。
 
 更新 venv 包前先完整关闭客户端，更新仍会检查其他进程占用。组件组合、版本和 `--save-config` 参数通过 `afxx env update --help` 查询。

@@ -110,11 +110,16 @@ def envelope(command, code, message):
 
 
 def tool_result(payload, code=0):
+    from afxx.business_status import enrich
+    payload = enrich(payload)
     failed = code != 0 or not payload["ok"]
     summary = f"{str(payload.get('command') or 'AFXX')[:80]}：调用{'失败' if failed else '成功'}。"
     data = payload.get("data")
     if isinstance(data, dict) and isinstance(data.get("state"), str):
         summary += f" state={data['state'][:64]}。"
+    business = payload.get("summary")
+    if isinstance(business, dict):
+        summary += f" outcome={business['outcome']} terminal={str(business['terminal']).lower()}。"
     error = payload.get("error")
     if failed and isinstance(error, dict):
         summary += f" {str(error.get('code') or 'ERROR')[:64]}："
