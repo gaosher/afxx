@@ -339,7 +339,7 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 | afxx_job_status | request_id、attempt、fields、wait、since、timeout |
 | afxx_client | action=status/start/stop/restart、request_id（变更操作必填）、timeout |
 | afxx_issue | action=claim/preview/release、issue_id（必填）；其余参数按 action 校验 |
-| afxx_verify | action=submit/status/wait/tasks、issue_id；其他参数按 action 校验 |
+| afxx_verify | action=submit/status/wait、issue_id；其他参数按 action 校验 |
 | afxx_operation_status | request_id（本机调用记录，不需要 config） |
 
 业务工具均支持可选的 config。其余操作可用 `afxx_run(command, arguments, config, request_id, request_key)`；arguments 是 CLI 参数数组，不经 shell。`afxx_help` 提供 CLI 帮助。
@@ -473,7 +473,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | MCP 工具 | 必填参数 | 可选参数 | 对应 CLI |
 | --- | --- | --- | --- |
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
-| `afxx_verify` | `action`、`issue_id` | submit: request_id；status: round_no/full；wait: round_no/request_id/timeout；tasks: round_no/过滤/分页/full | `verify submit/status/wait/tasks` |
+| `afxx_verify` | `action`、`issue_id` | submit: request_id；status: round_no/full；wait: round_no/request_id/timeout | `verify submit/status/wait` |
 | `afxx_evidence_list` | `request_id` | `run`、`offset=0`、`config` | `evidence list` |
 | `afxx_evidence_read` | `request_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `evidence read` |
 
@@ -493,7 +493,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 }
 ```
 
-`afxx_client` 合并 client 生命周期入口：status 默认 timeout=30，直接返回查询结果，不接受 request_id；start/stop/restart 默认 timeout=300，必须提供 request_id，返回可通过 afxx_operation_status 查询的回执。原四个独立 MCP 工具已移除，CLI 命令保持不变。
+`afxx_client` 合并 client 生命周期入口：status 默认 timeout=30，直接返回查询结果，不接受 request_id；start/stop/shutdown/restart 默认 timeout=300，必须提供 request_id，返回可通过 afxx_operation_status 查询的回执。原四个独立 MCP 工具已移除，CLI 命令保持不变。
 
 `afxx_issue` 将三个动作合并为一个结构化入口，所有动作必填 issue_id：
 
@@ -503,7 +503,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | preview | 无 | full | 直接返回失败摘要与 seed |
 | release | 无 | request_key | 直接返回释放结果 |
 
-均支持 config，缺少必填参数或传入无关参数直接报错。验证动作统一使用 afxx_verify(action="submit|status|wait|tasks")；submit 的 request_id 标识修复组，wait 的 request_id 用于本机后台调用恢复。
+均支持 config，缺少必填参数或传入无关参数直接报错。验证动作统一使用 afxx_verify(action="submit|status|wait")；submit 的 request_id 标识修复组，wait 的 request_id 用于本机后台调用恢复。
 
 ### MCP 查询收敛
 
@@ -614,9 +614,9 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 
 ### 多后端复跑
 
-`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 CPU + AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
+`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
 
-AFX 一次接收全部 seed（最多 1000 个）和后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。AFXX 默认显式选择 CPU + AF-MLIR；指定 --backend 时采用所选后端。batch.total 按 seed × 后端统计，references 记录各项 backend。
+AFX 一次接收全部 seed（最多 1000 个）和后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。AFXX 默认显式选择 AF-MLIR；指定 --backend 时采用所选后端。batch.total 按 seed × 后端统计，references 记录各项 backend。
 
 ### 查询摘要与完整内容
 
