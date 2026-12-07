@@ -277,9 +277,7 @@ def parse_arguments():
             selector.add_argument("--exec-uuid", help="AFX execution UUID, not numeric exec_id")
             selector.add_argument("--exec-uuids", nargs="+", help="批量查询 1..20 个执行 UUID，最多 4 个并发")
         if name == "verify-submit":
-            selector = cmd.add_mutually_exclusive_group(required=True)
-            selector.add_argument("--workflow-id", help="修复分组；验证当前安装的包")
-            selector.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口")
+            cmd.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口；默认按 issue 验证当前安装包")
         if name in ("evidence-list", "evidence-read"):
             cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
@@ -526,10 +524,10 @@ def main():
         if args.command == "verify-status":
             return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, failed_only=args.failed_only)
         workflow_jobs.local_preflight("status")
-        if args.workflow_id:
+        if not args.job:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
             lease = platform.claimed(c, args.issue_id)
-            return workflow_jobs.verify_current(c, args.workflow_id, {key: lease[key] for key in ("id", "lease_id")})
+            return workflow_jobs.verify_current(c, {key: lease[key] for key in ("id", "lease_id")})
         directory = str(workflow_common.remote_job(c, args.job))
         lease = platform.claimed(c, args.issue_id) if args.issue_id else None
         context = {key: lease[key] for key in ("id", "lease_id")} if lease else None

@@ -165,14 +165,14 @@ def create_server(default_config=None):
                 {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
         environment_command = command in ("env init", "env update", "env check")
-        grouped_verify = command == "verify submit" and not any(
+        current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
         grouped = command in {"deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status", "status",
-                              "evidence list", "evidence read"} or grouped_verify
+                              "evidence list", "evidence read"}
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
-        if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command == "deploy" or grouped_verify):
+        if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command == "deploy" or current_verify):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "operation_id is only supplied for client lifecycle, legacy verify submit and wait operations; other receipts are allocated automatically"))
         if any(a.split("=", 1)[0] in {"--request-id", "--operation-id"} for a in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "use --workflow-id for workflows; operation_id is an MCP parameter"))
@@ -185,9 +185,9 @@ def create_server(default_config=None):
                 return tool_result(envelope(command, "REQUEST_CONFLICT", "tool and CLI workflow_id differ"))
             if workflow_id is not None and not keys:
                 arguments += ["--workflow-id", workflow_id]
-        if (command == "deploy" or grouped_verify) and workflow_id is None:
+        if command == "deploy" and workflow_id is None:
             return tool_result(envelope(command, "INVALID_ARGUMENT", "submission requires workflow_id"))
-        if command in LONG_COMMANDS and not environment_command and command != "deploy" and not grouped_verify and operation_id is None:
+        if command in LONG_COMMANDS and not environment_command and command != "deploy" and not current_verify and operation_id is None:
             return tool_result(envelope(command, "INVALID_ARGUMENT", "long MCP commands require operation_id for recovery"))
         try:
             args, path = prepare(command, arguments, config, default_config)
@@ -195,9 +195,9 @@ def create_server(default_config=None):
             return tool_result(envelope(command, "CONFIG_CONFLICT", str(error)))
         if command in LONG_COMMANDS:
             try:
-                receipt_id = uuid.uuid4().hex if command == "deploy" or grouped_verify else operation_id
+                receipt_id = uuid.uuid4().hex if command == "deploy" or current_verify else operation_id
                 payload = mcp_operations.submit(command, [*command.split(), *args], path, receipt_id)
-                if (command == "deploy" or grouped_verify) and payload.get("ok"):
+                if command == "deploy" and payload.get("ok"):
                     payload["data"]["workflow_id"] = workflow_id
             except (OSError, ValueError) as error:
                 return tool_result(envelope(command,"OPERATION_STORAGE_ERROR",str(error)))
@@ -227,7 +227,7 @@ def create_server(default_config=None):
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
         Long commands: env init/update, deploy, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy and verify submit require workflow_id; client lifecycle and wait commands require operation_id.
+        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy requires workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
         return await dispatch(command, arguments, config, workflow_id, request_key, operation_id)
@@ -415,14 +415,13 @@ def create_server(default_config=None):
     async def afxx_verify(action: Literal["submit", "status", "wait"],
                           issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                           round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
-                          workflow_id: WorkflowId | None = None,
                           operation_id: OperationId | None = None,
                           timeout: Annotated[float, Field(gt=0)] | None = None,
                           full: bool | None = None,
                           failed_only: bool | None = None,
                           config: str | None = None) -> CallToolResult:
         """Submit, inspect or wait for platform verification and its associated regression.
-        submit requires repair workflow_id; uses the currently installed NPU package, returns an operation receipt.
+        submit uses issue_id and the currently installed NPU package; receipts are reused by issue, lease and package identity. Returns an operation receipt.
         status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
         failed_only filters task lists to result=fail, preserving whole-round states/counts; source and execution_missing mark provenance and missing UUIDs.
         wait requires round_no and operation_id (local operation key); polls every 120s without renewing leases.
@@ -433,21 +432,21 @@ def create_server(default_config=None):
         Parameters belonging to other actions are rejected.
         """
         command = "verify " + action
-        values = dict(round_no=round_no, workflow_id=workflow_id, operation_id=operation_id, timeout=timeout, full=full, failed_only=failed_only)
+        values = dict(round_no=round_no, operation_id=operation_id, timeout=timeout, full=full, failed_only=failed_only)
         supplied = {k for k, v in values.items() if v is not None}
-        allowed = {"submit": {"workflow_id"}, "status": {"round_no", "full", "failed_only"},
+        allowed = {"submit": set(), "status": {"round_no", "full", "failed_only"},
                    "wait": {"round_no", "operation_id", "timeout"}}[action]
-        required = {"workflow_id"} if action == "submit" else {"round_no", "operation_id"} if action == "wait" else {"round_no"}
+        required = set() if action == "submit" else {"round_no", "operation_id"} if action == "wait" else {"round_no"}
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
                 f"{action}: missing parameters {sorted(required - supplied)}; irrelevant parameters {sorted(supplied - allowed)}"))
         args = ["--issue-id", issue_id]
         for key, value in values.items():
-            if value is None or key in ("workflow_id", "operation_id"): continue
+            if value is None or key == "operation_id": continue
             if key in ("full", "failed_only"):
                 if value: args += ["--" + key.replace("_", "-")]
             else: args += ["--" + key.replace("_", "-"), str(value)]
-        return await dispatch(command, args, config, workflow_id=workflow_id, operation_id=operation_id)
+        return await dispatch(command, args, config, operation_id=operation_id)
 
     @server.tool()
     async def afxx_case_execution(exec_uuid: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")] | None = None,
@@ -542,12 +541,13 @@ def create_server(default_config=None):
             if full: args += ["--full"]
         return await dispatch(command, args, config)
 
-    # Reject removed/unknown issue parameters instead of silently ignoring them.
-    issue_tool = server._tool_manager.get_tool("afxx_issue")
-    issue_model = issue_tool.fn_metadata.arg_model
-    issue_model.model_config["extra"] = "forbid"
-    issue_model.model_rebuild(force=True)
-    issue_tool.parameters = issue_model.model_json_schema()
+    # Reject removed/unknown parameters instead of silently ignoring them.
+    for name in ("afxx_issue", "afxx_verify"):
+        tool = server._tool_manager.get_tool(name)
+        model = tool.fn_metadata.arg_model
+        model.model_config["extra"] = "forbid"
+        model.model_rebuild(force=True)
+        tool.parameters = model.model_json_schema()
     return server
 
 

@@ -188,6 +188,8 @@ afxx verify submit --issue-id F001
 afxx verify wait --issue-id F001 --round-no <返回的round_no>
 ```
 
+verify submit 仅需 issue ID，按 issue、租约和当前安装包身份保存本地回执；同一身份重试复用回执，无需传 workflow ID。查询使用返回的 round_no。
+
 验证与关联回归通过后，检视代码和 `summary.yaml`，再显式提交总结：
 
 ```bash

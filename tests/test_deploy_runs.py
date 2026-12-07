@@ -70,19 +70,20 @@ def test_mcp_deploy_allocates_invocations_for_same_group(monkeypatch):
     assert all(args[args.index("--workflow-id") + 1] == "repair" for args, _ in calls)
 
 
-def test_mcp_verify_current_group_and_conflicting_id(monkeypatch):
+def test_mcp_verify_current_without_workflow_id(monkeypatch):
     from afxx import mcp_server as m, mcp_operations as op
     from test_mcp_tools import call
     seen = []
     monkeypatch.setattr(op, "submit", lambda *args: seen.append(args) or {"ok": True, "data": {}})
     server = m.create_server("/config")
-    result = call(server, "afxx_verify", {"action": "submit", "issue_id": "F152", "workflow_id": "repair"})
+    result = call(server, "afxx_verify", {"action": "submit", "issue_id": "F152"})
     assert not result.isError
-    assert seen[0][1][-2:] == ["--workflow-id", "repair"]
+    assert seen[0][1][-2:] == ["--issue-id", "F152"]
+    assert "workflow_id" not in result.structuredContent["data"]
     assert "--job-id" not in seen[0][1]
     assert seen[0][3] != "repair"
     result = call(server, "afxx_run", {"command": "verify submit", "workflow_id": "repair", "arguments": ["--issue-id", "F152", "--workflow-id", "other"]})
-    assert result.structuredContent["error"]["code"] == "REQUEST_CONFLICT"
+    assert result.structuredContent["error"]["code"] == "INVALID_ARGUMENT"
     assert len(seen) == 1
 
 

@@ -56,3 +56,23 @@ def test_verify_tasks_removed_from_cli_and_mcp(monkeypatch, capsys):
         call(server, "afxx_run", dict(command="verify tasks", arguments=[]))
     schema = {t.name: t for t in asyncio.run(server.list_tools())}["afxx_verify"].inputSchema
     assert not set(schema["properties"]) & {"offset", "limit", "task_id", "result", "status", "function_status", "fail_stage"}
+
+
+@pytest.mark.parametrize("extra", [["--workflow-id", "F001"], ["--workflow-id=F001"]])
+def test_verify_submit_rejects_workflow_id(monkeypatch, extra):
+    from afxx import common
+    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F001", *extra])
+    with pytest.raises(common.WorkflowError, match="unrecognized arguments"):
+        cli.parse_arguments()
+
+
+@pytest.mark.parametrize("action", ["submit", "status", "wait"])
+def test_verify_mcp_rejects_removed_workflow_id(monkeypatch, action):
+    from mcp.server.fastmcp.exceptions import ToolError
+    from afxx import mcp_operations
+    monkeypatch.setattr(mcp_operations, "submit", lambda *a: pytest.fail("must not submit"))
+    server = m.create_server()
+    schema = {t.name: t for t in asyncio.run(server.list_tools())}["afxx_verify"].inputSchema
+    assert "workflow_id" not in schema["properties"]
+    with pytest.raises(ToolError):
+        call(server, "afxx_verify", dict(action=action, issue_id="F001", workflow_id="old"))

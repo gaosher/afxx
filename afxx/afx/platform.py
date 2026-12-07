@@ -644,32 +644,56 @@ def verify_check(c, issue_id, round_no):
     return verify_check_once(c, issue_id, round_no)
 
 
-def verify_current(c, workflow_id, lease):
+def _verification_state(path, lease):
+    """Reuse receipts stored under workflow IDs before the issue-based layout."""
+    if path.exists():
+        return workflow_common.read(path)
+    candidates = []
+    for old in path.parent.parent.glob("*/" + path.name):
+        state = workflow_common.read(old)
+        if state.get("issue_id") == lease["id"] and state.get("body", {}).get("lease_id") == lease["lease_id"]:
+            candidates.append(state)
+    submitted = [state for state in candidates if state.get("state") == "submitted"]
+    if submitted:
+        state = max(submitted, key=lambda item: item["round_no"])
+    elif candidates:
+        workflow_common.require_code(len({item["body"]["request_key"] for item in candidates}) == 1,
+                                     "VERIFY_RECEIPT_CONFLICT",
+                                     "Multiple pending verification receipts exist; inspect the issue rounds before retrying")
+        state = candidates[0]
+    else:
+        return {}
+    workflow_common.write(path, state)
+    return state
+
+
+def verify_current(c, lease):
     """Submit the installed package, independent of any deployment history."""
-    workflow_common.validate_job_id(workflow_id)
+    validate_issue_id(lease["id"])
     with (workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
           workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock"), shared=True)):
         code = "import json; from autofusex.execution.environment import collect; print(json.dumps(collect()))"
         package = workflow_runtime.af_identity(json.loads(workflow_common.capture(
             [workflow_runtime.python(c), "-c", code], env=workflow_runtime.environment(c)).splitlines()[-1]))
-        # The same group, lease and installed binary reuse a frozen POST; new binaries
+        # The same issue, lease and installed binary reuse a frozen POST; new binaries
         # get their own receipt without treating an old deployment as the runtime.
         key = workflow_common.digest({"lease": lease, "package": package})
-        directory = Path(c["remote"]["state_dir"]) / "verification" / workflow_id
+        directory = Path(c["remote"]["state_dir"]) / "verification" / lease["id"]
         path = directory / (key + ".json")
         with workflow_common.lock(path.with_suffix(".lock")):
-            state = workflow_common.read(path) if path.exists() else {}
+            state = _verification_state(path, lease)
             if state.get("state") != "submitted":
                 state = submit_issue_round(c, path, state, lease, package)
-            return dict(state, workflow_id=workflow_id, package=package)
+            return dict(state, package=package)
 
 
-def submit_current_local(c, workflow_id, lease, package):
+def submit_current_local(c, lease, package):
     """Persist the request before POST; caller holds the remote installation locks."""
+    validate_issue_id(lease["id"])
     key = workflow_common.digest({"lease": lease, "package": package})
-    path = Path(c["local"]["state_dir"]) / "verification" / workflow_id / (key + ".json")
+    path = Path(c["local"]["state_dir"]) / "verification" / lease["id"] / (key + ".json")
     with workflow_common.lock(path.with_suffix(".lock")):
-        state = workflow_common.read(path) if path.exists() else {}
+        state = _verification_state(path, lease)
         if state.get("state") != "submitted":
             state = submit_issue_round(c, path, state, lease, package, remote=False)
-        return dict(state, workflow_id=workflow_id, package=package)
+        return dict(state, package=package)

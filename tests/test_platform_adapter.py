@@ -434,22 +434,22 @@ def test_verify_current_without_deployment_records(platform_cfg, candidate, monk
         calls.append(dict(body))
         return dict(receipt(), round_no=len(calls))
     monkeypatch.setattr(p, "call", api)
-    first = p.verify_current(platform_cfg, "repair", LEASE)
-    assert p.verify_current(platform_cfg, "repair", LEASE) == first
+    first = p.verify_current(platform_cfg, LEASE)
+    assert p.verify_current(platform_cfg, LEASE) == first
     assert len(calls) == 1
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: json.dumps({"cann": "9.3", "autofuse_binary": "b" * 64}))
-    second = p.verify_current(platform_cfg, "repair", LEASE)
+    second = p.verify_current(platform_cfg, LEASE)
     assert second["round_no"] == 2 and second["package"]["sha256"] == "b" * 64
     assert calls[0]["request_key"] != calls[1]["request_key"]
 
 
-def test_verify_group_cli_requires_no_deploy(platform_cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152", "--workflow-id", "repair"])
+def test_verify_cli_requires_no_deploy(platform_cfg, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152"])
     monkeypatch.setattr(workflow_config, "config", lambda *a: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: LEASE)
-    monkeypatch.setattr(workflow_jobs, "verify_current", lambda c, key, lease: {"workflow_id": key, "lease": lease})
-    assert w.main() == {"workflow_id": "repair", "lease": LEASE}
+    monkeypatch.setattr(workflow_jobs, "verify_current", lambda c, lease: {"lease": lease})
+    assert w.main() == {"lease": LEASE}
 
 
 def test_verify_current_uncertain_post_reuses_frozen_key(platform_cfg, candidate, monkeypatch, tmp_path):
@@ -462,6 +462,6 @@ def test_verify_current_uncertain_post_reuses_frozen_key(platform_cfg, candidate
         return receipt()
     monkeypatch.setattr(p, "call", api)
     with pytest.raises(workflow_common.WorkflowError):
-        p.verify_current(platform_cfg, "repair", LEASE)
-    assert p.verify_current(platform_cfg, "repair", LEASE)["round_no"] == 1
+        p.verify_current(platform_cfg, LEASE)
+    assert p.verify_current(platform_cfg, LEASE)["round_no"] == 1
     assert calls[0] == calls[1]

@@ -319,11 +319,11 @@ def test_issue_requires_explicit_identity(monkeypatch,action):
 
 @pytest.mark.parametrize('args', [
     {'action':'claim'},
-    {'action':'verify'},
+    {'action':'verify','round_no':1},
     {'action':'preview','request_key':'r'},
     {'action':'claim','request_key':'r','full':False},
     {'action':'release','request_key':'r','full':False},
-    {'action':'verify','workflow_id':'r','full':False},
+    {'action':'verify','full':False},
 ])
 def test_issue_action_parameter_contract(monkeypatch,args):
     async def forbidden(*a): pytest.fail('must not execute')
@@ -344,8 +344,8 @@ def test_issue_claim_explicit_and_verify_async(monkeypatch):
     assert not call(server,'afxx_issue',{'action':'claim','issue_id':'F152','request_key':'r'}).isError
     seen=[]
     monkeypatch.setattr(op,'submit',lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
-    call(server,'afxx_verify',{'action':'submit','issue_id':'F152','workflow_id':'v'})
-    assert seen[0][:3]==('verify submit',['verify','submit','--config','/config','--issue-id','F152','--workflow-id','v'],'/config')
+    call(server,'afxx_verify',{'action':'submit','issue_id':'F152'})
+    assert seen[0][:3]==('verify submit',['verify','submit','--config','/config','--issue-id','F152'],'/config')
     assert seen[0][3] != 'v'
     names={t.name for t in asyncio.run(server.list_tools())}
     assert 'afxx_issue' in names
@@ -403,7 +403,7 @@ def test_verify_check_mcp_is_direct_readonly(monkeypatch):
     assert r.structuredContent['data']['timed_out']
 
 
-@pytest.mark.parametrize('options',[{}, {'round_no':1,'workflow_id':'x'}, {'round_no':1,'timeout':10}])
+@pytest.mark.parametrize('options',[{}, {'round_no':1,'operation_id':'x'}, {'round_no':1,'timeout':10}])
 def test_verify_check_mcp_constraints(monkeypatch,options):
     async def invoke(*a): pytest.fail('must not execute')
     monkeypatch.setattr(m,'invoke',invoke)

@@ -787,10 +787,9 @@ def complete_config_save(c, job_id, data):
     return complete(c, job_id, data, report or {})
 
 
-def verify_current(c, workflow_id, lease):
+def verify_current(c, lease):
     from afxx.afx import platform
     from afxx.verify_transport import installed_package
-    workflow_common.validate_job_id(workflow_id)
     client_control(c, "start")
     with installed_package(c) as package:
-        return platform.submit_current_local(c, workflow_id, lease, package)
+        return platform.submit_current_local(c, lease, package)
