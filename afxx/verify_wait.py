@@ -25,7 +25,7 @@ def wait_for_verify(c, issue_id, round_no, *, timeout=None):
             print(('\r\033[2K' if sys.stderr.isatty() else '') + text,
                   end='' if sys.stderr.isatty() else '\n', file=sys.stderr, flush=True)
             state = latest['state']
-            terminal = state in ('passed', 'failed', 'invalid')
+            terminal = latest.get('terminal', state in ('passed', 'failed', 'invalid'))
             if latest.get('failure_count', 0) or (state != 'running' and not latest.get('awaiting_regression')):
                 event = 'failure_detected' if latest.get('failure_count', 0) else 'completed' if state == 'passed' else 'attention'
                 return dict(latest, event=event, terminal=terminal)

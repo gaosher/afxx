@@ -31,7 +31,7 @@ def reuse_installed(c, job, manifest, env):
         path = reference.get('deployment', {}).get('path')
         if not path:
             return False
-        previous = workflow_runtime.current_deployment(c, path)
+        previous = workflow_runtime.current_deployment(c, path, allow_restore_failed=True)
         if (previous.get('build_identity') != build_identity(c)
                 or previous['source']['snapshot_sha256'] != manifest['sha256']):
             return False
@@ -56,9 +56,15 @@ def reuse_installed(c, job, manifest, env):
                   installation_state='reused', reused_from=str(Path(path).resolve()),
                   source_sync=workflow_common.read(job/'result.json').get('source_sync'))
     # A previous restoration receipt is not an observation of today's client.
-    record.pop('client_coordination', None)
+    if previous.get('client_coordination', {}).get('state') != 'restore_failed':
+        record.pop('client_coordination', None)
     workflow_common.write(job/'result.json', record)
-    workflow_common.write(current, workflow_runtime.deployment_reference(job/'result.json'))
+    try:
+        if previous.get('client_coordination', {}).get('state') == 'restore_failed':
+            from afxx.deploy_client import recover_installed
+            recover_installed(c, job, previous)
+    finally:
+        workflow_common.write(current, workflow_runtime.deployment_reference(job/'result.json'))
     print('[deploy] source, build configuration and installed AF match; skipping build and installation', flush=True)
     return True
 

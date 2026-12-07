@@ -197,7 +197,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 
 源码不一致时先上传任务元数据，再用 rsync 增量上传本轮 snapshot：接收端持有同一源码锁，通过 `--copy-dest` 以受管理的远端源码为基准，相同文件在远端复制、修改文件传输差异数据；不使用硬链接，不修改正在构建的工作区。没有可用基准（首次部署）或指定 `--force` 时不使用 copy-dest。snapshot 仍是独立完整快照，同步到工作区前按本轮清单校验；`--delete` 清除上传重试中快照的多余文件。
 
-安装复用要求当前成功部署记录完整且未变化、源码快照哈希及 build/runtime/python_env 配置指纹一致，并在目标 Python/CANN 环境重新探测 pyautofuse、adapter、codegen 的路径和哈希。全部匹配才跳过编包、安装和客户端启停，返回 `installation_state=reused` 和 `reused_from`（原部署报告路径）。源码位置与 workflow_id 不参与构建指纹。旧版本记录没有指纹、身份证据缺失或不一致时照常部署，不凭版本号猜测对应关系。复用仍生成新轮次，保留原安装时间和包来源；它确认磁盘安装包身份，不代表当前所有 worker 的执行环境已经验证。
+安装复用要求当前成功部署记录完整且未变化、源码快照哈希及 build/runtime/python_env 配置指纹一致，并在目标 Python/CANN 环境重新探测 pyautofuse、adapter、codegen 的路径和哈希。全部匹配才跳过编包和安装；通常不操作客户端，但历史记录为 restore_failed 时执行下述恢复核验。返回 `installation_state=reused` 和 `reused_from`（原部署报告路径）。源码位置与 workflow_id 不参与构建指纹。旧版本记录没有指纹、身份证据缺失或不一致时照常部署，不凭版本号猜测对应关系。复用仍生成新轮次，保留原安装时间和包来源；它确认磁盘安装包身份，不代表当前所有 worker 的执行环境已经验证。
 
 
 | 参数 | 必填 | 说明 |
@@ -522,7 +522,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 
 `afxx verify status --issue-id F152 --round-no 1 [--full]` 查询一次。MCP 为 `afxx_verify(action="status", issue_id="F152", round_no=1)`。
 返回平台原始 outcome、state、phase、验证及关联回归的任务计数和 non_pass_seeds；完整任务用 verify status --full 查询。
-验证 passed、回归尚未出现且平台仍在 verifying/regressing 时，awaiting_regression=true；等待器继续等待，不改判 passed。
+验证 passed、回归尚未出现且平台仍在 verifying/regressing 时，顶层 state=running、terminal=false、awaiting_regression=true；verification.outcome 保留 passed。status 和 wait 共用此语义。只有平台本轮 verify_passed 事件明确记录 no regression candidates，才返回 reason=no_regression_candidates；不会仅凭 regression=null 推断。
 需要阻塞等待用 verify wait，不接受 status --wait。平台用例失败通过返回数据表达；HTTP 或协议错误才返回 ok=false。
 
 
@@ -538,7 +538,7 @@ MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；
 
 支持 running（重新 start 会话）、idle（只启动 daemon）、stopped（不启动）。不保证原 run/队列进度续跑；paused、过渡状态或活动管理 operation 在停止前拒绝。注册的 Python 必须属于 AFXX 配置的 venv，不能仅比较最终 Python 二进制（不同 venv 可能共用该文件）。CANN 路径允许不同：停止旧 daemon 后安装，使用 AFXX 配置的 CANN 环境重新启动。running 和 idle 恢复后均核对注册 local 的 CANN 路径，并使用其 Python 和环境变量探测 AF 库路径与哈希；一致才记录 execution_environment_state=verified。idle 只恢复 daemon，不启动 fuzz。重启不会强制覆盖 AFX 保存的 local 环境，旧注册值未对齐也会失败。安装前失败使用原注册环境尝试恢复旧会话，安装开始后失败保持停止；恢复失败保留已验证安装并返回 DEPLOY_CLIENT_RESTORE_FAILED，不能继续 verify。status 返回 client_coordination 和 installation_state。
 
-生命周期锁仅约束 AFXX 调用，不是 AFX 的全局接单屏障；协调期间其他入口不得启动任务。原本运行中的平台验证应先结束。停止/恢复失败后查同一 job 和 client status，不绕过占用检查、不强杀、不为恢复而盲目重新安装。
+生命周期锁仅约束 AFXX 调用，不是 AFX 的全局接单屏障；协调期间其他入口不得启动任务。原本运行中的平台验证应先结束。停止/恢复失败后查同一 job 和 client status，不绕过占用检查、不强杀。安装已验证但恢复失败时，可重新提交同配置、同源码的 deploy（不加 --force/--clean）：包身份仍一致就跳过编包和安装，在新轮次恢复客户端并核验 Python、CANN 和 AF 哈希；已经手动恢复的客户端只核验，不重复启动。原部署记录保持不变，新轮次记录 installation_state=reused 和恢复核验结果。恢复再次失败仍报 DEPLOY_CLIENT_RESTORE_FAILED；自动启动的客户端会尝试 shutdown，不能视为部署成功。
 
 环境操作 `env init/update` 分别自动生成 `ENV-INIT-<UTC时间戳>` / `ENV-UPDATE-<组件名>-<UTC时间戳>` 任务 ID，不接受 `--workflow-id`。时间戳格式为 `YYYYMMDDTHHMMSSffffffZ`，使用 UTC、精确到微秒；更新的组件名按 TORCH、TORCH-NPU、AFX、TRITON-ASCEND、CANN、OPS 固定顺序组合。通过返回的完整 ID 使用 `status --job-id ID` 查询，历史 ID 仍可查询。
 
@@ -769,3 +769,5 @@ deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 
 `afxx verify status --issue-id F001 --round-no 1 --failed-only` 仅返回验证及关联回归中 `result=fail` 的任务；MCP 对应 `afxx_verify(action="status", issue_id="F001", round_no=1, failed_only=true)`。省略此参数时行为不变，仅 status 支持它。
 
 筛选只影响 `verification.tasks` 和 `regression.tasks`，整轮状态、task_count、task_counts、task_joint_counts 及 non_pass_seeds 不变。任务保留 case_key、backend、task_id、exec_uuid 等定位字段，并增加 `source=verification|regression`、`execution_missing`。exec_uuid 缺失或为空的失败任务仍返回；不得使用同 seed 的最新历史替代。无失败时 tasks 为空；没有关联回归时 regression 仍为 null。可组合 `--full` 获取筛选后的完整任务字段。
+
+MCP `afxx_operation_status` 的默认结果摘要保留 verify wait 的 `failures`（最多 20 项）、`failure_count` 和 `failures_truncated`，包含任务来源轮次和执行 UUID；UUID 为空也保留。列表截断时使用 `verify status --failed-only` 获取其余失败任务。

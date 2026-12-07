@@ -338,11 +338,12 @@ def deployment_reference(path):
     }
 
 
-def current_deployment(c, path):
+def current_deployment(c, path, *, allow_restore_failed=False):
     path = Path(path).resolve()
     deployment = workflow_common.read(path)
     coordination = deployment.get("client_coordination")
-    workflow_common.require_code(not coordination or coordination.get("state") in ("restored", "unchanged"),
+    workflow_common.require_code(not coordination or coordination.get("state") in ("restored", "unchanged")
+                                 or (allow_restore_failed and coordination.get("state") == "restore_failed"),
                                  "DEPLOY_CLIENT_NOT_READY", "deployment client coordination did not complete")
     current = workflow_common.read(registry(c).with_suffix(".json"))
     if "deployment" in current:

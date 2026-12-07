@@ -324,3 +324,58 @@ def test_deploy_rechecks_reused_source_after_acquiring_lock(cfg, tmp_path, monke
     assert (remote/'build.sh').read_text() == 'another deployment'
     assert not (job/'snapshot').exists()
     assert not (job/'packages').exists()
+
+
+@pytest.mark.parametrize('manual', [False, True])
+@pytest.mark.parametrize('mismatch', [False, True])
+def test_reuse_recovers_failed_client_without_reinstalling(cfg, installed, tmp_path, monkeypatch, manual, mismatch):
+    from afxx.afx import launcher
+    job, manifest, evidence, previous = installed
+    before = dict(state='idle', daemon_running=True, home=str(tmp_path/'client'),
+                  active_runs=[], active_operation=None, execution_environment={
+                      'python': runtime.python(cfg),
+                      'env': {'ASCEND_HOME_PATH': str(Path(cfg['runtime']['install_root'])/'cann')}})
+    record = common.read(previous/'result.json')
+    record['client_coordination'] = {'state':'restore_failed', 'before':before}
+    common.write(previous/'result.json', record)
+    common.write(runtime.registry(cfg).with_suffix('.json'), runtime.deployment_reference(previous/'result.json'))
+    saved = (previous/'result.json').read_bytes()
+    started = manual
+    calls = []
+    def control(c, action, **kwargs):
+        nonlocal started
+        calls.append(action)
+        if action == 'start':
+            started = True
+            return dict(before)
+        if action == 'shutdown':
+            started = False
+            return dict(state='stopped', daemon_running=False)
+        assert action == 'status'
+        return copy.deepcopy(before) if started else dict(state='stopped', daemon_running=False)
+    def probe(*a, **kwargs):
+        value = copy.deepcopy(evidence)
+        if mismatch and kwargs.get('interpreter'):
+            value['codegen']['sha256'] = 'wrong'
+        return value
+    monkeypatch.setattr(launcher, 'control', control)
+    monkeypatch.setattr(runtime, 'probe', probe)
+    monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('no build/install'))
+    if mismatch:
+        with pytest.raises(common.WorkflowError) as error:
+            execution.reuse_installed(cfg, job, manifest, {})
+        assert error.value.code == 'DEPLOY_CLIENT_RESTORE_FAILED'
+    else:
+        assert execution.reuse_installed(cfg, job, manifest, {})
+    result = common.read(job/'result.json')
+    assert result['installation_state'] == 'reused'
+    assert result['client_coordination']['state'] == ('restore_failed' if mismatch else 'restored')
+    if not mismatch:
+        assert result['client_coordination']['execution_environment_state'] == 'verified'
+        runtime.current_deployment(cfg, job/'result.json')
+    else:
+        with pytest.raises(common.WorkflowError):
+            runtime.current_deployment(cfg, job/'result.json')
+    assert calls.count('start') == (0 if manual else 1)
+    assert calls.count('shutdown') == (1 if mismatch and not manual else 0)
+    assert (previous/'result.json').read_bytes() == saved

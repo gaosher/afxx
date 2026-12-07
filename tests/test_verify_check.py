@@ -24,7 +24,10 @@ def setup(monkeypatch, status='verifying', outcome=None, regression=False, resul
 def test_round_outcome_is_not_reinterpreted(platform_cfg,monkeypatch,status,newer):
     setup(monkeypatch,status,'passed',result='pass',newer=newer)
     r=p.verify_check(platform_cfg,'F152',1)
-    assert r['state']=='passed'
+    awaiting = status in ('verifying', 'regressing') and not newer
+    assert r['state'] == ('running' if awaiting else 'passed')
+    assert r['terminal'] == (not awaiting)
+    assert r['verification']['outcome'] == 'passed'
     assert r['reason'] is None
 
 
@@ -32,7 +35,8 @@ def test_round_outcome_is_not_reinterpreted(platform_cfg,monkeypatch,status,newe
 def test_results_not_misclassified(platform_cfg,monkeypatch,outcome,result,state):
     setup(monkeypatch,'verifying',outcome,result=result)
     r=p.verify_check(platform_cfg,'F152',1)
-    assert r['state']==state
+    assert r['state'] == ('running' if outcome == 'passed' else state)
+    assert r['verification']['outcome'] == outcome
     assert 'exec_uuid' not in (r['failures'][0] if r['failures'] else {})
 
 

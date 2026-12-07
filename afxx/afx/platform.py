@@ -404,7 +404,17 @@ def round_status(c, detail, issue_id, round_no, *, include_tasks=False):
     awaiting_regression = (regression is None and terminal and last["outcome"] == "passed"
                            and detail["status"] in ("verifying", "regressing")
                            and not any(r["round_no"] > round_no for r in rounds))
+    terminal = terminal and not awaiting_regression
+    reason = None
+    if regression is None and terminal and verification["outcome"] == "passed":
+        if any(event.get("kind") == "verify_passed"
+               and event.get("to_status") == "summarizing"
+               and str(event.get("detail") or "").startswith(f"round {round_no} verify:")
+               and "; no regression candidates" in str(event.get("detail") or "")
+               for event in detail.get("events", [])):
+            reason = "no_regression_candidates"
     return {
+        "reason": reason,
         "state": last["outcome"] if terminal else "running",
         "phase": "regression" if regression else "verification",
         "awaiting_regression": awaiting_regression,
@@ -617,14 +627,11 @@ def verify_check_once(c, issue_id, round_no):
                  or (not task.get("result") and task.get("status") in ("invalid", "cancelled")))
         })
 
-    state, phase, reason = "running", "verification", None
-    phase = "regression" if regression is not None else "verification"
-    current = regression if regression is not None else verification
-    state = current.get("outcome") if current["finished_at"] is not None else "running"
+    state, phase, reason = snapshot["state"], snapshot["phase"], snapshot["reason"]
     awaiting_regression = snapshot["awaiting_regression"]
 
     return dict(issue_id=issue_id, round_no=round_no, issue_status=detail["status"],
-                state=state, phase=phase, reason=reason, awaiting_regression=awaiting_regression, verification=summaries["verification"],
+                state=state, phase=phase, reason=reason, terminal=snapshot["terminal"], awaiting_regression=awaiting_regression, verification=summaries["verification"],
                 regression=summaries["regression"], failures=failures[:20], failure_count=len(failures),
                 failures_truncated=len(failures) > 20, timed_out=False,
                 next_action="wait" if state == "running" or awaiting_regression else "review_summary" if state == "passed" else "inspect")

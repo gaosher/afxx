@@ -62,6 +62,9 @@ class Coordination:
         common.require_code(result['state'] == self.before['state'], 'DEPLOY_CLIENT_RESTORE_FAILED',
                             'client did not return to its original execution state')
         observed = self.control('status', inspect=True)
+        self.verify_restored(observed)
+
+    def verify_restored(self, observed):
         common.require_code(observed['state'] == self.before['state'], 'DEPLOY_CLIENT_RESTORE_FAILED',
                             'client state changed during restoration')
         self.validate(observed, check_environment=self.installed)
@@ -80,6 +83,35 @@ class Coordination:
             common.require_code(all(evidence[k] == deployed[k] for k in ('pyautofuse','adapter','codegen')),
                                 'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH', 'restored execution AF differs from deployment')
         self.save('restored', after=observed, execution_environment_state='verified' if self.installed else 'previous_environment_restored')
+
+
+def recover_installed(c, job, previous):
+    """Recover a verified installation without rewriting the original deploy record."""
+    before = previous["client_coordination"]["before"]
+    controller = Coordination(c, job, before)
+    controller.installed = True
+    with common.lock(Path(before["home"]) / 'launch.lock'):
+        started = False
+        try:
+            common.phase(job, 'restore_client')
+            observed = controller.control('status', inspect=True)
+            if observed.get('daemon_running'):
+                # A manually recovered client needs verification, not another restart.
+                controller.verify_restored(observed)
+            else:
+                started = True
+                controller.restore()
+        except Exception as error:
+            cleanup = None
+            if started:
+                try:
+                    cleanup = controller.control('shutdown')
+                except Exception as stop_error:
+                    cleanup = {'error': str(stop_error)}
+            controller.save('restore_failed', error=str(error),
+                            error_code=getattr(error, 'code', type(error).__name__), cleanup=cleanup)
+            raise common.WorkflowError('DEPLOY_CLIENT_RESTORE_FAILED',
+                f'Installed AF reused, but client recovery failed: {error}') from error
 
 
 @contextmanager

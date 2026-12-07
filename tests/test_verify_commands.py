@@ -38,7 +38,9 @@ def test_status_and_wait_agree_on_pending_regression(platform_cfg, monkeypatch):
     waiting = platform.verify_check(platform_cfg, "F001", 1)
     for key in ("state", "phase", "awaiting_regression"):
         assert status[key] == waiting[key]
-    assert status["state"] == "passed" and status["awaiting_regression"]
+    assert status["state"] == "running" and status["awaiting_regression"]
+    assert not status["terminal"] and not waiting["terminal"]
+    assert status["verification"]["outcome"] == "passed"
 
 
 def test_verify_tasks_removed_from_cli_and_mcp(monkeypatch, capsys):

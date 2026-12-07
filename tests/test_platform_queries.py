@@ -286,7 +286,8 @@ def test_round_summary_optional_tasks(platform_cfg, monkeypatch, regression):
     if regression:
         assert result['regression']['tasks'][0]['task_id']==3 and not result['terminal']
     else:
-        assert result['regression'] is None and result['terminal']
+        assert result['regression'] is None and not result['terminal']
+        assert result['state'] == 'running' and result['awaiting_regression']
     def fail(*a): raise common.WorkflowError('PLATFORM_UNAVAILABLE','failed')
     monkeypatch.setattr(p,'issue_tasks',fail)
     with pytest.raises(common.WorkflowError,match='failed'):

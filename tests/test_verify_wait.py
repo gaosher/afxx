@@ -109,7 +109,12 @@ def test_skip_waits_for_next_poll(monkeypatch, clock, phase, end_result):
                                       tasks=[{'task_id':3, 'status':'done', 'result':'pass'}])
     detail = {'status': 'regressing', 'rounds': []}
     monkeypatch.setattr(platform, 'issue_detail', lambda *a: detail)
-    monkeypatch.setattr(platform, 'round_status', lambda *a, **kw: rounds)
+    def round_status(*a, **kw):
+        current = rounds['regression'] or rounds['verification']
+        terminal = current['finished_at'] is not None
+        return dict(rounds, state=current['outcome'] if terminal else 'running',
+                    phase=phase, reason=None, terminal=terminal)
+    monkeypatch.setattr(platform, 'round_status', round_status)
     original = platform.verify_check
     observed = []
     def check(*args):
