@@ -216,7 +216,8 @@ def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
     assert workflow_common.read(job / "result.json").get("state") != "success"
 
 
-def test_cli_dry_run_never_connects(cfg, tmp_path):
+@pytest.mark.parametrize("help_args", [["--help"], ["mcp", "upgrade", "--help"]])
+def test_cli_dry_run_never_connects(cfg, tmp_path, help_args):
     p = tmp_path / "config.yaml"
     import yaml
 
@@ -245,12 +246,19 @@ def test_cli_dry_run_never_connects(cfg, tmp_path):
         [sys.executable, "-S", "-c",
          "import runpy,sys,sysconfig; "
          "sys.path.extend(dict.fromkeys(sysconfig.get_path(k) for k in ('purelib','platlib'))); "
-         "sys.argv=['afxx.cli','--help']; runpy.run_module('afxx.cli',run_name='__main__')"],
+         f"sys.argv={['afxx.cli', *help_args]!r}\n"
+         "try:\n runpy.run_module('afxx.cli',run_name='__main__')\n"
+         "except SystemExit as error:\n"
+         " assert 'afxx.integration' not in sys.modules\n"
+         " assert 'afxx.integration_json' not in sys.modules\n"
+         " raise error"],
         cwd=result["local"],
         capture_output=True,
         text=True,
     )
     assert staged.returncode == 0, staged.stdout + staged.stderr
+    if help_args[0] == "mcp":
+        assert all(agent in staged.stdout for agent in ("codex", "claude-code", "deepseek-harness", "opencode"))
     assert not Path(result["remote"]).exists()
 
 

@@ -6,6 +6,7 @@ import shutil
 
 FILES = (
     "afxx/cli.py",
+    "afxx/agent_targets.py",
     "afxx/skills.py",
     "afxx/credentials.py",
     "afxx/config_save.py",

@@ -12,7 +12,7 @@ import tomlkit
 
 from afxx import common, integration_json
 
-MCP_AGENTS = ('codex', 'claude-code', 'deepseek-harness', 'opencode')
+from afxx.agent_targets import MCP_AGENTS
 
 
 def _require(condition, message):

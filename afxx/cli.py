@@ -350,7 +350,7 @@ def parse_arguments():
     mcp_commands = mcp_parser.add_subparsers(dest="action")
     mcp_upgrade = mcp_commands.add_parser("upgrade", help="更新 Agent MCP 配置并提示重连", allow_abbrev=False)
     mcp_upgrade.set_defaults(command="mcp-upgrade")
-    from afxx.integration import MCP_AGENTS
+    from afxx.agent_targets import MCP_AGENTS
     mcp_upgrade.add_argument("--agent", choices=MCP_AGENTS, required=True)
     mcp_upgrade.add_argument("--profile", help="DeepSeek Harness profile（默认 web）")
     mcp_upgrade.add_argument("--opencode-format", choices=["v1", "v2"], help="OpenCode 配置格式（默认自动识别）")
