@@ -99,6 +99,15 @@ def execution(value, full=False, section=None, offset=None, limit=None):
     return out
 
 
+def retest_list(value, *, full=False):
+    """Keep batch identity and platform result counters; full preserves all fields."""
+    if full:
+        return value
+    fields = ("kind", "batch", "requested_by", "created_at", "issue_id", "round_no", "round_kind",
+              "tasks", "running", "passed", "failed", "skipped", "invalid", "unknown", "cancelled")
+    return [{key: row[key] for key in fields if key in row} for row in value]
+
+
 def issue_detail(value, *, full=False):
     """Summarize issue metadata without changing internal platform responses."""
     if full:

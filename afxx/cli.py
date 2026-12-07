@@ -128,7 +128,7 @@ def parse_arguments():
         "case-spec": "查看用例保存的图元数据",
         "case-history": "分页查询执行历史及每条记录对应的环境摘要",
         "case-compare": "比较两次执行的环境、覆盖、ASCIR 构图及结果",
-        "retest-list": "查询当前用户的手动复测批次",
+        "retest-list": "查询平台复测批次摘要，--full 展开完整响应",
         **{name: "管理远端唯一 AFX client：" + name.split("-", 1)[1] for name in clients},
         "init": "远端环境：初始化 Python 和 CANN 环境",
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
@@ -159,7 +159,7 @@ def parse_arguments():
                 summary = {
                     "platform": "查询平台身份与运行概况",
                     "case": "查询用例图、执行历史和执行详情",
-                    "retest": "查询手动复测批次",
+                    "retest": "查询平台复测批次",
                     "client": "查询、启动、停止和重启远端 AFX client",
                     "env": "管理远端 Python、CANN 和依赖环境",
                     "issue": "领取、查看、释放问题及提交总结",
@@ -238,7 +238,7 @@ def parse_arguments():
             cmd.add_argument("--round-no", type=int, required=True, help="verification round returned by verify submit")
         if name == "verify-wait":
             cmd.add_argument("--timeout", type=float, help="总等待秒数，默认持续等待")
-        if name in ("verify-status", "case-execution", "case-history", "issue-detail"):
+        if name in ("verify-status", "case-execution", "case-history", "issue-detail", "retest-list"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "verify-status":
             cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；默认返回精简任务，追加 --full 展开完整字段")
@@ -483,7 +483,7 @@ def main():
     if args.command == "case-history":
         return query_views.case_history(platform.case_history(c, args.case_key, after=args.after, limit=args.limit), full=args.full)
     if args.command == "retest-list":
-        return platform.retest_list(c)
+        return query_views.retest_list(platform.retest_list(c), full=args.full)
     if args.command == "case-compare":
         from afxx.case_compare import query
         return query(c, args.exec_uuids, full=args.full)

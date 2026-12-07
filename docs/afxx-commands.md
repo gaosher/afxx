@@ -421,14 +421,15 @@ start（无存活 daemon）、restart 及部署后恢复通过 `afx env replace-
 | `afxx case spec --case-key <seed>` | `afxx_case(action="spec", case_key=...)` | `GET /api/cases/{case_key}/spec` |
 | `afxx case history --case-key <seed> --limit 50` | `afxx_case(action="history", case_key=..., limit=50, after=None)` | `GET /api/cases/{case_key}/history` |
 | `afxx case execution --exec-uuid <uuid>` | `afxx_case_execution(exec_uuid=...)` | `GET /api/executions/{exec_uuid}` |
-| `afxx retest list` | `afxx_run(command="retest list")` | `GET /api/retests` |
+| `afxx retest list [--full]` | `afxx_run(command="retest list")` | `GET /api/retests` |
 
 所有入口支持可选配置路径：CLI `--config`，MCP `config`。通用 MCP `afxx_run` 也支持这些命令。
 
 - `issue release` 释放本地领取记录对应的租约，不取消远端 job 或平台复测。平台确认后标记本地租约已释放，后续 preview/renew 不再使用它。网络异常使用同一 `request-key` 重试；本地保留请求与成功回执，不会重复释放。重新领取后默认生成新的 request-key；手动覆盖时需换新 key，旧请求不能释放新租约。平台决定释放后的 issue 状态，不保证所有状态都回到 open。
 - `case spec` 返回保存的图元数据（节点、shape variants、weights 等），不是一次执行的结果；`{}` 表示没有保存 spec。不存在的 case 保留平台错误。
 - `case history` 返回 `case`、`executions`、`total`、`next_cursor`，按执行 ID 倒序。将 `next_cursor` 作为下一次 `--after`，为 null 时结束。`limit` 为 1–200，默认 10。`--full` 可查看 `stale_graph`、`case_revision` 和 `is_head`，避免把旧图执行误认为当前图结果；具体日志使用 `case execution --exec-uuid ...`。
-- `retest list` 返回当前用户最近的手动复测批次及其任务，当前平台最多返回 50 个批次且没有公开分页参数。它不包含 verify submit 轮次；verify 使用 `verify status --issue-id ... --round-no ...` 查询。
+- `retest list` 默认返回批次身份（`kind`、`batch`、`requested_by`、`created_at`、`issue_id`、`round_no`、`round_kind`）和平台任务计数（`tasks`、`running`、`passed`、`failed`、`skipped`、`invalid`、`unknown`、`cancelled`），只保留平台实际提供的字段，不推导状态。`running` 包含 pending/leased 任务。
+- `--full` 原样返回平台完整列表，包括参与人、分配汇总、环境等待计数及其他字段；它不会额外请求逐条任务。当前平台返回最近最多 50 条，包含手动复测和 issue 验证／回归轮次，不按当前用户过滤；AFXX 暂无分页和筛选参数。指定验证轮次的进度使用 `verify status --issue-id ... --round-no ...`。
 
 ### 问题发现与平台身份
 
@@ -509,7 +510,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 - `afxx_case(action="spec|history|compare", ...)` 统一 case 查询。spec/history 使用 case_key；history 支持 after/limit（默认 10），spec 拒绝分页参数。compare 使用两个 exec_uuids，可选 full。原 case_spec/history 独立工具已移除。
 - `afxx_verify(action="status", issue_id, round_no)` 默认分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），默认同时返回精简 tasks，保留 task_id、case_key、npu_arch、backend、status、result、function_status、fail_stage（平台提供时）及 exec_uuid；无关联执行时 exec_uuid=null。full=true 展开完整任务字段，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 默认已包含任务统计与 non_pass_seeds；--include-tasks 保留为兼容参数，加 `--full` 展开完整任务字段。轮次任务通过 status 统一返回，不提供独立 tasks 命令。
 - `afxx_job_status` 支持 attempt 和 fields（字段名数组），转发 CLI --attempt/--fields；fields 需要 attempt，attempt 与 wait 互斥，since/timeout 仅在 wait=true 时有效（默认 30 秒）。不接受无关参数或空字段列表。
-- 手动复测列表使用 `afxx_run(command="retest list")`，不用于查询 verify submit；原独立 retest_list 工具已移除。
+- 复测批次摘要使用 `afxx_run(command="retest list")`，完整响应增加 `arguments=["--full"]`；指定验证轮次仍用 verify 查询工具。原独立 retest_list 工具已移除。
 - 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、verify submit）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
 当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），可通过 afxx_run 调用其声明的 CLI 命令。

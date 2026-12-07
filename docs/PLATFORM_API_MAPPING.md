@@ -44,7 +44,7 @@
 | `POST /api/clients/daemon` | Client Daemon | 部分覆盖（workload） | `client fuzz start/stop`、`client retest start/stop` | `afxx_client` | 唯一存活 client 的实际身份精确匹配；平台接受后等待心跳执行，不等同整体 daemon 启停。 |
 | `DELETE /api/admin/clients/{client_id}` | Delete Client | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
 | `POST /api/client/executions` | Upload | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
-| `GET /api/retests` | Retest List | 已封装 | `retest list` | 仅通过 `afxx_run` | 当前用户的手动复测批次，不含 verify submit 轮次。 |
+| `GET /api/retests` | Retest List | 已封装 | `retest list` | 仅通过 `afxx_run` | 平台最近的手动复测及 issue 验证／回归批次；默认仅身份和结果计数，`--full` 返回完整列表。 |
 | `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 verify submit 不同。 |
 | `POST /api/client/retests/claim` | Claim Retests | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/client/retests/{task_id}/complete` | Complete Retest | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
