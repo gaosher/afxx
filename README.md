@@ -76,15 +76,15 @@ afxx skills install --agent opencode
 
 #### 3.2 MCP安装（可选）
 
-如需通过 MCP 调用结构化工具，在本机安装 MCP 依赖并写入 Codex 配置：
+如需通过 MCP 调用结构化工具，在本机安装 MCP 依赖，并选择 Agent 注册配置：
 
 ```bash
 # 使用安装 afxx 的同一个 Python 环境
 python3 -m pip install 'afxx[mcp]'
-afxx mcp upgrade --agent codex
+afxx mcp upgrade --agent codex  # 也支持 claude-code、opencode、deepseek-harness
 ```
 
-`mcp upgrade` 支持首次配置，也会更新已有配置以使用当前 AFXX 的 Python 环境；完成后重连 AFXX MCP 或重启 Codex。
+`mcp upgrade` 支持首次配置，也会更新已有配置以使用当前 AFXX 的 Python 环境；完成后重连 AFXX MCP 或重启对应 Agent。DeepSeek Harness 默认使用已初始化的 `web` profile，可用 `--profile` 指定。
 
 安装与接入细节见[Agent 接入](docs/AGENT_COMPATIBILITY.md)。
 
@@ -217,7 +217,7 @@ Skill 可通过 CLI 工作，MCP 是可选项。工具清单、调用回执、�
 
 ```bash
 afxx skills upgrade  # 默认不备份；需要备份时加 --backup
-afxx mcp upgrade --agent codex
+afxx mcp upgrade --agent codex  # 也支持 claude-code、opencode、deepseek-harness
 ```
 
 ## 任务记录与清理

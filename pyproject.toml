@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 dependencies = ["PyYAML>=6,<7", "tomlkit>=0.13,<1"]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.26,<2"]
+mcp = ["mcp>=1.26,<2", "ruamel.yaml>=0.18,<0.19"]
 dev = ["pytest", "jsonschema", "build", "ruff"]
 
 [project.scripts]

@@ -348,9 +348,12 @@ def parse_arguments():
     mcp_parser = commands.add_parser("mcp", help="启动 stdio MCP 服务", allow_abbrev=False)
     mcp_parser.add_argument("--config", help="默认配置文件覆盖路径")
     mcp_commands = mcp_parser.add_subparsers(dest="action")
-    mcp_upgrade = mcp_commands.add_parser("upgrade", help="更新 Codex MCP 配置并提示重连", allow_abbrev=False)
+    mcp_upgrade = mcp_commands.add_parser("upgrade", help="更新 Agent MCP 配置并提示重连", allow_abbrev=False)
     mcp_upgrade.set_defaults(command="mcp-upgrade")
-    mcp_upgrade.add_argument("--agent", choices=["codex"], required=True)
+    from afxx.integration import MCP_AGENTS
+    mcp_upgrade.add_argument("--agent", choices=MCP_AGENTS, required=True)
+    mcp_upgrade.add_argument("--profile", help="DeepSeek Harness profile（默认 web）")
+    mcp_upgrade.add_argument("--opencode-format", choices=["v1", "v2"], help="OpenCode 配置格式（默认自动识别）")
     commands.add_parser("help", help="显示全部命令及功能说明", allow_abbrev=False)
     parser.set_defaults(
         issue_id=None,
@@ -396,7 +399,7 @@ def main():
                        backup=getattr(args, "backup", False))
     if args.command == "mcp-upgrade":
         from afxx.integration import upgrade_mcp
-        return upgrade_mcp()
+        return upgrade_mcp(agent=args.agent, profile=args.profile, opencode_format=args.opencode_format)
     if args.command == "config-init":
         result = workflow_config.write_template(args.source, args.output,
             environment=args.environment, afxx_root=args.afxx_root, mlir=args.mlir,

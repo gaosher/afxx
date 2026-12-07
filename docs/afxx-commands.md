@@ -569,10 +569,15 @@ MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。该参数仅�
 
 ```bash
 afxx skills upgrade  # 默认 ~/.agents/skills/；也支持 --agent claude-code、--agent opencode
-afxx mcp upgrade --agent codex  # MCP 自动配置仍仅支持 Codex
+afxx mcp upgrade --agent codex
+afxx mcp upgrade --agent claude-code
+afxx mcp upgrade --agent opencode
+afxx mcp upgrade --agent deepseek-harness --profile web
 ```
 
-使用当前 Python 环境中安装的 AFXX，不从 PyPI 更新包。skill 同步包内资源，默认不保留被替换的目录，使用 `afxx skills upgrade --backup` 可保留备份；MCP 更新 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`），保留其他服务、环境变量及原有 `--config` 参数，变更前备份配置。返回值包含备份路径。
+使用当前 Python 环境中安装的 AFXX，不从 PyPI 更新包。skill 同步包内资源，默认不保留被替换的目录，使用 `afxx skills upgrade --backup` 可保留备份；MCP 更新所选 Agent 的注册，保留其他服务、环境变量及原有 `--config` 参数，变更前备份配置，重复执行无变化时不写入。返回值包含配置和备份路径。各 Agent 的文件位置、作用域与冲突处理统一见[注册与升级](AGENT_COMPATIBILITY.md#注册与升级)。
+
+`--profile` 仅用于 DeepSeek Harness，默认 `web`，要求已初始化。`--opencode-format v1|v2` 仅用于 OpenCode，默认由已有结构或客户端版本识别；该参数不迁移配置格式。
 
 MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新开启客户端会话。HTTP 类型的同名服务不会自动覆盖。
 
