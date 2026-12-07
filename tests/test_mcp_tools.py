@@ -184,7 +184,8 @@ def test_detached_worker_outlives_submitter(tmp_path):
     # A disposable CLI delays its response so the submitting process exits first.
     package=tmp_path/'afxx';package.mkdir()
     (package/'__init__.py').write_text('')
-    (package/'query_views.py').write_text((Path(op.__file__).parent/'query_views.py').read_text())
+    for name in ('query_views.py', 'business_status.py'):
+        (package/name).write_text((Path(op.__file__).parent/name).read_text())
     (package/'cli.py').write_text("import time,json; time.sleep(0.5); print(json.dumps({'ok':True,'data':{'job_id':'recorded-job'},'error':None}))")
     import os
     env=dict(os.environ,PYTHONPATH=str(tmp_path))
@@ -195,7 +196,8 @@ o.root=lambda:Path(sys.argv[2])
 print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
 """
     receipts=tmp_path/'receipts'
-    output=subprocess.check_output([sys.executable,'-c',code,str(Path(op.__file__).resolve()),str(receipts)],cwd=tmp_path,env=env,text=True)
+    # Editable installation hooks must not fill gaps in this isolated fixture.
+    output=subprocess.check_output([sys.executable,'-S','-c',code,str(Path(op.__file__).resolve()),str(receipts)],cwd=tmp_path,env=env,text=True)
     assert output.strip()=='pending'
     import hashlib
     result=receipts/hashlib.sha256(b'outlive').hexdigest()/'result.json'
