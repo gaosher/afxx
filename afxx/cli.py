@@ -34,7 +34,7 @@ def response(command, data=None, error=None):
     if command in ("init", "update") and data and "job" in data:
         status = data.get("status") or {}
         summary = {
-            key: data[key] for key in ("job", "request_id", "state", "auth", "config_save") if key in data
+            key: data[key] for key in ("job", "job_id", "state", "auth", "config_save") if key in data
         }
         if data.get("dry_run"):
             summary.update(dry_run=True, local=data["local"])
@@ -62,7 +62,7 @@ def response(command, data=None, error=None):
             "backend",
             "case_count",
             "lease_expires_at",
-            "request_id",
+            "request_key",
         )
         data = {key: data[key] for key in fields if key in data}
     if isinstance(data, dict):
@@ -74,8 +74,6 @@ def response(command, data=None, error=None):
             data.update({key: value for key, value in status.items() if key not in data})
     if command == "deploy" and isinstance(data, dict):
         data.pop("job_id", None)
-    if command == "status" and isinstance(data, dict) and "job_id" in data:
-        data["request_id"] = data.pop("job_id")
     return {
         "schema_version": 1,
         "ok": error is None,
@@ -134,7 +132,7 @@ def parse_arguments():
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
-        "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 request_id 归组",
+        "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 workflow_id 归组",
         "status": "远端工作流：查询 workflow 任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
         "issue-preview": "问题验证：查看复现用例和失败摘要",
@@ -194,10 +192,10 @@ def parse_arguments():
         )
         if name in ("init", "update", *jobs) or name == "doctor":
             cmd.add_argument("--dry-run", action="store_true")
-        if name in jobs or name == "issue-claim":
-            cmd.add_argument("--request-id")
-        if name in ("issue-submit-summary", "issue-release"):
-            cmd.add_argument("--request-key", help="平台去重键；默认按操作、租约和内容自动生成")
+        if name in jobs:
+            cmd.add_argument("--workflow-id")
+        if name in ("issue-claim", "issue-submit-summary", "issue-release"):
+            cmd.add_argument("--request-key", help="平台去重键；claim 默认随机生成，其他操作按上下文生成")
         if name in clients:
             cmd.add_argument("--full", action="store_true", help="包含历史会话和清理记录")
             cmd.add_argument("--timeout", type=float, default=300, help="等待生命周期完成的秒数，默认 300；超时不强杀")
@@ -210,7 +208,7 @@ def parse_arguments():
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="deploy-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
-                query.add_argument("--request-id", required=True)
+                query.add_argument("--workflow-id", required=True)
                 if action in ("status", "wait"):
                     query.add_argument("--run", type=int)
                 if action == "wait":
@@ -279,10 +277,10 @@ def parse_arguments():
             selector.add_argument("--exec-uuids", nargs="+", help="批量查询 1..20 个执行 UUID，最多 4 个并发")
         if name == "verify-submit":
             selector = cmd.add_mutually_exclusive_group(required=True)
-            selector.add_argument("--request-id", help="修复分组；验证当前安装的包")
+            selector.add_argument("--workflow-id", help="修复分组；验证当前安装的包")
             selector.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口")
         if name in ("evidence-list", "evidence-read"):
-            cmd.add_argument("--request-id", required=True)
+            cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
             cmd.add_argument("--offset", type=int, default=0)
         if name == "evidence-read":
@@ -290,7 +288,9 @@ def parse_arguments():
             cmd.add_argument("--limit", type=int, default=8192, help="bytes, maximum 65536")
             cmd.add_argument("--sha256", help="hash from previous read; reject changed file")
         if name == "status":
-            cmd.add_argument("--request-id", required=True)
+            selector = cmd.add_mutually_exclusive_group(required=True)
+            selector.add_argument("--workflow-id", help="修复分组；需同时指定 --type")
+            selector.add_argument("--job-id", dest="job", help="底层执行 job ID")
             cmd.add_argument("--type", choices=("deploy",), help="按修复分组查询部署；复跑使用 replay status")
             cmd.add_argument("--run", type=int, help="分组轮次；省略为最新轮次")
             detail = cmd.add_mutually_exclusive_group()
@@ -311,7 +311,7 @@ def parse_arguments():
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="replay-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
-                query.add_argument("--request-id", required=True)
+                query.add_argument("--workflow-id", required=True)
                 if action == "status":
                     query.add_argument("--run", type=int)
                     query.add_argument("--full", action="store_true")
@@ -356,7 +356,8 @@ def parse_arguments():
     parser.set_defaults(
         issue_id=None,
         job=None,
-        request_id=None,
+        workflow_id=None,
+        request_key=None,
         dry_run=False,
         detach=False,
         seeds_file=None,
@@ -366,7 +367,8 @@ def parse_arguments():
     if args.command == "replay":
         workflow_common.require_code(args.seed or args.seeds_file, "INVALID_ARGUMENT", "replay requires --seed or --seeds-file")
     if args.command == "status":
-        args.job = args.request_id
+        workflow_common.require_code((args.workflow_id is not None) == (args.type is not None),
+                                     "INVALID_ARGUMENT", "--workflow-id requires --type; --job-id cannot use --type")
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("replay-"):
@@ -416,10 +418,10 @@ def main():
     if args.job is not None:
         workflow_common.validate_job_id(args.job)
     workflow_common.require_code(
-        args.request_id is None
-        or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.request_id),
+        args.workflow_id is None
+        or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.workflow_id),
         "INVALID_ARGUMENT",
-        "request-id 必须为 1–128 位字母、数字、下划线、点或连字符。",
+        "workflow-id 必须为 1–128 位字母、数字、下划线、点或连字符。",
     )
     try:
         scope = "full"
@@ -459,13 +461,13 @@ def main():
         workflow_jobs.local_preflight("status")
         if args.command == "deploy-wait":
             from afxx.deploy_wait import wait_for_deploy
-            return wait_for_deploy(c, args.request_id, args.run, timeout=args.timeout)
-        return deploy_runs.list_runs(c, args.request_id) if args.command == "deploy-list" else deploy_runs.status(c, args.request_id, args.run, full=args.full)
+            return wait_for_deploy(c, args.workflow_id, args.run, timeout=args.timeout)
+        return deploy_runs.list_runs(c, args.workflow_id) if args.command == "deploy-list" else deploy_runs.status(c, args.workflow_id, args.run, full=args.full)
     if args.command.startswith("replay-"):
         workflow_jobs.local_preflight("status")
         if args.command == "replay-list":
-            return replay_runs.list_runs(c, args.request_id)
-        return replay_runs.status(c, args.request_id, args.run, full=args.full)
+            return replay_runs.list_runs(c, args.workflow_id)
+        return replay_runs.status(c, args.workflow_id, args.run, full=args.full)
     if args.command.startswith("client-"):
         workflow_common.require_code(math.isfinite(args.timeout) and 0 < args.timeout <= 3600,
                                      "INVALID_ARGUMENT", "client timeout must be in (0, 3600]")
@@ -501,10 +503,12 @@ def main():
         if args.command == "issue-cases":
             return platform.issue_cases(c, args.issue_id, role=args.role, after=args.after)
         if args.command == "issue-claim":
-            request_id = args.request_id or uuid.uuid4().hex
-            if args.request_id is None:
-                print(f"issue claim --request-id {request_id}", file=sys.stderr, flush=True)
-            return platform.claim(c, request_id, issue_id=args.issue_id)
+            workflow_common.require_code(args.request_key is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.request_key),
+                                         "INVALID_ARGUMENT", "invalid request-key")
+            request_key = args.request_key or uuid.uuid4().hex
+            if args.request_key is None:
+                print(f"issue claim --request-key {request_key}", file=sys.stderr, flush=True)
+            return platform.claim(c, request_key, issue_id=args.issue_id)
         if args.command == "verify-wait":
             from afxx.verify_wait import wait_for_verify
             return wait_for_verify(c, args.issue_id, args.round_no, timeout=args.timeout)
@@ -521,10 +525,10 @@ def main():
         if args.command == "verify-status":
             return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full)
         workflow_jobs.local_preflight("status")
-        if args.request_id:
+        if args.workflow_id:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
             lease = platform.claimed(c, args.issue_id)
-            return workflow_jobs.verify_current(c, args.request_id, {key: lease[key] for key in ("id", "lease_id")})
+            return workflow_jobs.verify_current(c, args.workflow_id, {key: lease[key] for key in ("id", "lease_id")})
         directory = str(workflow_common.remote_job(c, args.job))
         lease = platform.claimed(c, args.issue_id) if args.issue_id else None
         context = {key: lease[key] for key in ("id", "lease_id")} if lease else None
@@ -552,7 +556,7 @@ def main():
             },
         }
     if args.command in ("evidence-list", "evidence-read"):
-        return replay_runs.evidence(c, args.request_id, args.run, args.command.split("-", 1)[1],
+        return replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1],
             path=getattr(args, "path", None), offset=args.offset,
             limit=getattr(args, "limit", 8192), sha256=getattr(args, "sha256", None))
     if args.command == "status":
@@ -566,7 +570,7 @@ def main():
         workflow_common.require_code(args.run is None or args.type is not None,
                                      "INVALID_ARGUMENT", "--run requires --type")
         if args.type is not None:
-            return run_groups.status(c, args.request_id, args.type, args.run, wait=args.wait,
+            return run_groups.status(c, args.workflow_id, args.type, args.run, wait=args.wait,
                                      since=args.since, timeout=args.timeout if args.timeout is not None else 30,
                                      attempt_id=args.attempt, fields=fields)
         c = workflow_config.frozen_config(c, args.job)
@@ -606,8 +610,8 @@ def main():
             request["no_upload"] = True
         if args.backends:
             request["backends"] = args.backends
-        from afxx.run_groups import auto_request_id
-        return replay_runs.submit(c, request, args.request_id or auto_request_id(c, "replay"), args.dry_run)
+        from afxx.run_groups import auto_workflow_id
+        return replay_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "replay"), args.dry_run)
     if args.command == "deploy":
         request["ignore_client"] = args.ignore_client
         if args.force:
@@ -622,17 +626,17 @@ def main():
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
     elif args.command == "deploy":
-        from afxx.run_groups import auto_request_id
-        data = deploy_runs.submit(c, request, args.request_id or auto_request_id(c, "deploy"), args.dry_run)
+        from afxx.run_groups import auto_workflow_id
+        data = deploy_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "deploy"), args.dry_run)
     else:
-        data = workflow_jobs.submit(c, request, args.request_id or uuid.uuid4().hex, args.dry_run)
+        data = workflow_jobs.submit(c, request, uuid.uuid4().hex, args.dry_run)
     if (
         args.command
         in ("init", "update", "deploy")
         and not args.dry_run
         and not getattr(args, "detach", False)
     ):
-        label = f"deploy {data['request_id']} run {data['run']}" if args.command == "deploy" else f"{args.command} job {data['job']}"
+        label = f"deploy {data['workflow_id']} run {data['run']}" if args.command == "deploy" else f"{args.command} job {data['job']}"
         print(
             f"{label} (Ctrl+C stops viewing)",
             file=sys.stderr,

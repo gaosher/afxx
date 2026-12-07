@@ -124,13 +124,13 @@ afxx env update --<组件> <version/yyyymmdd>
 | Triton Ascend | `--triton-ascend` |
 | CANN Toolkit / OPS | `--cann` / 配套 `--ops` |
 
-更新只处理指定组件。版本格式、组合限制和配置回写见[配置说明](docs/CONFIGURATION.md)。环境任务断线后可用 `afxx status --request-id <返回的ENV任务ID>` 查询。
+更新只处理指定组件。版本格式、组合限制和配置回写见[配置说明](docs/CONFIGURATION.md)。环境任务断线后可用 `afxx status --job-id <返回的ENV任务ID>` 查询。
 
 ### 源码部署
 
 ```bash
-afxx deploy --request-id repair-F001
-afxx deploy status --request-id repair-F001
+afxx deploy --workflow-id repair-F001
+afxx deploy status --workflow-id repair-F001
 ```
 
 同步本地源码、构建并安装到远端，默认显示实时日志；Ctrl+C 只停止查看。未变化的源码和已验证安装包可自动复用。`--detach` 后台提交，`--force` 强制重新同步与构建，`--clean` 清理 build 后重建，`--source` 指定另一源码目录。完整选项见[部署参考](docs/afxx-commands.md#deploy)。
@@ -157,14 +157,14 @@ AFXX 默认指定 `af-mlir`，每次 replay 提交新一轮复跑。客户端需
 
 ```bash
 # 单个 seed，采集 dump，结果仅留在远端
-afxx replay --request-id repair-F001 --seed <seed> --dump --no-upload
+afxx replay --workflow-id repair-F001 --seed <seed> --dump --no-upload
 
 # 批量 seed，每个 seed 分别跑两个后端
-afxx replay --request-id repair-F001 --seeds-file /absolute/path/seeds.txt \
+afxx replay --workflow-id repair-F001 --seeds-file /absolute/path/seeds.txt \
   --backend af-legacy --backend af-mlir --no-upload
 
 # 查询摘要；单例详细结果加 --full
-afxx replay status --request-id repair-F001
+afxx replay status --workflow-id repair-F001
 ```
 
 `--no-upload` 使用本轮私有结果数据库；省略时由 client 配置决定是否上传。流程成功仅表示结果收集完整，用例失败看 `failed_seeds` 和详细结果。
@@ -172,8 +172,8 @@ afxx replay status --request-id repair-F001
 #### 定位 dump 与结果
 
 ```bash
-afxx evidence list --request-id repair-F001 --run <run>
-afxx evidence read --request-id repair-F001 --run <run> --path <返回的路径>
+afxx evidence list --workflow-id repair-F001 --run <run>
+afxx evidence read --workflow-id repair-F001 --run <run> --path <返回的路径>
 ```
 
 `--dump` 开启采集，目录由 AFX 管理，目前不能单独重定向。状态判定、私有结果和证据分页见[Agent 操作约定](docs/AGENT_USAGE.md#复跑单例结果与上传)。
@@ -222,7 +222,7 @@ afxx mcp upgrade --agent codex
 
 ### 远端目录结构
 
-同一修复流程可为 deploy/replay 使用相同 `--request-id` 归组，两者各自递增 run。远端执行现场、本地查询索引和清理规则见[任务记录](docs/TASK_RECORDS.md)。
+同一修复流程可为 deploy/replay 使用相同 `--workflow-id` 归组，两者各自递增 run。远端执行现场、本地查询索引和清理规则见[任务记录](docs/TASK_RECORDS.md)。
 
 ## 开发、测试与发布
 

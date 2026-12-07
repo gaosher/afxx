@@ -29,15 +29,22 @@ def error(code, message):
             'error': {'code': code, 'message': message}}
 
 
-def status(request_id, full=False):
+def status(operation_id, full=False):
     _CHILDREN[:] = [child for child in _CHILDREN if child.poll() is None]
-    identity = hashlib.sha256(request_id.encode()).hexdigest()
+    identity = hashlib.sha256(operation_id.encode()).hexdigest()
     directory = root() / identity
     if not (directory/'request.json').exists():
-        return error('OPERATION_NOT_FOUND', 'No local MCP invocation for this request_id')
+        return error('OPERATION_NOT_FOUND', 'No local MCP invocation for this operation_id')
     request = json.loads((directory/'request.json').read_text())
-    data = {'request_id': request_id, 'operation_id': identity, 'command': request['command'],
+    data = {'operation_id': operation_id, 'command': request['command'],
             'config': request['config'], 'log': str(directory/'stderr.log')}
+    if request['command'] in ('deploy', 'deploy wait', 'verify submit'):
+        arguments = request['input']['arguments']
+        for index, argument in enumerate(arguments):
+            if argument in ('--workflow-id', '--request-id') and index + 1 < len(arguments):
+                data['workflow_id'] = arguments[index + 1]
+            elif argument.startswith(('--workflow-id=', '--request-id=')):
+                data['workflow_id'] = argument.split('=', 1)[1]
     if (directory/'result.json').exists():
         result = json.loads((directory/'result.json').read_text())
         data.update(state='completed', result=result)
@@ -58,6 +65,19 @@ def status(request_id, full=False):
         if (directory/'result.json').exists():
             data.update(state='completed',result=json.loads((directory/'result.json').read_text()))
             data.pop('recovery',None)
+    # Read receipts written before the public ID names were separated. Leave the
+    # stored result and nested AFX protocol payloads unchanged.
+    if isinstance(data.get('result'), dict):
+        result_data = data['result'].get('data')
+        if isinstance(result_data, dict) and 'request_id' in result_data:
+            command = data['result'].get('command', request['command']).replace('-', ' ')
+            if command == 'issue claim':
+                key = 'request_key'
+            elif command.startswith(('deploy', 'replay', 'verify', 'evidence')) or 'run' in result_data:
+                key = 'workflow_id'
+            else:
+                key = 'job_id'
+            result_data[key] = result_data.pop('request_id')
     if not full:
         from afxx.query_views import operation_result
         data.pop('config', None)
@@ -67,34 +87,34 @@ def status(request_id, full=False):
     return {'schema_version':1, 'ok':True, 'command':'mcp operation', 'data':data, 'error':None}
 
 
-def submit(command, arguments, config, request_id):
+def submit(command, arguments, config, operation_id):
     import fcntl
     os.umask(0o077)
     base = root()
     base.mkdir(parents=True, exist_ok=True)
-    identity = hashlib.sha256(request_id.encode()).hexdigest() if request_id is not None else None
+    identity = hashlib.sha256(operation_id.encode()).hexdigest() if operation_id is not None else None
     directory = base / identity if identity else None
     config_path = Path(config) if config else None
     config_hash = hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path and config_path.is_file() else None
     expected = dict(command=command, arguments=arguments, config=config, config_sha256=config_hash, cwd=os.getcwd())
     with (base/'.lock').open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        if request_id is None:
+        if operation_id is None:
             from afxx.common import timestamp_id
             prefix = 'ENV-' + command.split()[1].upper() + '-'
             while True:
-                request_id = prefix + timestamp_id()
-                identity = hashlib.sha256(request_id.encode()).hexdigest()
+                operation_id = prefix + timestamp_id()
+                identity = hashlib.sha256(operation_id.encode()).hexdigest()
                 directory = base / identity
                 if not directory.exists():
                     break
         if directory.exists():
             request = json.loads((directory/'request.json').read_text())
             if request['input'] != expected:
-                return error('REQUEST_CONFLICT', 'request_id is already bound to another command, configuration or arguments')
-            return status(request_id)
+                return error('REQUEST_CONFLICT', 'operation_id is already bound to another command, configuration or arguments')
+            return status(operation_id)
         directory.mkdir(mode=0o700)
-        write(directory/'request.json', dict(request_id=request_id, command=command, config=config,
+        write(directory/'request.json', dict(operation_id=operation_id, command=command, config=config,
               input=expected, submitted_at=time.time()))
         try:
             with (directory/'stderr.log').open('ab') as log:
@@ -106,7 +126,7 @@ def submit(command, arguments, config, request_id):
                 write(directory/'request.json', request)
         except OSError:
             write(directory/'result.json', error('OPERATION_LAUNCH_FAILED', 'Could not launch local CLI worker; inspect operation log'))
-    return status(request_id)
+    return status(operation_id)
 
 
 def worker(directory):

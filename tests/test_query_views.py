@@ -101,14 +101,14 @@ def test_operation_completion_does_not_replace_business_state(tmp_path, monkeypa
     monkeypatch.setattr(op, 'root', lambda: tmp_path)
     directory = tmp_path / hashlib.sha256(b'operation').hexdigest()
     directory.mkdir()
-    op.write(directory / 'request.json', {'command': 'deploy', 'config': '/config'})
+    op.write(directory / 'request.json', {'command': 'deploy', 'config': '/config', 'input': {'arguments': ['deploy', '--workflow-id', 'F001']}})
     error = {'code': 'REMOTE_FAILURE', 'message': 'diagnostic ' * 200} if state == 'failed' else None
-    raw = {'ok': state != 'failed', 'data': {'state': state, 'request_id': 'F001', 'run': 2}, 'error': error}
+    raw = {'ok': state != 'failed', 'data': {'state': state, 'workflow_id': 'F001', 'run': 2}, 'error': error}
     op.write(directory / 'result.json', raw)
     data = op.status('operation')['data']
     assert data['state'] == 'completed'
     assert data['result']['data']['state'] == state
-    assert data['result']['data']['request_id'] == 'F001'
+    assert data['result']['data']['workflow_id'] == 'F001'
     if error:
         assert data['result']['error']['code'] == error['code']
         assert data['result']['error']['message'] == error['message'][:1500]

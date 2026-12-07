@@ -25,7 +25,7 @@
 └── workflow-results/<执行ID>/ replay 结果与证据归档目录
 ```
 
-同一修复流程可为 deploy 和 replay 显式传入相同的 `--request-id`（如 `repair-F001`），将记录归入同一目录。两者各自递增 `run`，不要求一一对应；省略 `--request-id` 时，每次提交创建新分组。
+同一修复流程可为 deploy 和 replay 显式传入相同的 `--workflow-id`（如 `repair-F001`），将记录归入同一目录。两者各自递增 `run`，不要求一一对应；省略 `--workflow-id` 时，每次提交创建新分组。
 
 任务目录仅展示常用文件，实际内容随操作类型变化。`env check` 不创建任务目录。原有执行记录不搬迁，仍可按原索引查询。
 
@@ -76,7 +76,7 @@ AFX client 数据目录由 AFX 自己管理，不随 afxx_root 改变；实际 h
 | 本地 `local.state_dir/requests/` | 部署等提交的幂等记录 |
 | 本地 `local.state_dir/deploy-groups/`、`replay-groups/` | 本地加锁分配轮次及历史索引 |
 | 本地 `local.state_dir/issues/` | issue 领取记录及修复材料 |
-| 远端 `workflow-state/<request_id>/{deploy,replay}/run-N/` | 冻结配置、请求、状态、环境、日志、报告及本轮 AF run 包 |
+| 远端 `workflow-state/<workflow_id>/{deploy,replay}/run-N/` | 冻结配置、请求、状态、环境、日志、报告及本轮 AF run 包 |
 | AFX 当前 home 的 `runs/`、`retest/`、`debug/` | 执行会话、共享复测队列和 dump |
 | 旧底层 status 返回的 `evidence_path` | 兼容查询下载的报告与日志；replay status 不下载 |
 

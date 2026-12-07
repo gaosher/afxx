@@ -28,7 +28,7 @@ def test_uncertain_submission_keeps_round_and_can_query(cfg, monkeypatch):
     monkeypatch.setattr(jobs, "submit", fail)
     with pytest.raises(common.WorkflowError) as error:
         deploy_runs.submit(cfg, {"command": "deploy"}, "repair")
-    assert error.value.data == {"request_id": "repair", "run": 1, "state": "submission_unknown"}
+    assert error.value.data == {"workflow_id": "repair", "run": 1, "state": "submission_unknown"}
     monkeypatch.setattr(jobs, "query_job", lambda *a: {"state": "success", "result.json": {"runtime": {"hash": "A"}}})
     shown = deploy_runs.status(cfg, "repair", 1, full=True)
     assert shown["result"]["runtime"]["hash"] == "A"
@@ -42,16 +42,16 @@ def test_deploy_query_routes(cfg, monkeypatch, action):
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(jobs, "submit", lambda *a: {"state": "prepared"})
     deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", action, "--request-id", "repair"])
-    assert cli.main()["request_id"] == "repair"
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--ignore-client", action, "--request-id", "repair"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", action, "--workflow-id", "repair"])
+    assert cli.main()["workflow_id"] == "repair"
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--ignore-client", action, "--workflow-id", "repair"])
     with pytest.raises(common.WorkflowError, match="不接受执行参数"):
         cli.parse_arguments()
 
 
 def test_public_receipt_keeps_group_and_run():
-    result = cli.response("deploy", {"request_id": "repair", "run": 2, "job": "internal", "status": {"job": "internal", "state": "success"}})
-    assert result["data"] == {"request_id": "repair", "run": 2, "state": "success", "available_details": []}
+    result = cli.response("deploy", {"workflow_id": "repair", "run": 2, "job": "internal", "status": {"job": "internal", "state": "success"}})
+    assert result["data"] == {"workflow_id": "repair", "run": 2, "state": "success", "available_details": []}
 
 
 def test_mcp_deploy_allocates_invocations_for_same_group(monkeypatch):
@@ -60,14 +60,14 @@ def test_mcp_deploy_allocates_invocations_for_same_group(monkeypatch):
     calls = []
     def submit(command, args, path, key):
         calls.append((args, key))
-        return {"ok": True, "data": {"request_id": key}}
+        return {"ok": True, "data": {"operation_id": key}}
     monkeypatch.setattr(op, "submit", submit)
     server = m.create_server("/config")
     for _ in range(2):
-        result = call(server, "afxx_deploy", {"request_id": "repair"})
-        assert result.structuredContent["data"]["group_request_id"] == "repair"
+        result = call(server, "afxx_deploy", {"workflow_id": "repair"})
+        assert result.structuredContent["data"]["workflow_id"] == "repair"
     assert calls[0][1] != calls[1][1]
-    assert all(args[-2:] == ["--request-id", "repair"] for args, _ in calls)
+    assert all(args[args.index("--workflow-id") + 1] == "repair" for args, _ in calls)
 
 
 def test_mcp_verify_current_group_and_conflicting_id(monkeypatch):
@@ -76,12 +76,12 @@ def test_mcp_verify_current_group_and_conflicting_id(monkeypatch):
     seen = []
     monkeypatch.setattr(op, "submit", lambda *args: seen.append(args) or {"ok": True, "data": {}})
     server = m.create_server("/config")
-    result = call(server, "afxx_verify", {"action": "submit", "issue_id": "F152", "request_id": "repair"})
+    result = call(server, "afxx_verify", {"action": "submit", "issue_id": "F152", "workflow_id": "repair"})
     assert not result.isError
-    assert seen[0][1][-2:] == ["--request-id", "repair"]
+    assert seen[0][1][-2:] == ["--workflow-id", "repair"]
     assert "--job-id" not in seen[0][1]
     assert seen[0][3] != "repair"
-    result = call(server, "afxx_run", {"command": "verify submit", "request_id": "repair", "arguments": ["--issue-id", "F152", "--request-id", "other"]})
+    result = call(server, "afxx_run", {"command": "verify submit", "workflow_id": "repair", "arguments": ["--issue-id", "F152", "--workflow-id", "other"]})
     assert result.structuredContent["error"]["code"] == "REQUEST_CONFLICT"
     assert len(seen) == 1
 
@@ -141,7 +141,7 @@ def test_remote_path_collision_is_rejected_before_upload(cfg, monkeypatch, tmp_p
 @pytest.mark.parametrize("group,run", [("../escape", 1), ("repair", 0), ("repair", True)])
 def test_grouped_path_rejects_invalid_components(group, run):
     with pytest.raises(common.WorkflowError):
-        common.grouped_path({"command": "deploy", "request_id": group, "run": run}, "execution")
+        common.grouped_path({"command": "deploy", "workflow_id": group, "run": run}, "execution")
 
 
 def test_show_compact_preserves_diagnostics_and_full_details(cfg, monkeypatch):
@@ -170,7 +170,7 @@ def test_show_compact_preserves_diagnostics_and_full_details(cfg, monkeypatch):
 
 
 def test_status_full_argument(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx','deploy','status','--request-id','repair','--full'])
+    monkeypatch.setattr(sys, 'argv', ['afxx','deploy','status','--workflow-id','repair','--full'])
     assert cli.parse_arguments().full is True
 
 
@@ -179,8 +179,8 @@ def test_status_full_argument(monkeypatch):
 def test_group_status_resolves_once_without_evidence(cfg, monkeypatch, kind, wait):
     monkeypatch.setattr(run_groups, "history_config", lambda c, *a: c)
     selections=[]
-    def select(c, request_id, run, selected_kind):
-        selections.append((request_id,run,selected_kind))
+    def select(c, workflow_id, run, selected_kind):
+        selections.append((workflow_id,run,selected_kind))
         return {'execution':'internal','run':3,'dry_run':False}
     monkeypatch.setattr(run_groups,'select',select)
     def query(c, execution, **kwargs):
@@ -193,7 +193,7 @@ def test_group_status_resolves_once_without_evidence(cfg, monkeypatch, kind, wai
     monkeypatch.setattr(jobs,'localize_replay',lambda *a:pytest.fail('must not download'))
     result=run_groups.status(cfg,'repair',kind,wait=wait)
     assert selections == [('repair',None,kind)]
-    assert result['request_id']=='repair' and result['run']==3
+    assert result['workflow_id']=='repair' and result['run']==3
     assert result['task_type']==kind and result['state']=='success'
     assert 'job_id' not in result
 
@@ -201,11 +201,11 @@ def test_group_status_resolves_once_without_evidence(cfg, monkeypatch, kind, wai
 def test_cli_group_status(cfg, monkeypatch):
     monkeypatch.setattr(cli.workflow_config,'config',lambda *a:cfg)
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
-    monkeypatch.setattr(run_groups,'status',lambda c,r,k,n,**kw: {'request_id':r,'task_type':k,'run':n})
-    monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--type','deploy','--run','2'])
-    assert cli.main()=={'request_id':'repair','task_type':'deploy','run':2}
-    monkeypatch.setattr(sys,'argv',['afxx','status','--request-id','repair','--run','2'])
-    with pytest.raises(common.WorkflowError,match='--run requires --type'):
+    monkeypatch.setattr(run_groups,'status',lambda c,r,k,n,**kw: {'workflow_id':r,'task_type':k,'run':n})
+    monkeypatch.setattr(sys,'argv',['afxx','status','--workflow-id','repair','--type','deploy','--run','2'])
+    assert cli.main()=={'workflow_id':'repair','task_type':'deploy','run':2}
+    monkeypatch.setattr(sys,'argv',['afxx','status','--workflow-id','repair','--run','2'])
+    with pytest.raises(common.WorkflowError,match='--workflow-id requires --type'):
         cli.main()
 
 
@@ -241,22 +241,22 @@ def test_grouped_status_cleans_local_snapshot(cfg):
 @pytest.mark.parametrize("name", ["requests", "issues", "verification", "deploy-groups", "replay-groups", "mcp-operations"])
 def test_group_cannot_use_shared_state_directory(name):
     with pytest.raises(common.WorkflowError):
-        common.grouped_path({"command": "deploy", "request_id": name, "run": 1}, "execution")
+        common.grouped_path({"command": "deploy", "workflow_id": name, "run": 1}, "execution")
 
 
 def test_deploy_status_uses_compact_group_query(cfg, monkeypatch):
     monkeypatch.setattr(cli.workflow_config, "config", lambda *a: cfg)
     monkeypatch.setattr(jobs, "local_preflight", lambda *a: None)
-    def status(c, request_id, run, full=False):
-        assert (request_id, run, full) == ("repair", 2, False)
-        return {"request_id": request_id, "run": run, "state": "running"}
+    def status(c, workflow_id, run, full=False):
+        assert (workflow_id, run, full) == ("repair", 2, False)
+        return {"workflow_id": workflow_id, "run": run, "state": "running"}
     monkeypatch.setattr(deploy_runs, "status", status)
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "status", "--request-id", "repair", "--run", "2"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "status", "--workflow-id", "repair", "--run", "2"])
     assert cli.main()["state"] == "running"
 
 
 def test_deploy_show_removed(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "show", "--request-id", "repair"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "show", "--workflow-id", "repair"])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
 
@@ -267,8 +267,23 @@ def test_automatic_timestamp_group_reservation(cfg, monkeypatch):
     assert re.fullmatch(r'[0-9]{8}T[0-9]{12}Z', common.timestamp_id())
     stamps = iter(['20261203T120000000001Z', '20261203T120000000001Z', '20261203T120000000002Z'])
     monkeypatch.setattr(common, 'timestamp_id', lambda: next(stamps))
-    first = run_groups.auto_request_id(cfg, 'deploy')
-    second = run_groups.auto_request_id(cfg, 'deploy')
+    first = run_groups.auto_workflow_id(cfg, 'deploy')
+    second = run_groups.auto_workflow_id(cfg, 'deploy')
     assert first == 'DEPLOY-20261203T120000000001Z'
     assert second == 'DEPLOY-20261203T120000000002Z'
     assert run_groups.load(cfg, first, 'deploy')['runs'] == []
+
+
+@pytest.mark.parametrize('kind', ['deploy', 'replay'])
+def test_legacy_group_history_and_new_runs_share_identity(cfg, kind):
+    submit = deploy_runs.submit if kind == 'deploy' else replay_runs.submit
+    first = submit(cfg, {'command': kind, **({'seeds': ['ABC']} if kind == 'replay' else {})}, 'repair', True)
+    path = run_groups._path(cfg, 'repair', kind)
+    legacy = common.read(path)
+    legacy['request_id'] = legacy.pop('workflow_id')
+    common.write(path, legacy)
+    second = submit(cfg, {'command': kind, **({'seeds': ['ABC']} if kind == 'replay' else {})}, 'repair', True)
+    assert (first['run'], second['run'], second['workflow_id']) == (1, 2, 'repair')
+    assert run_groups.select(cfg, 'repair', 1, kind)['run'] == 1
+    assert 'request_id' not in run_groups.load(cfg, 'repair', kind)
+    assert common.grouped_path({'command': kind, 'request_id': 'repair', 'run': 1}, 'legacy-job') == f'repair/{kind}/run-1'

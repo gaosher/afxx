@@ -446,7 +446,7 @@ def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
         raise RuntimeError("actual environment capture reached")
     monkeypatch.setattr(workflow_execution, "record_environment", capture)
     with pytest.raises(RuntimeError, match="actual environment capture reached"):
-        workflow_execution.replay(cfg, tmp_path, {"request_id": "repair", "run": 1, "seeds": ["123"]})
+        workflow_execution.replay(cfg, tmp_path, {"workflow_id": "repair", "run": 1, "seeds": ["123"]})
 
 
 def test_dependency_report_collects_import_failures_and_prefix(cfg, monkeypatch):
@@ -1039,7 +1039,7 @@ def test_replay_dump_override_is_frozen_without_editing_config(cfg, tmp_path, co
     path.write_text(original)
     result = subprocess.run(
         [sys.executable, "-m", "afxx.cli", "replay", "--config", str(path),
-         "--request-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--dry-run",
+         "--workflow-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--dry-run",
          *(["--dump"] if flag else [])], capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr

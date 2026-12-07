@@ -40,7 +40,7 @@ afxx env init --config /path/config.yaml
 | `help` | 查看顶层命令 | 本地 |
 | `doctor` | 检查配置、本地工具、npussh 登录 | 本地检查 |
 | `deploy` | 同步源码，构建并安装 AF | 默认跟随日志，可 `--detach` |
-| `replay` | 通过 afx replay 复跑 seed | 异步，每次返回 request_id/run |
+| `replay` | 通过 afx replay 复跑 seed | 异步，每次返回 workflow_id/run |
 | `status` | 查询任务状态 / 单次执行 / 等待变化 | 查询 |
 
 ### `config`
@@ -108,27 +108,29 @@ afxx env init --config /path/config.yaml
 | --- | --- | --- |
 | `-h` / `--help` | 所有命令及命令分组 | 显示帮助；不读取配置，不连接远端 |
 | `--config PATH` | 除 `help`、`config init` 外的业务命令 | 默认 `~/.config/afxx/config.yaml`。仅使用显式指定或默认路径，**不会**查找工作目录或配置环境变量 |
-| `--request-id ID` | `deploy`、`replay`、`status`、`issue claim` | 见下方规则 |
-| `--request-key KEY` | `issue release`、`issue submit-summary` | 可选，默认按操作、平台、issue、租约及内容生成稳定去重键 |
+| `--workflow-id ID` | `deploy`、`replay`、`status --type deploy`、`verify submit`、`evidence list/read` | 见下方规则 |
+| `--request-key KEY` | `issue claim/release/submit-summary` | 可选；claim 默认生成随机键，其他操作按上下文生成稳定键，重试沿用原键 |
 | `--dry-run` | `env init/update`、`deploy`、`replay`、`doctor` | 默认关闭；跳过远端连接，见 [第 10 节](#10-dry-run-说明) |
 | `--detach` | `env init`、`env update`、`deploy` | 默认关闭（CLI 跟随日志直到结束）。开启后提交即返回，用 `status` 查询。MCP 下自动开启 |
-| `verify submit` | `--request-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `verify submit` | `--workflow-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 
-**`--request-id` 规则**
+**`--workflow-id` 规则**
 
 - 格式：1–128 位字母、数字、`_`、`.`、`-`。
 - deploy/replay 省略时自动生成新分组；查询命令需指定已有 ID。
-- 网络重试：复用原 ID。
-- 配置或参数发生变化：使用新 ID。
+- 修改源码或配置后继续使用同一 workflow_id，每次 deploy/replay 提交新增 run。
+- 断线先查询原分组或操作回执，不盲目重新提交。
 
 ## 4. ID 类型对照
+
+AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `workflow_id` / `--workflow-id`，MCP 操作回执改用 `operation_id`，底层执行查询改用 `job_id` / `--job-id`，领取请求改用 `request_key` / `--request-key`。更新调用方后重启 MCP 服务以刷新工具参数。历史分组和回执目录不搬迁，旧记录仍可读取；查询旧 MCP 回执时，将原返回的 `request_id` 值作为 `operation_id`，不要使用旧的目录哈希字段。AFX 自身协议中的 `request_id` 保持不变。
 
 四类 ID 容易混淆，不可互换：
 
 | ID | 示例 / 格式 | 用在哪里 |
 | --- | --- | --- |
 | 平台问题 ID | `F152` | `issue *` 命令的 `--issue-id` |
-| AFXX job ID | 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests） | fuzz 的 `--job-id` 或旧 verify 兼容入口；deploy/replay 使用 request_id/run |
+| AFXX job ID | 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests） | status 的 `--job-id` 或旧 verify 兼容入口；deploy/replay 使用 workflow_id/run |
 | AFX attempt ID | AFX 单次执行 ID | `status --attempt` |
 | 平台 exec UUID | 平台返回的 exec_uuid，未必为标准 UUID；8–64 位字母、数字、`_`、`-` | `case execution --exec-uuid`（不接受数字 exec_id 或 AFXX job ID） |
 
@@ -136,11 +138,11 @@ afxx env init --config /path/config.yaml
 
 | 命令 | `--job-id` 指向 |
 | --- | --- |
-| `replay` | 不引用 job，使用流程 request_id |
-| `verify submit` | `--request-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `replay` | 不引用 job，使用流程 workflow_id |
+| `verify submit` | `--workflow-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 | `status` | 要查询的任务 |
 | `status --attempt` | **replay** job |
-| `evidence list/read` | replay 的 request_id/run |
+| `evidence list/read` | replay 的 workflow_id/run |
 
 ---
 
@@ -177,7 +179,7 @@ afxx env init --config /path/config.yaml
 
 ## 7. 部署与复跑
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<request_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(no_upload=true)`；平台 verify 不受影响。
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(no_upload=true)`；平台 verify 不受影响。
 
 ### `deploy`
 
@@ -193,7 +195,7 @@ afxx env init --config /path/config.yaml
 
 源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时在远端复制本轮快照作为回退来源，只上传任务元数据和执行代码，不上传源码；执行阶段在源码锁内重新检查，仍匹配则跳过 rsync，变化则从本轮快照恢复。`source_sync.state` 为 `reused` 或 `synced`。
 
-安装复用要求当前成功部署记录完整且未变化、源码快照哈希及 build/runtime/python_env 配置指纹一致，并在目标 Python/CANN 环境重新探测 pyautofuse、adapter、codegen 的路径和哈希。全部匹配才跳过编包、安装和客户端启停，返回 `installation_state=reused` 和 `reused_from`（原部署报告路径）。源码位置与 request_id 不参与构建指纹。旧版本记录没有指纹、身份证据缺失或不一致时照常部署，不凭版本号猜测对应关系。复用仍生成新轮次，保留原安装时间和包来源；它确认磁盘安装包身份，不代表当前所有 worker 的执行环境已经验证。
+安装复用要求当前成功部署记录完整且未变化、源码快照哈希及 build/runtime/python_env 配置指纹一致，并在目标 Python/CANN 环境重新探测 pyautofuse、adapter、codegen 的路径和哈希。全部匹配才跳过编包、安装和客户端启停，返回 `installation_state=reused` 和 `reused_from`（原部署报告路径）。源码位置与 workflow_id 不参与构建指纹。旧版本记录没有指纹、身份证据缺失或不一致时照常部署，不凭版本号猜测对应关系。复用仍生成新轮次，保留原安装时间和包来源；它确认磁盘安装包身份，不代表当前所有 worker 的执行环境已经验证。
 
 
 | 参数 | 必填 | 说明 |
@@ -202,19 +204,19 @@ afxx env init --config /path/config.yaml
 
 ### `replay`
 
-AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。 每次 AFXX 提交新建 run，返回 request_id/run；不需要部署记录。
+AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。 每次 AFXX 提交新建 run，返回 workflow_id/run；不需要部署记录。
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `--request-id ID` | 否 | 流程分组，省略生成新分组；同一 ID 多次提交自动递增 run，不去重 |
+| `--workflow-id ID` | 否 | 流程分组，省略生成新分组；同一 ID 多次提交自动递增 run，不去重 |
 | `--seed SEED` | 与 `--seeds-file` 二选一 | 单个 nnsmith seed |
 | `--seeds-file PATH` | 与 `--seed` 二选一 | 本地 seed 文件，每行一个；启用批量复跑 |
 | `--dump` | 否 | 传入 AFX 逐任务 dump；通过 evidence list/read 读取产物 |
 
 历史查询：
 
-- `replay list --request-id ID`：仅列出各轮 run、created_at、state、total、collected；total 尚未知时为 null。用 replay status 查看某轮的状态计数、seed 列表和 dump 概况。
-- `replay status --request-id ID [--run N] [--full]`：默认最新一次，返回流程状态、AFX 原始状态计数和 dump 概况；--full 返回完整结果和环境，不自动下载文件。
+- `replay list --workflow-id ID`：仅列出各轮 run、created_at、state、total、collected；total 尚未知时为 null。用 replay status 查看某轮的状态计数、seed 列表和 dump 概况。
+- `replay status --workflow-id ID [--run N] [--full]`：默认最新一次，返回流程状态、AFX 原始状态计数和 dump 概况；--full 返回完整结果和环境，不自动下载文件。
 
 replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：前者来自 AFX task failed、attempt fail/error/unsupported 或 shape correctness fail/error；后者仅来自 task cancelled 且 reason=no_autofuse_coverage。其他取消、运行中或缺失结果不据此归类。多后端结果不同时同一 seed 可出现在两个列表中；列表只包含 seed，不展开单例诊断。--full 保留完整记录。
 
@@ -224,13 +226,13 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 ### `status`
 
-三种用法，共用 `--request-id`（不再接受 --job-id/--job）：
+底层执行使用 `--job-id`；分组查询使用 `--workflow-id ID --type deploy [--run N]`，两者互斥。底层执行支持以下三种查询：
 
 | 用法 | 额外参数 | 返回 |
 | --- | --- | --- |
-| `status --request-id ID` | 无 | 运行概要，查询一次。replay 到终态时自动下载完整证据到 `/tmp`，返回 `evidence_path` 和失败基础信息 |
-| `status --request-id ID --attempt AID` | `--attempt`：AFX 执行 ID（仅用于已有内部执行记录；新 replay 使用 replay status）；`--fields A,B`：选择字段，支持 `metadata.graph` 等点路径，仅能与 `--attempt` 搭配 | 单次执行摘要或所选字段。**不触发**全量证据下载 |
-| `status --request-id ID --wait` | `--since CURSOR`：上次状态游标；`--timeout SECONDS`：默认 30，范围 (0, 50] | 状态变化、终态或简短超时回执；replay 终态会下载证据 |
+| `status --job-id ID` | 无 | 运行概要，查询一次。replay 到终态时自动下载完整证据到 `/tmp`，返回 `evidence_path` 和失败基础信息 |
+| `status --job-id ID --attempt AID` | `--attempt`：AFX 执行 ID（仅用于已有内部执行记录；新 replay 使用 replay status）；`--fields A,B`：选择字段，支持 `metadata.graph` 等点路径，仅能与 `--attempt` 搭配 | 单次执行摘要或所选字段。**不触发**全量证据下载 |
+| `status --job-id ID --wait` | `--since CURSOR`：上次状态游标；`--timeout SECONDS`：默认 30，范围 (0, 50] | 状态变化、终态或简短超时回执；replay 终态会下载证据 |
 
 约束：
 
@@ -249,11 +251,11 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `--request-id ID` | 是 | replay 流程 ID |
+| `--workflow-id ID` | 是 | replay 流程 ID |
 | `--run N` | 否 | 轮次，省略为最新一次；返回解析后的 run |
 | `--offset N` | 否 | 默认 0；非负的文件序号，翻页用返回的 `next_offset` |
 
-返回：request_id、run、远端文件清单、摘录和明确的 attempt 关联。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
+返回：workflow_id、run、远端文件清单、摘录和明确的 attempt 关联。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
 
 ### `evidence read`
 
@@ -261,7 +263,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `--request-id ID` | 是 | replay 流程 ID |
+| `--workflow-id ID` | 是 | replay 流程 ID |
 | `--run N` | 否 | 轮次，省略为最新一次；返回解析后的 run |
 | `--path PATH` | 是 | 远端证据文件的绝对路径 |
 | `--offset N` | 否 | 默认 0，必须非负，单位为字节 |
@@ -273,7 +275,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 ## 9. 平台问题与执行查询
 
 - 所有 `issue *`、`case execution` 命令都支持 `--config`。
-- claim/verify 使用 `--request-id`；release/submit-summary 使用可选的 `--request-key`，默认自动生成，旧参数不再接受。
+- verify 使用 `--workflow-id`；claim/release/submit-summary 使用可选的 `--request-key`，默认自动生成，旧参数不再接受。
 - `verify submit` 连接 NPU 采集包身份，本机提交平台请求；其余命令由本地处理，按需访问平台。`issue preview --full` 读取本地领取回执。
 - preview、renew、submit-summary 需要本地领取记录；verify submit 需要已领取问题。detail、verify status/wait 和 case execution 不要求先领取。
 
@@ -281,7 +283,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 | 命令 | 必填参数 | 可选参数与说明 |
 | --- | --- | --- |
-| `issue claim` | `--issue-id ID` | 必须明确指定问题。自动生成的 request-id 会在请求前输出，**重试需保留** |
+| `issue claim` | `--issue-id ID` | 必须明确指定问题。自动生成的 request-key 会在请求前输出，**重试需保留** |
 | `issue renew` | `--issue-id ID` | 使用本地保存的领取上下文 |
 
 ### 查看信息（只读）
@@ -296,7 +298,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 | 命令 | 必填参数 | 可选参数与说明 |
 | --- | --- | --- |
-| `verify submit` | `--request-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `verify submit` | `--workflow-id ID --issue-id ID` | 采集当前安装的包；同组/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 | `verify status` | `--issue-id ID`、`--round-no N` | 查询一次；`round-no` 使用 `verify submit` 的返回值 |
 | `verify wait` | `--issue-id ID`、`--round-no N` | 每 120 秒查询，不续租；默认持续等待，`--timeout SECONDS` 可设总时限 |
 
@@ -310,7 +312,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 权限、租约及总结格式见 [Agent 调用约定](AGENT_USAGE.md)。
 
-release 与 submit-summary 默认按操作、平台、issue、租约及内容生成稳定 key；相同输入重试复用 key，可用 `--request-key` 覆盖。同一手动 key 对应不同内容时返回 REQUEST_CONFLICT。MCP release 使用 `afxx_issue(action="release", issue_id=..., request_key=...)`；总结使用 `afxx_run(command="issue submit-summary", arguments=[...], request_key=...)`。两者均可省略 request_key，不接受 request_id，也不经过 NPU。
+release 与 submit-summary 默认按操作、平台、issue、租约及内容生成稳定 key；相同输入重试复用 key，可用 `--request-key` 覆盖。同一手动 key 对应不同内容时返回 REQUEST_CONFLICT。MCP release 使用 `afxx_issue(action="release", issue_id=..., request_key=...)`；总结使用 `afxx_run(command="issue submit-summary", arguments=[...], request_key=...)`。两者均可省略 request_key，不接受 workflow_id，也不经过 NPU。
 
 ## 10. dry-run 说明
 
@@ -324,7 +326,7 @@ release 与 submit-summary 默认按操作、平台、issue、租约及内容生
 注意：
 
 - dry-run 成功只代表**本地准备完成**，不证明远端环境可用或编译成功。
-- 正式执行时去掉 `--dry-run`，**不能复用** dry-run 的 request-id。
+- 正式执行时去掉 `--dry-run`，正式提交创建新的 run，不使用 dry-run 的执行 job。
 - dry-run 不会输入或同步 token。
 
 ## 11. MCP 调用
@@ -333,16 +335,16 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 | 工具 | 主要参数 |
 | --- | --- |
-| afxx_deploy | request_id、dry_run |
-| afxx_deploy_wait | request_id、operation_id，选填 run、timeout |
-| afxx_replay | request_id、seed / seeds_file（二选一）、backends、dump |
-| afxx_job_status | request_id、attempt、fields、wait、since、timeout |
-| afxx_client | action=status/start/stop/restart、request_id（变更操作必填）、timeout |
+| afxx_deploy | workflow_id、dry_run |
+| afxx_deploy_wait | workflow_id、operation_id，选填 run、timeout |
+| afxx_replay | workflow_id、seed / seeds_file（二选一）、backends、dump |
+| afxx_job_status | job_id 或 workflow_id + task_type、attempt、fields、wait、since、timeout |
+| afxx_client | action=status/start/stop/restart、operation_id（变更操作必填）、timeout |
 | afxx_issue | action=claim/preview/release、issue_id（必填）；其余参数按 action 校验 |
 | afxx_verify | action=submit/status/wait、issue_id；其他参数按 action 校验 |
-| afxx_operation_status | request_id（本机调用记录，不需要 config） |
+| afxx_operation_status | operation_id（本机调用记录，不需要 config） |
 
-业务工具均支持可选的 config。其余操作可用 `afxx_run(command, arguments, config, request_id, request_key)`；arguments 是 CLI 参数数组，不经 shell。`afxx_help` 提供 CLI 帮助。
+业务工具均支持可选的 config。其余操作可用 `afxx_run(command, arguments, config, workflow_id, operation_id, request_key)`；arguments 是 CLI 参数数组，不经 shell。`afxx_help` 提供 CLI 帮助。
 
 ### 配置冲突
 
@@ -350,28 +352,27 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 ### 长调用和查询
 
-`deploy`、`env init/update`、`client start/stop/restart`、`verify submit` 返回本机调用记录，除 env 命令自动分配 ID 外，必须提供工具级 request_id。env 命令拒绝用户指定 request_id（包括 arguments 中的 --request-id），也不会将 MCP 调用记录 ID 传入 CLI。CLI 收到原始分组/请求键；arguments 中不同的 --request-id 返回 REQUEST_CONFLICT。client 的键只用于本机调用去重；deploy/verify 使用修复分组并自动分配本机调用键，不改变 CLI 或平台已有的幂等规则。
-
+`deploy` 和 `verify submit` 使用 `workflow_id`，自动生成独立的 `operation_id`。`env init/update` 自动分配操作回执和远端 job ID，不接受手工指定 ID。`client` 变更操作及 `verify wait` 使用 `operation_id` 作为本机调用去重键；`deploy wait` 同时使用 `workflow_id` 和 `operation_id`。调用 `afxx_operation_status(operation_id=...)` 查询返回的回执；平台幂等键仍为 `request_key`。
 ```text
-afxx_client({"action":"restart","request_id":"F152-restart-1","config":"/absolute/task.yaml"})
-afxx_operation_status({"request_id":"F152-restart-1"})
+afxx_client({"action":"restart","operation_id":"F152-restart-1","config":"/absolute/task.yaml"})
+afxx_operation_status({"operation_id":"F152-restart-1"})
 # completed 后检查 data.result.ok=true 且 data.result.data.state=running
 
 afxx_verify({"action":"submit","issue_id":"F152",
-                   "request_id":"repair-F152","config":"/absolute/task.yaml"})
-afxx_operation_status({"request_id":"<返回的本机回执ID>"})
+                   "workflow_id":"repair-F152","config":"/absolute/task.yaml"})
+afxx_operation_status({"operation_id":"<返回的本机回执ID>"})
 # 从 data.result 取得 CLI 的轮次回执，再查询 afxx_verify(action="status")
 ```
 
-调用记录返回 data.request_id、operation_id、command、config、state 和 log；pending 表示本地 worker 仍可确认存在，completed 表示 CLI 已退出（包括错误），data.result 默认是结果摘要，full=True 返回原始 CLI JSON。顶层 ok=true 只表示记录查询成功；必须检查 data.result.ok/error。worker 消失且无结果时返回 unknown，先读日志、查询远端状态，不自动重跑。OPERATION_NOT_FOUND 表示此本机/账号没有该记录。
+调用记录返回 data.operation_id、command、state 和 log（full=True 时含 config）；pending 表示本地 worker 仍可确认存在，completed 表示 CLI 已退出（包括错误），data.result 默认是结果摘要，full=True 返回原始 CLI JSON。顶层 ok=true 只表示记录查询成功；必须检查 data.result.ok/error。worker 消失且无结果时返回 unknown，先读日志、查询远端状态，不自动重跑。OPERATION_NOT_FOUND 表示此本机/账号没有该记录。
 
-本机记录位于 `~/.local/state/afxx/mcp-operations/<operation_id>/`：request.json 保存调用参数、配置哈希和 worker PID，result.json 保存 CLI 回执，stderr.log 保存诊断。重复同一 request_id 和输入返回原记录；不同命令、参数、配置内容或工作目录返回 REQUEST_CONFLICT。启动前配置文件内容变化返回 CONFIG_CHANGED，不执行 CLI。
+本机记录位于 `~/.local/state/afxx/mcp-operations/<sha256(operation_id)>/`：request.json 保存调用参数、配置哈希和 worker PID，result.json 保存 CLI 回执，stderr.log 保存诊断。重复同一 operation_id 和输入返回原记录；不同命令、参数、配置内容或工作目录返回 REQUEST_CONFLICT。启动前配置文件内容变化返回 CONFIG_CHANGED，不执行 CLI。
 
-MCP 断开、取消提交响应的等待或服务退出，不会停止已启动的长调用；用预先选定的 request_id 重连查询。同一台机器、同一账号下可恢复，删除记录后不能再恢复查询；无法确认远端状态时不要换键重试。这里不提供通用 cancel：停止 client/fuzz 应调用相应 CLI/MCP 接口。同步只读查询取消会结束本地查询，不代表取消远端任务。
+MCP 断开、取消提交响应的等待或服务退出，不会停止已启动的长调用；用返回的 operation_id 重连查询。同一台机器、同一账号下可恢复，删除记录后不能再恢复查询；无法确认远端状态时不要换键重试。这里不提供通用 cancel：停止 client/fuzz 应调用相应 CLI/MCP 接口。同步只读查询取消会结束本地查询，不代表取消远端任务。
 
-replay 不创建调用回执，直接返回 request_id/run，用 replay status 查询。
+replay 不创建调用回执，直接返回 workflow_id/run，用 replay status 查询。
 
-completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.data.request_id/run 继续查询 deploy status；env 从任务 ID 继续调用 afxx_job_status。verify 的回执也不等于回归通过，从返回轮次继续调用 afxx_verify(action="status")。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
+completed 不代表 deploy/env 的远端 job 完成：deploy 从 data.result.data.workflow_id/run 继续查询 deploy status；env 从任务 ID 继续调用 afxx_job_status。verify 的回执也不等于回归通过，从返回轮次继续调用 afxx_verify(action="status")。MCP 仍为 env init/update 注入 --detach；结构化工具不自动串联 restart 和 verify，顺序由 skill 控制。
 
 ## MCP 服务
 
@@ -473,19 +474,19 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | MCP 工具 | 必填参数 | 可选参数 | 对应 CLI |
 | --- | --- | --- | --- |
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
-| `afxx_verify` | `action`、`issue_id` | submit: request_id；status: round_no/full；wait: round_no/request_id/timeout | `verify submit/status/wait` |
-| `afxx_evidence_list` | `request_id` | `run`、`offset=0`、`config` | `evidence list` |
-| `afxx_evidence_read` | `request_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `evidence read` |
+| `afxx_verify` | `action`、`issue_id` | submit: workflow_id；status: round_no/full；wait: round_no/operation_id/timeout | `verify submit/status/wait` |
+| `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`config` | `evidence list` |
+| `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `evidence read` |
 
 以上工具共用 CLI 实现并直接返回统一 JSON 结果，不创建长操作回执。前两个只查询平台，不要求领取租约或连接 NPU；后两个通过配置连接远端读取已有 replay 产物，不触发新的执行或 dump。
 
-`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`request_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标，read 的 offset/limit 是字节偏移和长度，limit 为 1–65536。path 使用 evidence list 返回的远端绝对路径，不展开成本机路径；已有 CLI 继续执行证据目录与符号链接限制。连续读取可携带上次返回的 64 位小写 sha256，文件发生变化则报错。
+`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`workflow_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标，read 的 offset/limit 是字节偏移和长度，limit 为 1–65536。path 使用 evidence list 返回的远端绝对路径，不展开成本机路径；已有 CLI 继续执行证据目录与符号链接限制。连续读取可携带上次返回的 64 位小写 sha256，文件发生变化则报错。
 
 平台错误、EVIDENCE_UNAVAILABLE、日志缺失/截断和分页信息沿用 CLI 返回，不改写为成功或完整证据。调用示例：
 
 ```json
 {
-  "request_id": "repair-F152",
+  "workflow_id": "repair-F152",
   "run": 1,
   "path": "/remote/results/dump/kernel.cpp",
   "offset": 0,
@@ -493,17 +494,17 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 }
 ```
 
-`afxx_client` 合并 client 生命周期入口：status 默认 timeout=30，直接返回查询结果，不接受 request_id；start/stop/shutdown/restart 默认 timeout=300，必须提供 request_id，返回可通过 afxx_operation_status 查询的回执。原四个独立 MCP 工具已移除，CLI 命令保持不变。
+`afxx_client` 合并 client 生命周期入口：status 默认 timeout=30，直接返回查询结果，不接受 operation_id；start/stop/shutdown/restart 默认 timeout=300，必须提供 operation_id，返回可通过 afxx_operation_status 查询的回执。原四个独立 MCP 工具已移除，CLI 命令保持不变。
 
 `afxx_issue` 将三个动作合并为一个结构化入口，所有动作必填 issue_id：
 
 | action | 其他必填参数 | 可选动作参数 | 返回方式 |
 | --- | --- | --- | --- |
-| claim | request_id | 无 | 直接返回领取结果 |
+| claim | request_key | 无 | 直接返回领取结果 |
 | preview | 无 | full | 直接返回失败摘要与 seed |
 | release | 无 | request_key | 直接返回释放结果 |
 
-均支持 config，缺少必填参数或传入无关参数直接报错。验证动作统一使用 afxx_verify(action="submit|status|wait")；submit 的 request_id 标识修复组，wait 的 request_id 用于本机后台调用恢复。
+均支持 config，缺少必填参数或传入无关参数直接报错。验证动作统一使用 afxx_verify(action="submit|status|wait")；submit 的 workflow_id 标识修复组，wait 的 operation_id 用于本机后台调用恢复。
 
 ### MCP 查询收敛
 
@@ -511,7 +512,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 - `afxx_verify(action="status", issue_id, round_no)` 默认分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），默认同时返回精简 tasks，保留 task_id、case_key、npu_arch、backend、status、result、function_status、fail_stage（平台提供时）及 exec_uuid；无关联执行时 exec_uuid=null。full=true 展开完整任务字段，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 默认已包含任务统计与 non_pass_seeds；--include-tasks 保留为兼容参数，加 `--full` 展开完整任务字段。轮次任务通过 status 统一返回，不提供独立 tasks 命令。
 - `afxx_job_status` 支持 attempt 和 fields（字段名数组），转发 CLI --attempt/--fields；fields 需要 attempt，attempt 与 wait 互斥，since/timeout 仅在 wait=true 时有效（默认 30 秒）。不接受无关参数或空字段列表。
 - 复测批次摘要使用 `afxx_run(command="retest list")`，完整响应增加 `arguments=["--full"]`；指定验证轮次仍用 verify 查询工具。原独立 retest_list 工具已移除。
-- 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；长调用（env init/update、deploy、client start/stop/restart、verify submit）除 env 命令自动分配外要求 request_id，先返回调用回执，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
+- 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；deploy/verify submit 传 workflow_id；client 变更和等待操作传 operation_id；env init/update 自动分配 ID。长调用先返回 operation_id，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
 当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），可通过 afxx_run 调用其声明的 CLI 命令。
 
@@ -523,11 +524,11 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 需要阻塞等待用 verify wait，不接受 status --wait。平台用例失败通过返回数据表达；HTTP 或协议错误才返回 ok=false。
 
 
-deploy 和 replay 使用 request_id 分组，各自从 run=1 计数，每次调用新增一轮；本地默认位于 `~/.local/state/afxx/<request_id>/{deploy,replay}/run-N/`，远端对应 `workflow-state/<request_id>/{deploy,replay}/run-N/`。本地锁分配轮次，内部执行 ID 保持唯一，提交仍有幂等保护。旧记录不搬迁，查询沿用已保存的路径。修改代码后继续使用同一分组。断线先查询 `deploy list/status` 或 `replay list/status`，不要盲目重提。
+deploy 和 replay 使用 workflow_id 分组，各自从 run=1 计数，每次调用新增一轮；本地默认位于 `~/.local/state/afxx/<workflow_id>/{deploy,replay}/run-N/`，远端对应 `workflow-state/<workflow_id>/{deploy,replay}/run-N/`。本地锁分配轮次，内部执行 ID 保持唯一，提交仍有幂等保护。旧记录不搬迁，查询沿用已保存的路径。修改代码后继续使用同一分组。断线先查询 `deploy list/status` 或 `replay list/status`，不要盲目重提。
 
-`afxx deploy list --request-id repair-F001` 列出部署记录；`afxx deploy status --request-id repair-F001 [--run N]` 查询最新或指定部署。历史记录不选择运行包。verify 使用 `--request-id repair-F001 --issue-id F001` 读取当前安装身份；同组/租约/包的重试复用冻结请求和回执，包变化后生成新验证。
+`afxx deploy list --workflow-id repair-F001` 列出部署记录；`afxx deploy status --workflow-id repair-F001 [--run N]` 查询最新或指定部署。历史记录不选择运行包。verify 使用 `--workflow-id repair-F001 --issue-id F001` 读取当前安装身份；同组/租约/包的重试复用冻结请求和回执，包变化后生成新验证。
 
-MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；使用返回的回执 ID 查询 operation_status，CLI 结果中的 request_id/run 用于分组查询。结构化 `afxx_issue` 不再接受 `deploy_job_id`，传入会报参数错误；verify 使用修复组 request_id，采集当前安装的包。CLI 的旧 `--job-id` 兼容入口不属于此结构化接口。
+MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；使用返回的回执 ID 查询 operation_status，CLI 结果中的 workflow_id/run 用于分组查询。结构化 `afxx_issue` 不再接受 `deploy_job_id`，传入会报参数错误；verify 使用修复组 workflow_id，采集当前安装的包。CLI 的旧 `--job-id` 兼容入口不属于此结构化接口。
 
 ### deploy 客户端协调
 
@@ -537,11 +538,11 @@ MCP deploy/verify 的本机 operation ID 自动生成，与修复分组不同；
 
 生命周期锁仅约束 AFXX 调用，不是 AFX 的全局接单屏障；协调期间其他入口不得启动任务。原本运行中的平台验证应先结束。停止/恢复失败后查同一 job 和 client status，不绕过占用检查、不强杀、不为恢复而盲目重新安装。
 
-环境操作 `env init/update` 分别自动生成 `ENV-INIT-<UTC时间戳>` / `ENV-UPDATE-<组件名>-<UTC时间戳>` 任务 ID，不接受 `--request-id`。时间戳格式为 `YYYYMMDDTHHMMSSffffffZ`，使用 UTC、精确到微秒；更新的组件名按 TORCH、TORCH-NPU、AFX、TRITON-ASCEND、CANN、OPS 固定顺序组合。通过返回的完整 ID 使用 `status --request-id ID` 查询，历史 ID 仍可查询。
+环境操作 `env init/update` 分别自动生成 `ENV-INIT-<UTC时间戳>` / `ENV-UPDATE-<组件名>-<UTC时间戳>` 任务 ID，不接受 `--workflow-id`。时间戳格式为 `YYYYMMDDTHHMMSSffffffZ`，使用 UTC、精确到微秒；更新的组件名按 TORCH、TORCH-NPU、AFX、TRITON-ASCEND、CANN、OPS 固定顺序组合。通过返回的完整 ID 使用 `status --job-id ID` 查询，历史 ID 仍可查询。
 
 MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 `ENV-INIT-<UTC时间戳>` / `ENV-UPDATE-<UTC时间戳>`，不包含组件名。先用调用回执查询 `afxx_operation_status`，再用其中 CLI 结果的任务 ID 查询远端状态。
 
-`env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 request_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
+`env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 workflow_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
 
 `env check` 默认仅返回目标环境、采集时间、state、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。
 
@@ -573,20 +574,20 @@ MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新
 
 日志跟随连接中断时，错误信息和 `data.follow_command` 返回可直接执行的 `npussh ... tail -F ...` 命令，继续查看同一任务，不重新提交。默认显示最近 100 行并持续跟随；环境任务同时跟随 `job.log` 和 `uv.log`（后者尚未创建时会等待重试）。任务结束后按 Ctrl+C 退出查看，再用 status 或 deploy status 确认终态。
 
-`deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --request-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
+`deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --workflow-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
 `evidence list` 仅返回文件元数据和关联信息，不返回内容摘录；每页最多 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
 
 修复组进度按命令组查询：
 
 ```bash
-afxx deploy status --request-id F001 --run 1
-afxx replay status --request-id F001 --run 2
+afxx deploy status --workflow-id F001 --run 1
+afxx replay status --workflow-id F001 --run 2
 ```
 
-deploy/replay 的 --run 分别计数；省略时查询最新轮次，后续查询建议固定返回的 run。MCP 使用 afxx_run(command="replay status", arguments=["--request-id", "F001", "--run", "2"])；需要完整诊断时追加 --full。旧 replay show 和 status --type replay 入口已移除。env 任务仍通过 status --request-id ENV-ID 查询。
+deploy/replay 的 --run 分别计数；省略时查询最新轮次，后续查询建议固定返回的 run。MCP 使用 afxx_run(command="replay status", arguments=["--workflow-id", "F001", "--run", "2"])；需要完整诊断时追加 --full。旧 replay show 和 status --type replay 入口已移除。env 任务仍通过 status --job-id ENV-ID 查询。
 
-verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远端通过 AFX status 采集包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 request_id，复用已冻结的 request_key。
+verify 的幂等回执保存在本机 state_dir/verification/<workflow_id>/。远端通过 AFX status 采集包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 workflow_id，复用已冻结的 request_key。
 
 ### 客户端等待验证
 
@@ -598,13 +599,13 @@ verify 的幂等回执保存在本机 state_dir/verification/<request_id>/。远
 - event=timeout：仅等待超时，不代表用例失败。
 - Ctrl+C 返回 WAIT_INTERRUPTED；平台错误原样返回，任务不取消。
 
-MCP 的 afxx_verify(action="wait") 要求 issue_id、round_no、request_id（本机等待操作恢复键），返回后台回执。仅低频查询 afxx_operation_status；同一 request_id 复用旧回执，等待器退出后若要重新等待需用新的操作ID，仍等待原 round_no。结构化 wait 支持 timeout；省略时持续等待。
+MCP 的 afxx_verify(action="wait") 要求 issue_id、round_no、operation_id（本机等待操作恢复键），返回后台回执。仅低频查询 afxx_operation_status；同一 operation_id 复用旧回执，等待器退出后若要重新等待需用新的操作ID，仍等待原 round_no。结构化 wait 支持 timeout；省略时持续等待。
 
 ### 部署阻塞等待
 
-`afxx deploy wait --request-id F001 [--run 2] [--timeout 3600]` 固定启动时选中的部署轮次，每 60 秒读取简短状态，不下载完整报告。默认持续等待，stderr 刷新阶段，stdout 返回统一 JSON。event 为 completed、failed、attention 或 timeout；只有 state=success 且 passed=true 才继续，不能仅凭编包完成或安装完成判断通过。success 但 client_coordination 尚未 restored/unchanged 时返回 attention。dry-run 不可等待，unknown/not_found 返回 attention，连接错误保留错误码和已选轮次。Ctrl+C 返回 WAIT_INTERRUPTED，不取消远端任务。
+`afxx deploy wait --workflow-id F001 [--run 2] [--timeout 3600]` 固定启动时选中的部署轮次，每 60 秒读取简短状态，不下载完整报告。默认持续等待，stderr 刷新阶段，stdout 返回统一 JSON。event 为 completed、failed、attention 或 timeout；只有 state=success 且 passed=true 才继续，不能仅凭编包完成或安装完成判断通过。success 但 client_coordination 尚未 restored/unchanged 时返回 attention。dry-run 不可等待，unknown/not_found 返回 attention，连接错误保留错误码和已选轮次。Ctrl+C 返回 WAIT_INTERRUPTED，不取消远端任务。
 
-MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeout=3600) 的 request_id 是部署分组，operation_id 是本机等待回执键，重复调用复用同一等待操作。默认 run 在后台启动时选择并固定；建议带提交返回的 run。只查询 afxx_operation_status，检查其 result.data.passed；回执 completed 不等于部署成功。使用通用 afxx_run 时工具级 request_id 是等待回执键，CLI arguments 中的 --request-id 是部署分组。等待器退出后重启等待需使用新的 operation_id，不重新 deploy。
+MCP afxx_deploy_wait(workflow_id="F001", run=2, operation_id="wait-F001-2", timeout=3600) 的 workflow_id 是部署分组，operation_id 是本机等待回执键，重复调用复用同一等待操作。默认 run 在后台启动时选择并固定；建议带提交返回的 run。只查询 afxx_operation_status，检查其 result.data.passed；回执 completed 不等于部署成功。使用通用 afxx_run 时工具级 operation_id 是等待回执键，workflow_id 或 CLI arguments 中的 --workflow-id 是部署分组。等待器退出后重启等待需使用新的 operation_id，不重新 deploy。
 
 ### Client 停止错误与退出确认
 
@@ -614,7 +615,7 @@ MCP afxx_deploy_wait(request_id="F001", run=2, operation_id="wait-F001-2", timeo
 
 ### 多后端复跑
 
-`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 request_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
+`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 workflow_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
 
 AFX 一次接收全部 seed（最多 1000 个）和后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。AFXX 默认显式选择 AF-MLIR；指定 --backend 时采用所选后端。batch.total 按 seed × 后端统计，references 记录各项 backend。
 
@@ -631,7 +632,7 @@ afxx verify status --issue-id F001 --round-no 1 --include-tasks --full
 
 MCP 对应 afxx_case_execution(..., full=True)、afxx_verify(action="status", ..., full=True)、afxx_operation_status(..., full=True)。完整输出仍受平台自身日志保留与截断规则限制。精简只发生在展示层，不减少平台数据传输，不影响内部判断和原始回执存储。
 
-执行摘要保留 log_missing/log_truncated，以 summary_truncated、shapes_truncated 和 shape.error_truncated 标明摘要截断。操作摘要保留 result.ok/error，以及 result.data 中的 request_id/run、issue_id/round_no、state/passed 等可用字段。completed 不代表验证通过。操作默认不返回 config 元数据；full=True 恢复完整回执。
+执行摘要保留 log_missing/log_truncated，以 summary_truncated、shapes_truncated 和 shape.error_truncated 标明摘要截断。操作摘要保留 result.ok/error，以及 result.data 中的 workflow_id/run、issue_id/round_no、state/passed 等可用字段。completed 不代表验证通过。操作默认不返回 config 元数据；full=True 恢复完整回执。
 
 ### 精简查询字段约定与兼容性
 
@@ -667,7 +668,7 @@ CLI 与 MCP 共用编号格式校验，接受 1–8 位大写字母加 1–9 位
 
 ### deploy status
 
-`afxx deploy status --request-id ID [--run N]` 查询紧凑部署状态；省略 run 时选最新轮次，响应返回实际 run。默认包含部署摘要，不下载报告或日志。状态字段按阶段出现，包括 state、phase、exit_code、error_code/error、log、available_details、client_coordination、installation_state 和依赖检查摘要。需要部署报告和环境详情时使用 deploy status --full；持续等待使用 deploy wait。
+`afxx deploy status --workflow-id ID [--run N]` 查询紧凑部署状态；省略 run 时选最新轮次，响应返回实际 run。默认包含部署摘要，不下载报告或日志。状态字段按阶段出现，包括 state、phase、exit_code、error_code/error、log、available_details、client_coordination、installation_state 和依赖检查摘要。需要部署报告和环境详情时使用 deploy status --full；持续等待使用 deploy wait。
 
 verify status 默认返回平台轮次 outcome、分别统计的 task_counts，以及 verification/regression 各自完整、去重排序的 non_pass_seeds；无需 --include-tasks。非 pass 列表按平台 result 筛选（无 result 的 invalid/cancelled 也包含），pending/leased 不算非 pass；不展开单例诊断，精简任务及 exec_uuid 默认返回，--full 展开完整任务字段。AFXX 不因 skip 或空任务集合改判平台 outcome；验证结束但回归尚待生成时单独标记 awaiting_regression，等待器继续等待。
 
@@ -741,21 +742,21 @@ afxx client retest status
 
 start/stop 返回 command_state=accepted 和平台 control 回执；顶层 state 是提交前最后一次心跳的实际状态，不代表已执行。用 client fuzz status / client retest status 查询 observed、pending、online 和 last_heartbeat_at，等待心跳确认。fuzz 与复测分别控制，daemon 保持运行；client stop 则请求停止全部执行会话，daemon 保持在线。fuzz-start 的配置由 AFX 决定，重启 fuzz 不承诺恢复原 run。平台工作负载协议只支持 start/stop，不提供 pause/resume。
 
-MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", request_id=<本机操作ID>)；先查询 operation_status 获取平台回执，再用对应的 fuzz-status/retest-status 查询实际状态。两个状态查询不传 request_id。
+MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", operation_id=<本机操作ID>)；先查询 operation_status 获取平台回执，再用对应的 fuzz-status/retest-status 查询实际状态。两个状态查询不传 operation_id。
 
 ### deploy/replay 结构化查询
 
-afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 request_id；status 传 request_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
+afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 workflow_id；status 传 workflow_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
 
 deploy 等待仍用 afxx_deploy_wait。afxx_job_status 保留为底层执行 ID 和旧调用的兼容入口，修复组查询优先使用上述工具。
 
 环境更新的任务 ID 包含所选组件，例如 `ENV-UPDATE-AFX-<UTC时间戳>`、`ENV-UPDATE-TORCH-NPU-<后缀>`、`ENV-UPDATE-CANN-OPS-<后缀>`。多组件按 TORCH、TORCH-NPU、AFX、TRITON-ASCEND、CANN、OPS 固定顺序组合；初始化仍使用 `ENV-INIT-<后缀>`。历史 ID 查询不变。
 
-新环境更新记录在远端保存为 `<afxx_root>/ENV-UPDATE/<组件名>-<UTC时间戳>/`，本地为 `<local.state_dir>/ENV-UPDATE/<组件名>-<后缀>/`。对外 request_id 仍为 `ENV-UPDATE-<组件名>-<后缀>`，可直接传给 status；旧平铺记录按原索引查询，不自动搬迁。
+新环境更新记录在远端保存为 `<afxx_root>/ENV-UPDATE/<组件名>-<UTC时间戳>/`，本地为 `<local.state_dir>/ENV-UPDATE/<组件名>-<后缀>/`。对外 job_id 为 `ENV-UPDATE-<组件名>-<后缀>`，可直接传给 status；旧平铺记录按原索引查询，不自动搬迁。
 
-自动分组 ID 使用 `DEPLOY-YYYYMMDDTHHMMSSffffffZ`、`REPLAY-YYYYMMDDTHHMMSSffffffZ`；环境任务使用 `ENV-INIT-<时间戳>`、`ENV-UPDATE-<组件名>-<时间戳>`。时间为 UTC，精确到微秒；本地加锁检查重名。手动 request_id 和历史 ID 保持兼容，内部执行 UUID 不变。
+自动分组 ID 使用 `DEPLOY-YYYYMMDDTHHMMSSffffffZ`、`REPLAY-YYYYMMDDTHHMMSSffffffZ`；环境任务使用 `ENV-INIT-<时间戳>`、`ENV-UPDATE-<组件名>-<时间戳>`。时间为 UTC，精确到微秒；本地加锁检查重名。手动 workflow_id 和历史 ID 保持兼容，内部执行 UUID 不变。
 
-部署可用 `afxx deploy --force` 强制重新上传、同步源码并构建安装；`afxx deploy --clean` 删除远端源码目录的 `build/` 后重新构建安装（源码一致时仍可复用同步）。两者可组合，并保留 `--request-id` 分组。只删除受管源码目录下的 `build/`，拒绝符号链接。MCP `afxx_deploy(action="submit", force=True, clean=True)` 等价。deploy 成功或失败后在 `job.log` 输出远端阶段耗时及总耗时，明细在 `timing.json`；不含本地快照和上传时间。
+部署可用 `afxx deploy --force` 强制重新上传、同步源码并构建安装；`afxx deploy --clean` 删除远端源码目录的 `build/` 后重新构建安装（源码一致时仍可复用同步）。两者可组合，并保留 `--workflow-id` 分组。只删除受管源码目录下的 `build/`，拒绝符号链接。MCP `afxx_deploy(action="submit", force=True, clean=True)` 等价。deploy 成功或失败后在 `job.log` 输出远端阶段耗时及总耗时，明细在 `timing.json`；不含本地快照和上传时间。
 
 
-`client shutdown` 保留 client home、身份、历史和配置，不自动重新启动；无存活客户端时返回 stopped。MCP 对应 `afxx_client(action="shutdown", request_id="shutdown-001")`，与其他生命周期操作一样返回调用回执，通过 `afxx_operation_status` 等待结果。超时不强杀，更新仍检测到其他 venv 占用时按错误中的进程信息处理。
+`client shutdown` 保留 client home、身份、历史和配置，不自动重新启动；无存活客户端时返回 stopped。MCP 对应 `afxx_client(action="shutdown", operation_id="shutdown-001")`，与其他生命周期操作一样返回调用回执，通过 `afxx_operation_status` 等待结果。超时不强杀，更新仍检测到其他 venv 占用时按错误中的进程信息处理。

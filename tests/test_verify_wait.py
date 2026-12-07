@@ -89,10 +89,10 @@ def test_mcp_waiter_submits_once_with_recoverable_id(monkeypatch):
         return {'schema_version':1,'ok':True,'data':{'state':'pending'},'error':None}
     monkeypatch.setattr(mcp_operations, 'submit', submit)
     result = call(mcp_server.create_server('/config'), 'afxx_verify',
-                  dict(action='wait', issue_id='F152', round_no=1, request_id='wait-F152-1'))
+                  dict(action='wait', issue_id='F152', round_no=1, operation_id='wait-F152-1'))
     assert result.structuredContent['ok'] and len(calls) == 1
     assert calls[0][0] == 'verify wait' and calls[0][3] == 'wait-F152-1'
-    assert '--request-id' not in calls[0][1]
+    assert '--workflow-id' not in calls[0][1]
 
 
 @pytest.mark.parametrize('phase', ['verification', 'regression'])

@@ -55,7 +55,7 @@ def test_mcp_stdio(tmp_path):
                 "afxx_help", {"command": "deploy"}
             )
             assert not help_result.isError
-            assert "--request-id" in help_result.content[0].text
+            assert "--workflow-id" in help_result.content[0].text
             group_help = await session.call_tool("afxx_help", {"command": "issue"})
             assert "claim" in group_help.content[0].text
             replay_help = await session.call_tool("afxx_help", {"command": "replay"})

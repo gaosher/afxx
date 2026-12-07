@@ -275,7 +275,7 @@ def replay(c, job, request):
         ):
             snapshot = record_environment(c, job)
             workflow_common.update_record(job / "result.json", state="running",
-                request_id=request.get("request_id"), run=request.get("run"),
+                workflow_id=request.get("workflow_id", request.get("request_id")), run=request.get("run"),
                 submitter_runtime=snapshot.get("af"), execution_mode="client_replay")
             completed = workflow_common.run(
                 [workflow_runtime.python(c), "-m", "afxx.afx.fuzz_replay", str(job)],

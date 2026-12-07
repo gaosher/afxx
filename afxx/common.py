@@ -38,7 +38,7 @@ def grouped_path(request, execution):
         return "ENV-UPDATE/" + validate_job_id(execution.removeprefix("ENV-UPDATE-"))
     if kind not in ("deploy", "replay") or "run" not in request:
         return validate_job_id(execution)
-    group = validate_job_id(request.get("request_id"))
+    group = validate_job_id(request.get("workflow_id", request.get("request_id")))
     run = request["run"]
     require_code(type(run) is int and run > 0, "INVALID_ARGUMENT", "run must be a positive integer")
     return f"{group}/{kind}/run-{run}"

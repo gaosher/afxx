@@ -118,7 +118,7 @@ def test_new_queries(platform_cfg, monkeypatch, capsys, args, path, data):
     ["case", "history", "--case-key", "seed", "--limit", "201"],
     ["case", "history", "--case-key", "seed", "--after", "-1"],
     ["case", "spec", "--case-key", ".."],
-    ["issue", "release", "--issue-id", "F152", "--request-id", "old"],
+    ["issue", "release", "--issue-id", "F152", "--workflow-id", "old"],
 ])
 def test_invalid_new_queries(platform_cfg, monkeypatch, capsys, args):
     test_invalid_query_never_reaches_platform(platform_cfg, monkeypatch, capsys, args)
@@ -380,7 +380,7 @@ def test_issue_id_rejects_invalid_path_tokens(identity):
 
 def test_cli_claim_multiletter_id_is_sent_and_saved_unchanged(platform_cfg, monkeypatch, capsys):
     monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'claim', '--issue-id', 'MF2768', '--request-id', 'claim-mf'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'issue', 'claim', '--issue-id', 'MF2768', '--request-key', 'claim-mf'])
     def api(c, method, path, body=None, **kwargs):
         assert method == 'POST' and path == '/api/issues/claim'
         assert body['issue_id'] == 'MF2768'

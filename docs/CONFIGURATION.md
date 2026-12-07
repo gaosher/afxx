@@ -170,9 +170,9 @@ MCP 默认读取同一固定配置；需要覆盖时，通过调用的 `config` 
 
 AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 后端到 client 共享复测队列，不依赖活动 fuzz run 或本机 seed 历史。设备和并发由 client 调度。
 
-AFXX request_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
+AFXX workflow_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --request-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
 seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay.devices` 或 `replay.workers` 配置。编译线程由 AFX 管理，AFXX 不接受 `replay.compile_threads` 配置；batch_timeout_seconds 限制单 seed 提交及等待时间，超时保留回执，不自动重提。
 

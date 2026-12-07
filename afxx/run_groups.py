@@ -7,26 +7,28 @@ from afxx import common, jobs, config
 from copy import deepcopy
 
 
-def _path(c, request_id, kind):
-    common.validate_job_id(request_id)
-    return Path(c["local"]["state_dir"]) / (kind + "-groups") / (common.digest(request_id) + ".json")
+def _path(c, workflow_id, kind):
+    common.validate_job_id(workflow_id)
+    return Path(c["local"]["state_dir"]) / (kind + "-groups") / (common.digest(workflow_id) + ".json")
 
 
 def _context(c):
     return {"environment": c["connection"]["environment"], "state_dir": c["remote"]["state_dir"]}
 
 
-def load(c, request_id, kind, *, check_context=False):
-    path = _path(c, request_id, kind)
-    common.require_code(path.exists(), kind.upper() + "_NOT_FOUND", "未找到 " + kind + " 分组：" + request_id)
+def load(c, workflow_id, kind, *, check_context=False):
+    path = _path(c, workflow_id, kind)
+    common.require_code(path.exists(), kind.upper() + "_NOT_FOUND", "未找到 " + kind + " 分组：" + workflow_id)
     value = common.read(path)
+    if "request_id" in value:
+        value["workflow_id"] = value.pop("request_id")
     common.require_code(not check_context or value["context"] == _context(c), "CONFIG_CONFLICT",
                         kind + " 分组的远端环境或 state_dir 与当前配置不同")
     return value
 
 
-def history_config(c, request_id, kind):
-    context = load(c, request_id, kind)["context"]
+def history_config(c, workflow_id, kind):
+    context = load(c, workflow_id, kind)["context"]
     value = deepcopy(c)
     value["connection"] = {"environment": context["environment"]}
     value["remote"] = {"state_dir": context["state_dir"]}
@@ -34,15 +36,15 @@ def history_config(c, request_id, kind):
     return value
 
 
-def update(c, request_id, run, kind, **fields):
-    path = _path(c, request_id, kind)
+def update(c, workflow_id, run, kind, **fields):
+    path = _path(c, workflow_id, kind)
     with common.lock(path.with_suffix(".lock")):
-        group = load(c, request_id, kind, check_context=True)
+        group = load(c, workflow_id, kind, check_context=True)
         group["runs"][run - 1].update(fields)
         common.write(path, group)
 
 
-def auto_request_id(c, kind):
+def auto_workflow_id(c, kind):
     """Reserve a new group before releasing the allocation lock."""
     state = Path(c["local"]["state_dir"])
     with common.lock(state / "group-id.lock"):
@@ -51,15 +53,15 @@ def auto_request_id(c, kind):
             path = _path(c, identity, kind)
             if path.exists() or (state / identity).exists():
                 continue
-            common.write(path, {"request_id": identity, "context": _context(c), "runs": []})
+            common.write(path, {"workflow_id": identity, "context": _context(c), "runs": []})
             return identity
 
 
-def submit(c, request, request_id, dry_run=False, *, kind):
-    path = _path(c, request_id, kind)
+def submit(c, request, workflow_id, dry_run=False, *, kind):
+    path = _path(c, workflow_id, kind)
     with common.lock(path.with_suffix(".lock")):
-        group = load(c, request_id, kind, check_context=True) if path.exists() else {
-            "request_id": request_id, "context": _context(c), "runs": []}
+        group = load(c, workflow_id, kind, check_context=True) if path.exists() else {
+            "workflow_id": workflow_id, "context": _context(c), "runs": []}
         run = len(group["runs"]) + 1
         execution = uuid.uuid4().hex
         group["runs"].append({"run": run, "execution": execution,
@@ -68,19 +70,19 @@ def submit(c, request, request_id, dry_run=False, *, kind):
         common.write(path, group)
     # Persist allocation before any upload; a lost connection remains discoverable.
     try:
-        data = jobs.submit(c, dict(request, request_id=request_id, run=run), execution, dry_run)
+        data = jobs.submit(c, dict(request, workflow_id=workflow_id, run=run), execution, dry_run)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         detail = {"code": getattr(error, "code", "SUBMISSION_FAILED"), "message": str(error)}
-        update(c, request_id, run, kind, state="submission_unknown", submission_error=detail)
+        update(c, workflow_id, run, kind, state="submission_unknown", submission_error=detail)
         raise common.WorkflowError(detail["code"], detail["message"],
-                                   {"request_id": request_id, "run": run, "state": "submission_unknown"}) from error
+                                   {"workflow_id": workflow_id, "run": run, "state": "submission_unknown"}) from error
     state = data.get("state", "queued")
-    update(c, request_id, run, kind, state=state)
-    return dict(data, request_id=request_id, run=run, state=state, dry_run=dry_run)
+    update(c, workflow_id, run, kind, state=state)
+    return dict(data, workflow_id=workflow_id, run=run, state=state, dry_run=dry_run)
 
 
-def select(c, request_id, run, kind):
-    group = load(c, request_id, kind)
+def select(c, workflow_id, run, kind):
+    group = load(c, workflow_id, kind)
     number = len(group["runs"]) if run is None else run
     common.require_code(type(number) is int and 1 <= number <= len(group["runs"]),
                         kind.upper() + "_NOT_FOUND", "未找到 " + kind + " run：" + str(number))
@@ -89,11 +91,11 @@ def select(c, request_id, run, kind):
 
 
 
-def status(c, request_id, kind, run=None, *, wait=False, since=None, timeout=30,
+def status(c, workflow_id, kind, run=None, *, wait=False, since=None, timeout=30,
            attempt_id=None, fields=None):
-    c = history_config(c, request_id, kind)
+    c = history_config(c, workflow_id, kind)
     # Resolve latest once, including while waiting; never switch runs mid-poll.
-    entry = select(c, request_id, run, kind)
+    entry = select(c, workflow_id, run, kind)
     if entry['dry_run']:
         value = {'state': entry['state'], 'dry_run': True}
     elif wait:
@@ -104,4 +106,4 @@ def status(c, request_id, kind, run=None, *, wait=False, since=None, timeout=30,
         if attempt_id is None:
             value['cursor'] = jobs.status_cursor(value)
     return {**{k: v for k, v in value.items() if k not in ('job', 'job_id')},
-            'request_id': request_id, 'task_type': kind, 'run': entry['run']}
+            'workflow_id': workflow_id, 'task_type': kind, 'run': entry['run']}

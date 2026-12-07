@@ -191,7 +191,7 @@ def issue_status(value, full=False):
 
 def operation_result(value):
     data = value.get("data")
-    keys = ("request_id", "job_id", "run", "task_type", "state", "phase", "passed", "event", "terminal",
+    keys = ("workflow_id", "operation_id", "job_id", "request_key", "run", "task_type", "state", "phase", "passed", "event", "terminal",
             "issue_id", "round_no", "status", "outcome", "reason", "next_action", "error_code", "error",
             "log", "config", "artifact", "installation_state", "client_coordination", "daemon_running",
             "home", "pid", "reused", "dry_run", "failure_count", "timed_out", "verification", "regression")

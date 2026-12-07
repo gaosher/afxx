@@ -237,7 +237,7 @@ def test_issue_cli_uses_http_without_npussh(platform_cfg, monkeypatch):
 
 
 def test_deploy_does_not_require_issue_lease(platform_cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--request-id", "repair", "--dry-run"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "deploy", "--workflow-id", "repair", "--dry-run"])
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: pytest.fail("deploy must not read lease"))
@@ -444,12 +444,12 @@ def test_verify_current_without_deployment_records(platform_cfg, candidate, monk
 
 
 def test_verify_group_cli_requires_no_deploy(platform_cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152", "--request-id", "repair"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152", "--workflow-id", "repair"])
     monkeypatch.setattr(workflow_config, "config", lambda *a: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: LEASE)
-    monkeypatch.setattr(workflow_jobs, "verify_current", lambda c, key, lease: {"request_id": key, "lease": lease})
-    assert w.main() == {"request_id": "repair", "lease": LEASE}
+    monkeypatch.setattr(workflow_jobs, "verify_current", lambda c, key, lease: {"workflow_id": key, "lease": lease})
+    assert w.main() == {"workflow_id": "repair", "lease": LEASE}
 
 
 def test_verify_current_uncertain_post_reuses_frozen_key(platform_cfg, candidate, monkeypatch, tmp_path):

@@ -162,7 +162,7 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
     first = cli("issue claim")
     assert (
-        cli("issue claim", "--request-id", first["request_id"])["lease_id"]
+        cli("issue claim", "--request-key", first["request_key"])["lease_id"]
         == first["lease_id"]
     )
     assert cli("issue preview")["seeds"] == ["E" + "0" * 25 + "1"]

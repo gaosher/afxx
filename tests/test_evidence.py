@@ -92,17 +92,17 @@ def test_remote_evidence_protocol_runs_without_installed_forge(scene, monkeypatc
 @pytest.mark.parametrize('action', ['list', 'read'])
 def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, action):
     job, results = scene
-    args = ['afxx', 'evidence', action, '--request-id', 'repair', '--run', '2']
+    args = ['afxx', 'evidence', action, '--workflow-id', 'repair', '--run', '2']
     if action == 'read': args += ['--path', str(results/'dump/a.mlir'), '--offset', '4']
     monkeypatch.setattr(sys, 'argv', args)
     monkeypatch.setattr(config, 'config', lambda *args: {})
     monkeypatch.setattr(jobs, 'local_preflight', lambda command, *_: None)
-    monkeypatch.setattr(replay_runs, 'evidence', lambda c, rid, run, act, **kw: dict(request_id=rid, run=run, action=act, **kw))
+    monkeypatch.setattr(replay_runs, 'evidence', lambda c, rid, run, act, **kw: dict(workflow_id=rid, run=run, action=act, **kw))
     assert cli.cli() == 0
     value = json.loads(capsys.readouterr().out)
     assert value['command'] == 'evidence ' + action
     assert value['data']['action'] == action
-    assert value['data']['request_id'] == 'repair' and value['data']['run'] == 2
+    assert value['data']['workflow_id'] == 'repair' and value['data']['run'] == 2
 
 
 def test_explicit_directory_reference_does_not_infer_shape(scene):
@@ -141,7 +141,7 @@ def test_shared_dump_is_readable_without_copy_and_symlinks_rejected(scene):
         replay.read_evidence(job,str(link),0,128)
 
 
-@pytest.mark.parametrize('args', [[],['--job-id','old'],['--request-id','repair','--job-id','old']])
+@pytest.mark.parametrize('args', [[],['--job-id','old'],['--workflow-id','repair','--job-id','old']])
 def test_evidence_cli_rejects_missing_request_or_old_job_id(monkeypatch,capsys,args):
     monkeypatch.setattr(sys,'argv',['afxx','evidence','list',*args])
     assert cli.cli()==2

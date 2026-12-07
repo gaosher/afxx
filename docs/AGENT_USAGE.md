@@ -18,10 +18,10 @@ CLI 的 stdout 是一个 JSON 对象，日志走 stderr；`--help` 输出帮助�
 
 | 操作 | 查询入口 | 完成条件 |
 | --- | --- | --- |
-| `env init/update` | `status --request-id <返回的ENV任务ID>` | 远端 `state=success`；检查环境清单和更新/回滚结果 |
+| `env init/update` | `status --job-id <返回的ENV任务ID>` | 远端 `state=success`；检查环境清单和更新/回滚结果 |
 | `env check` | 同步返回，无任务 ID | `ok=true` 且依赖检查通过；同时检查采集错误 |
-| `deploy` | `deploy status/wait --request-id ID --run N` | `state=success` 且 `passed=true`，含必要的客户端恢复 |
-| `replay` | `replay status --request-id ID --run N` | `state=success` 仅表示结果收集完整；用例结论另看原始结果 |
+| `deploy` | `deploy status/wait --workflow-id ID --run N` | `state=success` 且 `passed=true`，含必要的客户端恢复 |
+| `replay` | `replay status --workflow-id ID --run N` | `state=success` 仅表示结果收集完整；用例结论另看原始结果 |
 | `client stop` | `client status` | stop 回执仅表示停止会话请求已发出，不表示 daemon 退出 |
 | `client shutdown` | 调用结果及 `client status` | 会话收尾，daemon/supervisor 确认退出 |
 | `client fuzz/retest start/stop` | 对应 workload 的 `status` | `accepted` 仅表示受理，等待心跳确认实际状态 |
@@ -50,7 +50,7 @@ MCP 可选，CLI 与 MCP 共用实现。自动配置和宿主支持范围见[Age
 | `afxx_evidence_read` | 远端诊断文本分页读取 |
 | `afxx_operation_status` | MCP 本机长操作的调用回执和 CLI 结果 |
 
-MCP 的 issue claim 需要 request_id；verify submit 需要 request_id，status 需要 round_no，wait 同时需要 round_no 和 request_id。client 变更操作也需要 request_id；只读 status 不接受该参数。
+MCP 的 issue claim 使用 request_key；verify submit 使用 workflow_id，status 使用 round_no，wait 使用 round_no 和 operation_id。client 变更操作使用 operation_id；只读 status 不接受该参数。用 afxx_operation_status(operation_id=...) 查询操作回执。
 
 收到本机调用回执后，用其 ID 低频查询 `afxx_operation_status`；`completed` 后读取 `data.result` 的 CLI 响应，再按上表检查业务结果。不要把 `completed` 当作部署或验证通过。`afxx_replay` 的直接分组回执不走这条查询链路。
 
@@ -60,15 +60,16 @@ MCP 取消或断开不停止已提交的远端任务。`unknown` 时先查询已
 
 | 标识 | 含义 |
 | --- | --- |
-| AFXX `request_id` + 类型 + `run` | deploy/replay 的本地索引与远端任务分组；同组两类 run 独立递增 |
-| ENV 任务 ID | `env init/update` 自动生成，不接受手工 `--request-id` |
+| MCP `operation_id` | 本机调用回执；用于 operation_status，与修复分组分开 |
+| AFXX `workflow_id` + 类型 + `run` | deploy/replay 的本地索引与远端任务分组；同组两类 run 独立递增 |
+| ENV `job_id` | `env init/update` 自动生成，不接受手工 `--workflow-id` |
 | MCP 调用 ID | 本机长操作记录，不能用作平台轮次或 AFX 批次 ID |
 | `afx_request_id` | AFX replay 批次回执，用于追踪已提交的队列任务 |
 | task ID / attempt ID | 批次中某个 seed × 后端的任务与执行结果 |
 | issue ID + `round_no` | 平台验证轮次，来自 verify 提交回执 |
 | `exec_uuid` | 平台执行记录标识，用于 `case execution`，不要拿 attempt ID 替代 |
 
-每次 CLI deploy/replay 提交都会新增 run，即使 `request_id` 相同。MCP 调用层的回执去重与业务 run 分配不是同一层；恢复时先查原回执和分组，不通过再次提交等待结果。省略 run 的查询选择最新轮次；持续等待、对比和证据分页应固定返回的 run。
+每次 CLI deploy/replay 提交都会新增 run，即使 `workflow_id` 相同。MCP 调用层的回执去重与业务 run 分配不是同一层；恢复时先查原回执和分组，不通过再次提交等待结果。省略 run 的查询选择最新轮次；持续等待、对比和证据分页应固定返回的 run。
 
 ENV ID 分别为 `ENV-INIT-<UTC时间戳>` 和 `ENV-UPDATE-<组件名>-<UTC时间戳>`。用完整返回值查询，不自行推测 ID。
 
@@ -93,22 +94,22 @@ ENV ID 分别为 `ENV-INIT-<UTC时间戳>` 和 `ENV-UPDATE-<组件名>-<UTC时�
 ## 部署与等待
 
 ```bash
-afxx deploy --request-id repair-F001 --detach
-afxx deploy wait --request-id repair-F001 --run <返回的run>
+afxx deploy --workflow-id repair-F001 --detach
+afxx deploy wait --workflow-id repair-F001 --run <返回的run>
 ```
 
 提交使用本地源码快照，包含未提交修改和未忽略新文件；专用远端源码目录按快照同步，排除的构建缓存保留。源码、构建配置及安装身份满足条件时复用安装包；`--force` 强制同步和构建安装，`--clean` 清理受管 build 后构建。参数详见[部署参考](afxx-commands.md#deploy)。
 
 默认协调唯一目标 client；`--ignore-client` 不跳过库占用检查。安装后校验或客户端恢复失败不能继续 verify。复用探测失败可回退正常构建，不等于本轮部署失败；具体异常保存在 `reuse-probe.log`。
 
-`deploy wait` 每 60 秒查询，省略 run 时固定等待启动时的最新轮次。MCP 使用 `afxx_deploy_wait(request_id=..., run=..., operation_id=...)` 并查询本机回执。超时或 Ctrl+C 仅停止等待，恢复时继续查询同一轮次。
+`deploy wait` 每 60 秒查询，省略 run 时固定等待启动时的最新轮次。MCP 使用 `afxx_deploy_wait(workflow_id=..., run=..., operation_id=...)` 并查询本机回执。超时或 Ctrl+C 仅停止等待，恢复时继续查询同一轮次。
 
 ## 复跑、单例结果与上传
 
 ```bash
-afxx replay --request-id repair-F001 --seeds-file /absolute/path/seeds.txt --dump --no-upload
-afxx replay status --request-id repair-F001 --run <返回的run>
-afxx replay status --request-id repair-F001 --run <返回的run> --full
+afxx replay --workflow-id repair-F001 --seeds-file /absolute/path/seeds.txt --dump --no-upload
+afxx replay status --workflow-id repair-F001 --run <返回的run>
+afxx replay status --workflow-id repair-F001 --run <返回的run> --full
 ```
 
 AFXX 通过 AFX 0.13.4+ 的 `afx replay <seed...>` 一次提交整批 seed × 后端（最多 1000 个 seed）。默认显式指定 `af-mlir`，`--backend` 可重复选择不同后端；所选后端用于每个 seed。`--seed` 与本机 `--seeds-file` 互斥。
@@ -128,10 +129,10 @@ AFXX 通过 AFX 0.13.4+ 的 `afx replay <seed...>` 一次提交整批 seed × �
 `--dump` 只控制采集开关，当前没有 dump 目录重定向参数。产物位于 client home 下的 `debug/<批次目录>/`；以 AFX 回执的 `debug_directories` 和 `manifest.json` 为准，不拼接猜测路径。
 
 ```bash
-afxx evidence list --request-id repair-F001 --run 1
-afxx evidence list --request-id repair-F001 --run 1 --offset <next_offset>
-afxx evidence read --request-id repair-F001 --run 1 --path <files返回的路径> --offset 0 --limit 8192
-afxx evidence read --request-id repair-F001 --run 1 --path <同一路径> --offset <next_offset> --limit 8192 --sha256 <首次返回的sha256>
+afxx evidence list --workflow-id repair-F001 --run 1
+afxx evidence list --workflow-id repair-F001 --run 1 --offset <next_offset>
+afxx evidence read --workflow-id repair-F001 --run 1 --path <files返回的路径> --offset 0 --limit 8192
+afxx evidence read --workflow-id repair-F001 --run 1 --path <同一路径> --offset <next_offset> --limit 8192 --sha256 <首次返回的sha256>
 ```
 
 list 只返回文件元数据和关联信息，每页最多 32 项，offset 是文件游标；read 的 offset/limit 是字节，单次最多 65536。固定 run，使用返回的 next_offset 续读，用 sha256 避免拼接变化中的文件。尽量在任务终态后分页，运行中新文件可能改变排序。

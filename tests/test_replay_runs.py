@@ -44,11 +44,11 @@ def test_dry_run_and_missing_history(cfg, monkeypatch):
 
 @pytest.mark.parametrize('action,options', [('list', []), ('status', ['--run', '2'])])
 def test_history_cli_routes(cfg, monkeypatch, action, options):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', action, '--request-id', 'repair', *options])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', action, '--workflow-id', 'repair', *options])
     monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: cfg)
     monkeypatch.setattr(jobs, 'local_preflight', lambda *a: None)
-    monkeypatch.setattr(runs, {'list': 'list_runs'}.get(action, action), lambda c, request, *a, **kw: {'request_id': request, 'args': a})
-    assert cli.main()['request_id'] == 'repair'
+    monkeypatch.setattr(runs, {'list': 'list_runs'}.get(action, action), lambda c, request, *a, **kw: {'workflow_id': request, 'args': a})
+    assert cli.main()['workflow_id'] == 'repair'
 
 
 def test_terminal_show_downloads_evidence_and_preserves_runtime(cfg, monkeypatch):
@@ -68,20 +68,20 @@ def test_terminal_show_downloads_evidence_and_preserves_runtime(cfg, monkeypatch
 
 def test_status_public_id_and_removed_alias(monkeypatch):
     view = cli.response('status', {'job_id': 'repair', 'state': 'running'})
-    assert view['data'] == {'request_id': 'repair', 'state': 'running'}
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--job-id', 'repair'])
+    assert view['data'] == {'job_id': 'repair', 'state': 'running'}
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--request-id', 'repair'])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
 
 
 def test_history_rejects_execution_options(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', '--dump', 'status', '--request-id', 'repair'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', '--dump', 'status', '--workflow-id', 'repair'])
     with pytest.raises(common.WorkflowError, match='不接受执行参数'):
         cli.parse_arguments()
 
 
 def test_missing_seed_rejected_before_loading_config(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', '--request-id', 'repair'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', '--workflow-id', 'repair'])
     monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: pytest.fail('must reject missing seed before config'))
     with pytest.raises(common.WorkflowError, match='--seed'):
         cli.main()
@@ -112,7 +112,7 @@ def test_evidence_selects_run_and_pins_latest(cfg,monkeypatch,action):
     monkeypatch.setattr(jobs,'query_evidence',query)
     monkeypatch.setattr(jobs,'localize_replay',lambda *a:pytest.fail('must not download'))
     latest=runs.evidence(cfg,'repair',None,action,offset=0)
-    assert latest['request_id']=='repair' and latest['run']==2
+    assert latest['workflow_id']=='repair' and latest['run']==2
     runs.submit(cfg,{'seeds':['C']},'repair')
     runs.evidence(cfg,'repair',latest['run'],action,offset=3)
     runs.evidence(cfg,'repair',1,action,path='/remote/kernel.cpp',sha256='a'*64)
@@ -130,7 +130,7 @@ def test_evidence_rejects_invalid_group_before_remote(cfg,monkeypatch,problem):
 
 
 def test_removed_compare_rejected_before_execution(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'compare', '--request-id', 'repair', '--runs', '1', '2'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'compare', '--workflow-id', 'repair', '--runs', '1', '2'])
     monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: pytest.fail('must not load config'))
     monkeypatch.setattr(jobs, 'local_preflight', lambda *a: pytest.fail('must not connect'))
     with pytest.raises(common.WorkflowError):
@@ -176,15 +176,15 @@ def test_dump_summary_requires_explicit_association(cfg, monkeypatch, associated
 
 
 def test_status_full_cli_and_removed_show(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'status', '--request-id', 'repair', '--full'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'status', '--workflow-id', 'repair', '--full'])
     assert cli.parse_arguments().full
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'show', '--request-id', 'repair'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'show', '--workflow-id', 'repair'])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
 
 
 def test_removed_global_replay_status(monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--type', 'replay', '--request-id', 'repair'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--type', 'replay', '--workflow-id', 'repair'])
     with pytest.raises(common.WorkflowError):
         cli.parse_arguments()
 

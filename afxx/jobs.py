@@ -405,7 +405,7 @@ def remote(c, argv):
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         raise workflow_common.WorkflowError(
             "REMOTE_UNAVAILABLE",
-            "远端响应无法确认；使用相同 --request-id 重试或查询原 job。",
+            "远端响应无法确认；使用相同 job_id 重试或查询原 job。",
         ) from error
 
 
@@ -425,10 +425,10 @@ def query_job(c, job_id, action="status"):
     )
 
 
-def submit(c, request, request_id, dry_run):
-    workflow_common.validate_job_id(request_id)
+def submit(c, request, job_id, dry_run):
+    workflow_common.validate_job_id(job_id)
     state = Path(c["local"]["state_dir"])
-    identity = workflow_common.digest(request_id)
+    identity = workflow_common.digest(job_id)
     record = state / "requests" / (identity + ".json")
     fingerprint = workflow_common.digest(
         {"config": c, "request": request, "dry_run": dry_run}
@@ -440,20 +440,20 @@ def submit(c, request, request_id, dry_run):
             workflow_common.require_code(
                 saved["fingerprint"] == fingerprint,
                 "REQUEST_CONFLICT",
-                "request-id 已绑定其他配置或参数；新任务请使用新的 request-id。",
+                "job-id 已绑定其他配置或参数；新任务请使用新的 job-id。",
             )
             workflow_common.require_code(
                 saved["prepared"],
                 "PREPARATION_INCOMPLETE",
-                "首次冻结任务被中断；检查本地目录后使用新的 request-id，不复用不完整快照。",
+                "首次冻结任务被中断；检查本地目录后使用新的 job-id，不复用不完整快照。",
             )
         else:
-            relative = workflow_common.grouped_path(request, request_id)
+            relative = workflow_common.grouped_path(request, job_id)
             target = state / relative
             workflow_common.require_code(not target.exists() and not target.is_symlink(),
                                          "REQUEST_CONFLICT", "job directory already exists without a matching request record")
             saved = {
-                "job": request_id,
+                "job": job_id,
                 "fingerprint": fingerprint,
                 "remote_relative": relative,
                 "remote_base": "workspace" if relative.startswith("ENV-UPDATE/") else "state_dir",
@@ -464,7 +464,7 @@ def submit(c, request, request_id, dry_run):
         job_id = saved["job"]
         local = workflow_common.local_job(c, job_id)
         data = {
-            "request_id": request_id,
+            "job_id": job_id,
             "job": job_id,
             "local": str(local),
             "remote": str(workflow_common.remote_job(c, job_id)),
@@ -502,7 +502,7 @@ def submit(c, request, request_id, dry_run):
                     workflow_common.require_code(
                         (local / "snapshot").is_dir(),
                         "SNAPSHOT_UNAVAILABLE",
-                        "本地冻结快照已不存在；不能使用此 request-id 重新上传。",
+                        "本地冻结快照已不存在；不能使用此 job-id 重新上传。",
                     )
                     workflow_source.verify(
                         local / "snapshot", workflow_common.read(local / "source.json")
@@ -524,7 +524,7 @@ def submit(c, request, request_id, dry_run):
                     )
                 except (OSError, subprocess.SubprocessError) as error:
                     raise workflow_common.WorkflowError(
-                        "TRANSFER_FAILED", "任务上传失败；使用相同 request-id 重试。"
+                        "TRANSFER_FAILED", "任务上传失败；使用相同 job-id 重试。"
                     ) from error
                 status = query_job(c, job_id, "launch")
                 workflow_common.require_code(status.get("error_code") != "REMOTE_PATH_CONFLICT",
@@ -772,10 +772,10 @@ def complete_config_save(c, job_id, data):
     return complete(c, job_id, data, report or {})
 
 
-def verify_current(c, request_id, lease):
+def verify_current(c, workflow_id, lease):
     from afxx.afx import platform
     from afxx.verify_transport import installed_package
-    workflow_common.validate_job_id(request_id)
+    workflow_common.validate_job_id(workflow_id)
     client_control(c, "start")
     with installed_package(c) as package:
-        return platform.submit_current_local(c, request_id, lease, package)
+        return platform.submit_current_local(c, workflow_id, lease, package)

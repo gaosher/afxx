@@ -3,8 +3,8 @@ from afxx import jobs, run_groups
 from afxx.job_view import status_view
 
 
-def submit(c, request, request_id, dry_run=False):
-    return run_groups.submit(c, request, request_id, dry_run, kind="deploy")
+def submit(c, request, workflow_id, dry_run=False):
+    return run_groups.submit(c, request, workflow_id, dry_run, kind="deploy")
 
 
 def view(c, entry, full=False):
@@ -37,11 +37,11 @@ def view(c, entry, full=False):
     return out
 
 
-def list_runs(c, request_id):
-    c = run_groups.history_config(c, request_id, "deploy")
-    return {"request_id": request_id, "runs": [view(c, entry) for entry in run_groups.load(c, request_id, "deploy")["runs"]]}
+def list_runs(c, workflow_id):
+    c = run_groups.history_config(c, workflow_id, "deploy")
+    return {"workflow_id": workflow_id, "runs": [view(c, entry) for entry in run_groups.load(c, workflow_id, "deploy")["runs"]]}
 
 
-def status(c, request_id, run=None, full=False):
-    c = run_groups.history_config(c, request_id, "deploy")
-    return {"request_id": request_id, **view(c, run_groups.select(c, request_id, run, "deploy"), full)}
+def status(c, workflow_id, run=None, full=False):
+    c = run_groups.history_config(c, workflow_id, "deploy")
+    return {"workflow_id": workflow_id, **view(c, run_groups.select(c, workflow_id, run, "deploy"), full)}

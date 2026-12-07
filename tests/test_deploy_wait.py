@@ -82,7 +82,7 @@ def test_dry_run_rejected(monkeypatch):
 
 
 def test_cli(monkeypatch):
-    monkeypatch.setattr(sys,'argv',['afxx','deploy','wait','--request-id','F001','--run','2','--timeout','120'])
+    monkeypatch.setattr(sys,'argv',['afxx','deploy','wait','--workflow-id','F001','--run','2','--timeout','120'])
     monkeypatch.setattr(cli.workflow_config,'config',lambda *a: {})
     monkeypatch.setattr(cli.workflow_jobs,'local_preflight',lambda *a: None)
     monkeypatch.setattr(w,'wait_for_deploy',lambda c,k,r,**kw: (k,r,kw))
@@ -98,6 +98,6 @@ def test_mcp_receipt_and_group_are_distinct(monkeypatch):
         return {'schema_version':1,'ok':True,'data':{'state':'pending'},'error':None}
     monkeypatch.setattr(mcp_operations,'submit',submit)
     result=call(mcp_server.create_server('/config'),'afxx_deploy_wait',
-                {'request_id':'F001','operation_id':'wait-F001-2','run':2})
+                {'workflow_id':'F001','operation_id':'wait-F001-2','run':2})
     assert result.structuredContent['ok'] and seen[0][3]=='wait-F001-2'
-    assert seen[0][1]==['deploy','wait','--config','/config','--request-id','F001','--run','2']
+    assert seen[0][1]==['deploy','wait','--config','/config','--workflow-id','F001','--run','2']

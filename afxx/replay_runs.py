@@ -5,19 +5,19 @@ from collections import Counter
 from afxx import common, jobs, run_groups
 
 
-def _load(c, request_id):
-    return run_groups.load(c, request_id, "replay")
+def _load(c, workflow_id):
+    return run_groups.load(c, workflow_id, "replay")
 
 
-def _select(c, request_id, run):
-    return run_groups.select(c, request_id, run, "replay")
+def _select(c, workflow_id, run):
+    return run_groups.select(c, workflow_id, run, "replay")
 
 
-def submit(c, request, request_id, dry_run=False):
+def submit(c, request, workflow_id, dry_run=False):
     from afxx.afx.fuzz_replay import validate_options
     validate_options(c, request)
-    data = run_groups.submit(c, request, request_id, dry_run, kind="replay")
-    return {key: data.get(key) for key in ("request_id", "run", "state", "dry_run", "local", "remote")}
+    data = run_groups.submit(c, request, workflow_id, dry_run, kind="replay")
+    return {key: data.get(key) for key in ("workflow_id", "run", "state", "dry_run", "local", "remote")}
 
 
 def _view(c, entry, full=False, *, overview=False):
@@ -98,21 +98,21 @@ def _view(c, entry, full=False, *, overview=False):
     return out
 
 
-def list_runs(c, request_id):
-    c = run_groups.history_config(c, request_id, "replay")
-    return {"request_id": request_id, "runs": [_view(c, entry, overview=True) for entry in _load(c, request_id)["runs"]]}
+def list_runs(c, workflow_id):
+    c = run_groups.history_config(c, workflow_id, "replay")
+    return {"workflow_id": workflow_id, "runs": [_view(c, entry, overview=True) for entry in _load(c, workflow_id)["runs"]]}
 
 
-def status(c, request_id, run=None, *, full=False):
-    c = run_groups.history_config(c, request_id, "replay")
-    return {"request_id": request_id, **_view(c, _select(c, request_id, run), full=full)}
+def status(c, workflow_id, run=None, *, full=False):
+    c = run_groups.history_config(c, workflow_id, "replay")
+    return {"workflow_id": workflow_id, **_view(c, _select(c, workflow_id, run), full=full)}
 
 
-def evidence(c, request_id, run, action, **options):
-    c = run_groups.history_config(c, request_id, "replay")
+def evidence(c, workflow_id, run, action, **options):
+    c = run_groups.history_config(c, workflow_id, "replay")
     """Resolve once so pagination can remain pinned to the returned run."""
-    entry = _select(c, request_id, run)
+    entry = _select(c, workflow_id, run)
     common.require_code(not entry["dry_run"], "EVIDENCE_UNAVAILABLE",
                         "dry-run replay has no remote evidence")
     value = jobs.query_evidence(c, entry["execution"], action, **options)
-    return {**value, "request_id": request_id, "run": entry["run"]}
+    return {**value, "workflow_id": workflow_id, "run": entry["run"]}

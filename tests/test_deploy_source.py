@@ -31,6 +31,6 @@ def test_mcp_source_forwarding(monkeypatch):
     from test_mcp_tools import call
     seen=[]
     monkeypatch.setattr(op, "submit", lambda command, args, path, key: seen.append(args) or {"ok":True,"data":{}})
-    result=call(m.create_server(), "afxx_deploy", {"request_id":"F001", "source":"/tmp/worktree"})
+    result=call(m.create_server(), "afxx_deploy", {"workflow_id":"F001", "source":"/tmp/worktree"})
     assert not result.isError
     assert seen[0][seen[0].index("--source")+1] == "/tmp/worktree"

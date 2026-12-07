@@ -126,7 +126,7 @@ def claim(c, request_key, *, issue_id=None):
     value.update(
         id=selected,
         expires=value["lease_expires_at"] / 1000,
-        request_id=request_key,
+        request_key=request_key,
         platform_url=p["url"],
         agent_id=p["agent_id"],
     )
@@ -140,7 +140,7 @@ def claim(c, request_key, *, issue_id=None):
                 "stale claim retry; newer lease exists locally",
             )
         if path.exists() and prior.get("release") and prior["lease_id"] == value["lease_id"]:
-            raise workflow_common.WorkflowError("ISSUE_RELEASED", "claim retry refers to a released lease; use a new request-id")
+            raise workflow_common.WorkflowError("ISSUE_RELEASED", "claim retry refers to a released lease; use a new request-key")
         workflow_common.write(path, value)
     return value
 
@@ -637,9 +637,9 @@ def verify_check(c, issue_id, round_no):
     return verify_check_once(c, issue_id, round_no)
 
 
-def verify_current(c, request_id, lease):
+def verify_current(c, workflow_id, lease):
     """Submit the installed package, independent of any deployment history."""
-    workflow_common.validate_job_id(request_id)
+    workflow_common.validate_job_id(workflow_id)
     with (workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
           workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock"), shared=True)):
         code = "import json; from autofusex.execution.environment import collect; print(json.dumps(collect()))"
@@ -648,21 +648,21 @@ def verify_current(c, request_id, lease):
         # The same group, lease and installed binary reuse a frozen POST; new binaries
         # get their own receipt without treating an old deployment as the runtime.
         key = workflow_common.digest({"lease": lease, "package": package})
-        directory = Path(c["remote"]["state_dir"]) / "verification" / request_id
+        directory = Path(c["remote"]["state_dir"]) / "verification" / workflow_id
         path = directory / (key + ".json")
         with workflow_common.lock(path.with_suffix(".lock")):
             state = workflow_common.read(path) if path.exists() else {}
             if state.get("state") != "submitted":
                 state = submit_issue_round(c, path, state, lease, package)
-            return dict(state, request_id=request_id, package=package)
+            return dict(state, workflow_id=workflow_id, package=package)
 
 
-def submit_current_local(c, request_id, lease, package):
+def submit_current_local(c, workflow_id, lease, package):
     """Persist the request before POST; caller holds the remote installation locks."""
     key = workflow_common.digest({"lease": lease, "package": package})
-    path = Path(c["local"]["state_dir"]) / "verification" / request_id / (key + ".json")
+    path = Path(c["local"]["state_dir"]) / "verification" / workflow_id / (key + ".json")
     with workflow_common.lock(path.with_suffix(".lock")):
         state = workflow_common.read(path) if path.exists() else {}
         if state.get("state") != "submitted":
             state = submit_issue_round(c, path, state, lease, package, remote=False)
-        return dict(state, request_id=request_id, package=package)
+        return dict(state, workflow_id=workflow_id, package=package)

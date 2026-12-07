@@ -65,7 +65,7 @@ def test_lost_launch_reply_retries_without_upload_or_launch(cfg, monkeypatch):
     monkeypatch.setattr(workflow_common, "run", lambda argv, **kw: uploads.append(argv))
     with pytest.raises(workflow_common.WorkflowError) as error:
         workflow_jobs.submit(cfg, request(), "retry", False)
-    assert error.value.data["request_id"] == "retry"
+    assert error.value.data["job_id"] == "retry"
     result = workflow_jobs.submit(cfg, request(), "retry", False)
     assert result["state"] == "running"
     assert len(launches) == len(uploads) == 1
@@ -179,7 +179,7 @@ def test_doctor_has_no_task_or_remote_side_effect(
         ([], "INVALID_ARGUMENT"),
         (["doctor", "--config", "/missing/config.yaml"], "CONFIG_INVALID"),
         (
-            ["check", "--config", "/missing/config.yaml", "--request-id", "bad id"],
+            ["check", "--config", "/missing/config.yaml", "--workflow-id", "bad id"],
             "INVALID_ARGUMENT",
         ),
     ],
@@ -228,7 +228,7 @@ def test_status_failure_is_successful_query(cfg, tmp_path, monkeypatch, capsys):
     p = tmp_path / "config.yaml"
     workflow_common.write(p, cfg)
     monkeypatch.setattr(
-        sys, "argv", ["afxx/cli.py", "status", "--config", str(p), "--request-id", "a" * 32]
+        sys, "argv", ["afxx/cli.py", "status", "--config", str(p), "--job-id", "a" * 32]
     )
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(
@@ -467,10 +467,9 @@ def test_init_response_leaves_detailed_dependency_report_for_status():
         "log": "/job/job.log",
         "environment.json": {"dependencies": {"checks": [{"stdout": "detailed probe output"}]}},
     }
-    data = {"job": "job", "request_id": "request", "state": "success", "status": status}
+    data = {"job": "job", "job_id": "job", "state": "success", "status": status}
     assert afxx.cli.response("init", data)["data"] == {
         "job_id": "job",
-        "request_id": "request",
         "state": "success",
         "artifact": "/job/result.json",
         "log": "/job/job.log",
@@ -481,7 +480,7 @@ def test_init_response_leaves_detailed_dependency_report_for_status():
 @pytest.mark.parametrize(
     "args",
     [
-        ["issue", "claim", "--request-id", "claim", "--seed", "123"],
+        ["issue", "claim", "--workflow-id", "claim", "--seed", "123"],
         ["deploy", "--no-upload"],
         [
             "verify", "status",
@@ -494,7 +493,7 @@ def test_init_response_leaves_detailed_dependency_report_for_status():
         ],
         ["replay", "--job-id", "a" * 32, "--deployment", "/elsewhere", "--seed", "123"],
         ["replay", "--job-id", "../unsafe", "--seed", "123"],
-        ["check", "--request-id", ""],
+        ["check", "--workflow-id", ""],
     ],
 )
 def test_invalid_arguments_stop_before_config_or_io(args, monkeypatch, capsys):
@@ -507,7 +506,7 @@ def test_invalid_arguments_stop_before_config_or_io(args, monkeypatch, capsys):
 
 
 def test_replay_groups_without_deploy(cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["workflow", "replay", "--request-id", "repair", "--seed", "123"])
+    monkeypatch.setattr(sys, "argv", ["workflow", "replay", "--workflow-id", "repair", "--seed", "123"])
     monkeypatch.setattr(w.workflow_config, "config", lambda *args: cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     requests = []
@@ -535,7 +534,7 @@ def test_numbered_claim_displays_summary_and_keeps_full_receipt():
         backend="af-mlir",
         case_count=21,
         lease_expires_at=1800000000000,
-        request_id="claim-F152",
+        request_key="claim-F152",
     )
     receipt = dict(
         summary,
@@ -550,16 +549,16 @@ def test_numbered_claim_displays_summary_and_keeps_full_receipt():
 
 
 @pytest.mark.parametrize('command', ['deploy','replay','check','init','update'])
-def test_job_id_is_request_id(cfg, command):
+def test_submission_returns_job_id(cfg, command):
     identity='F152-'+command+'-001'
     result=workflow_jobs.submit(cfg,request(command),identity,True)
-    assert result['job']==result['request_id']==identity
+    assert result['job']==result['job_id']==identity
     assert Path(result['local']).name==Path(result['remote']).name==identity
     assert workflow_jobs.submit(cfg,request(command),identity,True)['job']==identity
 
 
 @pytest.mark.parametrize('identity', ['.', '..', 'requests', '../escape', '/absolute', 'bad name', 'a'*129])
-def test_job_request_id_is_safe_directory_component(cfg, identity):
+def test_job_id_is_safe_directory_component(cfg, identity):
     with pytest.raises(workflow_common.WorkflowError) as error:
         workflow_jobs.submit(cfg,request(),identity,True)
     assert error.value.code=='INVALID_ARGUMENT'

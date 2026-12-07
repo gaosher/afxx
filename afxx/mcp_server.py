@@ -95,7 +95,8 @@ async def invoke(arguments):
 
 LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy",
                  "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
-RequestId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
+OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
+WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 JobId = Annotated[str, Field(pattern=re.compile(JOB_ID_PATTERN))]
 Timeout = Annotated[float, Field(gt=0, le=3600)]
 
@@ -143,19 +144,17 @@ def prepare(command, arguments, config, default_config):
 def create_server(default_config=None):
     server = FastMCP("AFXX", instructions=(
         "Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest] and --cann DATE|latest [--ops]; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
-        "invocation receipt: query afxx_operation_status with the returned request_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply request_id for env commands. "
+        "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_job_status or "
-        "afxx_verify(action=status) next. Replay returns request_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
+        "afxx_verify(action=status) next. Replay returns workflow_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
         "Restart and verify remain separate explicit actions."))
 
-    async def dispatch(command, arguments=None, config=None, request_id=None, request_key=None):
-        keyed = command in ("issue release", "issue submit-summary")
+    async def dispatch(command, arguments=None, config=None, workflow_id=None, request_key=None, operation_id=None):
         arguments = list(arguments or [])
-        if keyed and (request_id is not None or any(a == "--request-id" or a.startswith("--request-id=") for a in arguments)):
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "use request_key/--request-key instead of request_id"))
+        keyed = command in ("issue claim", "issue release", "issue submit-summary")
         if request_key is not None:
             if not keyed:
-                return tool_result(envelope(command, "INVALID_ARGUMENT", "request_key only applies to issue release/submit-summary"))
+                return tool_result(envelope(command, "INVALID_ARGUMENT", "request_key only applies to issue claim/release/submit-summary"))
             keys = [arguments[i+1] if i+1 < len(arguments) else "" for i,a in enumerate(arguments) if a == "--request-key"]
             keys += [a.split("=", 1)[1] for a in arguments if a.startswith("--request-key=")]
             if any(key != request_key for key in keys):
@@ -166,32 +165,40 @@ def create_server(default_config=None):
                 {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
         environment_command = command in ("env init", "env update", "env check")
-        if environment_command:
-            if request_id is not None or any(arg == "--request-id" or arg.startswith("--request-id=") for arg in (arguments or [])):
-                return tool_result(envelope(command, "INVALID_ARGUMENT", "env commands do not accept request_id; init/update allocate IDs and check returns directly"))
+        grouped_verify = command == "verify submit" and not any(
+            arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
+        grouped = command in {"deploy", "deploy list", "deploy status", "deploy wait",
+                              "replay", "replay list", "replay status", "status",
+                              "evidence list", "evidence read"} or grouped_verify
+        if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
+        if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command == "deploy" or grouped_verify):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "operation_id is only supplied for client lifecycle, legacy verify submit and wait operations; other receipts are allocated automatically"))
+        if any(a.split("=", 1)[0] in {"--request-id", "--operation-id"} for a in arguments):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "use --workflow-id for workflows; operation_id is an MCP parameter"))
+        if grouped:
+            keys = [arguments[i+1] if i+1 < len(arguments) else "" for i,a in enumerate(arguments) if a == "--workflow-id"]
+            keys += [a.split("=", 1)[1] for a in arguments if a.startswith("--workflow-id=")]
+            if workflow_id is None and keys:
+                workflow_id = keys[0]
+            if any(key != workflow_id for key in keys):
+                return tool_result(envelope(command, "REQUEST_CONFLICT", "tool and CLI workflow_id differ"))
+            if workflow_id is not None and not keys:
+                arguments += ["--workflow-id", workflow_id]
+        if (command == "deploy" or grouped_verify) and workflow_id is None:
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "submission requires workflow_id"))
+        if command in LONG_COMMANDS and not environment_command and command != "deploy" and not grouped_verify and operation_id is None:
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "long MCP commands require operation_id for recovery"))
         try:
             args, path = prepare(command, arguments, config, default_config)
         except ValueError as error:
             return tool_result(envelope(command, "CONFIG_CONFLICT", str(error)))
-        if command in LONG_COMMANDS and not environment_command and (request_id is None or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_id)):
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "long MCP commands require request_id for recovery"))
-        grouped_verify = command == "verify submit" and not any(
-            arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in args)
-        forwarded = {"deploy", "deploy list", "deploy status",
-                     "replay", "replay list", "replay status", "status"}
-        if (command in forwarded or grouped_verify) and request_id is not None:
-            keys = [args[i + 1] if i + 1 < len(args) else "" for i, arg in enumerate(args) if arg == "--request-id"]
-            keys += [arg.split("=", 1)[1] for arg in args if arg.startswith("--request-id=")]
-            if keys and any(key != request_id for key in keys):
-                return tool_result(envelope(command, "REQUEST_CONFLICT", "tool and CLI request_id differ"))
-            if not keys:
-                args += ["--request-id", request_id]
         if command in LONG_COMMANDS:
             try:
-                operation_id = uuid.uuid4().hex if command == "deploy" or grouped_verify else request_id
-                payload = mcp_operations.submit(command, [*command.split(), *args], path, operation_id)
-                if command == "deploy" or grouped_verify:
-                    payload["data"]["group_request_id"] = request_id
+                receipt_id = uuid.uuid4().hex if command == "deploy" or grouped_verify else operation_id
+                payload = mcp_operations.submit(command, [*command.split(), *args], path, receipt_id)
+                if (command == "deploy" or grouped_verify) and payload.get("ok"):
+                    payload["data"]["workflow_id"] = workflow_id
             except (OSError, ValueError) as error:
                 return tool_result(envelope(command,"OPERATION_STORAGE_ERROR",str(error)))
             return tool_result(payload)
@@ -212,45 +219,45 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_run(command: Command, arguments: list[str] | None = None,
-                       config: str | None = None, request_id: RequestId | None = None,
-                       request_key: RequestId | None = None) -> CallToolResult:
+                       config: str | None = None, workflow_id: WorkflowId | None = None,
+                       operation_id: OperationId | None = None, request_key: WorkflowId | None = None) -> CallToolResult:
         """Fallback for commands without a dedicated typed tool; use afxx_help for arguments.
         config init is CLI-only; initialize configuration in a terminal before using MCP.
-        release/submit-summary accept optional request_key, never request_id.
+        release/submit-summary accept optional request_key, never workflow_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
         Long commands: env init/update, deploy, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. All env commands reject request_id; other long commands require it.
+        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy and verify submit require workflow_id; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
-        return await dispatch(command, arguments, config, request_id, request_key)
+        return await dispatch(command, arguments, config, workflow_id, request_key, operation_id)
 
     @server.tool()
-    async def afxx_operation_status(request_id: RequestId, full: bool = False) -> CallToolResult:
+    async def afxx_operation_status(operation_id: OperationId, full: bool = False) -> CallToolResult:
         """Read durable local invocation state, with a compact result when completed; full=True is a troubleshooting fallback for the original CLI envelope, never needed for progress.
         No cancellation or resubmission. Works after MCP reconnect on this machine/account.
         data.state describes the local operation; data.result.data.state describes the remote/business result.
-        Preserve result.ok/error checks; use result request_id/run or issue_id/round_no to track execution.
+        Preserve result.ok/error checks; use result workflow_id/run or issue_id/round_no to track execution.
         """
-        return tool_result(mcp_operations.status(request_id, full=full))
+        return tool_result(mcp_operations.status(operation_id, full=full))
 
-    async def group_query(kind, action, request_id, run, full, config):
+    async def group_query(kind, action, workflow_id, run, full, config):
         if action == "list" and (run is not None or full):
             return tool_result(envelope(kind + " list", "INVALID_ARGUMENT", "run/full require status"))
-        args = ["--request-id", request_id]
+        args = ["--workflow-id", workflow_id]
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
         return await dispatch(kind + " " + action, args, config)
 
     @server.tool()
-    async def afxx_deploy(request_id: RequestId, source: str | None = None,
+    async def afxx_deploy(workflow_id: WorkflowId, source: str | None = None,
                           config: str | None = None, dry_run: bool = False, ignore_client: bool = False,
                           force: bool = False, clean: bool = False,
                           action: Literal["submit", "list", "status"] = "submit",
                           run: Annotated[int, Field(ge=1)] | None = None, full: bool = False) -> CallToolResult:
         """submit (default) creates a new deploy run; list/status read existing runs.
         status accepts run (omitted selects latest) and full; list accepts neither. Return a local invocation receipt.
-        Query operation_status with its ID, then afxx_deploy(action="list|status") with the group request_id.
+        Query operation_status with its ID, then afxx_deploy(action="list|status") with the group workflow_id.
         source overrides local.source_dir for this deploy only (for example a worktree).
         Deployment records do not select the package used by replay or verify.
         By default stop and restore the unique compatible client around installation.
@@ -260,7 +267,7 @@ def create_server(default_config=None):
         if action != "submit":
             if source is not None or dry_run or ignore_client or force or clean:
                 return tool_result(envelope("deploy", "INVALID_ARGUMENT", "source/dry_run/ignore_client/force/clean require submit"))
-            return await group_query("deploy", action, request_id, run, full, config)
+            return await group_query("deploy", action, workflow_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("deploy", "INVALID_ARGUMENT", "run/full require status"))
         args = ["--dry-run"] if dry_run else []
@@ -272,28 +279,28 @@ def create_server(default_config=None):
             args += ["--clean"]
         if ignore_client:
             args += ["--ignore-client"]
-        return await dispatch("deploy",args,config,request_id)
+        return await dispatch("deploy",args,config,workflow_id)
 
     @server.tool()
-    async def afxx_deploy_wait(request_id: RequestId, operation_id: RequestId,
+    async def afxx_deploy_wait(workflow_id: WorkflowId, operation_id: OperationId,
                                run: Annotated[int, Field(ge=1)] | None = None,
                                timeout: Annotated[float, Field(gt=0)] | None = None,
                                config: str | None = None) -> CallToolResult:
         """Wait for a fixed deploy run, polling compact status every 60s in a local worker.
-        request_id is the deploy group; operation_id is the idempotent waiter receipt key.
+        workflow_id is the deploy group; operation_id is the idempotent waiter receipt key.
         Omitted run selects latest once when the worker starts. Returns an operation receipt;
         query afxx_operation_status sparingly. Inspect result.data.passed, not just completed.
         Timeout or interruption never cancels deployment. No package installation is triggered.
         """
-        args = ["--request-id", request_id]
+        args = ["--workflow-id", workflow_id]
         if run is not None:
             args += ["--run", str(run)]
         if timeout is not None:
             args += ["--timeout", str(timeout)]
-        return await dispatch("deploy wait", args, config, operation_id)
+        return await dispatch("deploy wait", args, config, operation_id=operation_id)
 
     @server.tool()
-    async def afxx_replay(request_id: RequestId, seed: str | None = None,
+    async def afxx_replay(workflow_id: WorkflowId, seed: str | None = None,
                          seeds_file: str | None = None, dump: bool = False, no_upload: bool = False,
                          backends: list[Literal["cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir"]] | None = None,
                          config: str | None = None, action: Literal["submit", "list", "status"] = "submit",
@@ -301,16 +308,16 @@ def create_server(default_config=None):
         """submit (default) runs replay; list/status read existing runs without submitting.
         status accepts run (omitted selects latest) and full; list accepts neither.
         Submit one afx replay batch to the client shared retest queue; specify exactly one of seed or local seeds_file.
-        Every call starts a new AFXX run in request_id, without a deployment reference.
+        Every call starts a new AFXX run in workflow_id, without a deployment reference.
         backends selects one or more targets; omitted defaults to AF-MLIR.
         AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics; upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
         Query with afxx_replay(action="list|status"), optionally run.
-        Returns request_id, run and submission state; not an MCP operation receipt.
+        Returns workflow_id, run and submission state; not an MCP operation receipt.
         """
         if action != "submit":
             if seed is not None or seeds_file is not None or dump or no_upload or backends is not None:
                 return tool_result(envelope("replay", "INVALID_ARGUMENT", "seed/seeds_file/dump/no_upload/backends require submit"))
-            return await group_query("replay", action, request_id, run, full, config)
+            return await group_query("replay", action, workflow_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("replay", "INVALID_ARGUMENT", "run/full require status"))
         if (seed is None) == (seeds_file is None):
@@ -322,10 +329,10 @@ def create_server(default_config=None):
             for backend in backends: args += ["--backend", backend]
         if dump: args += ["--dump"]
         if no_upload: args += ["--no-upload"]
-        return await dispatch("replay",args,config,request_id)
+        return await dispatch("replay",args,config,workflow_id)
 
     @server.tool()
-    async def afxx_job_status(request_id: JobId, config: str | None = None,
+    async def afxx_job_status(job_id: JobId | None = None, workflow_id: WorkflowId | None = None, config: str | None = None,
                               wait: bool = False, since: str | None = None,
                               timeout: Annotated[float, Field(gt=0, le=50)] | None = None,
                               attempt: str | None = None, fields: list[str] | None = None,
@@ -346,7 +353,9 @@ def create_server(default_config=None):
             return tool_result(envelope("status", "INVALID_ARGUMENT", "fields must be nonempty dotted field names"))
         if run is not None and task_type is None:
             return tool_result(envelope("status", "INVALID_ARGUMENT", "run requires task_type"))
-        args = ["--request-id", request_id]
+        if (job_id is None) == (workflow_id is None) or (workflow_id is not None) != (task_type is not None):
+            return tool_result(envelope("status", "INVALID_ARGUMENT", "select job_id or workflow_id with task_type"))
+        args = ["--workflow-id", workflow_id] if workflow_id is not None else ["--job-id", job_id]
         if task_type is not None: args += ["--type", task_type]
         if run is not None: args += ["--run", str(run)]
         if wait: args += ["--wait", "--timeout", str(timeout if timeout is not None else 30)]
@@ -357,11 +366,11 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_client(action: Literal["status", "start", "stop", "shutdown", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"],
-                          request_id: RequestId | None = None, config: str | None = None,
+                          operation_id: OperationId | None = None, config: str | None = None,
                           timeout: Timeout | None = None, full: bool = False) -> CallToolResult:
         """Manage the existing unique remote client.
         status returns directly (default timeout 30s), does not prove retest readiness,
-        and rejects request_id. start/stop/shutdown/restart require request_id and return a durable
+        and rejects operation_id. start/stop/shutdown/restart require operation_id and return a durable
         invocation receipt; query afxx_operation_status (default timeout 300s).
         Start launches only the daemon. Stop delegates to afx stop and leaves the daemon online.
         Shutdown drains execution, stops daemon/supervisor and confirms exit; timeout never force-kills.
@@ -373,33 +382,32 @@ def create_server(default_config=None):
         full includes historical runs; default contains only active runs.
         """
         command = "client " + action.replace("-", " ")
-        if action.endswith("status") and request_id is not None:
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "client status does not accept request_id"))
+        if action.endswith("status") and operation_id is not None:
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "client status does not accept operation_id"))
         if timeout is None:
             timeout = 30 if action.endswith("status") else 300
-        return await dispatch(command, ["--timeout", str(timeout)] + (["--full"] if full else []), config, request_id)
+        return await dispatch(command, ["--timeout", str(timeout)] + (["--full"] if full else []), config, operation_id=operation_id)
 
     @server.tool()
     async def afxx_issue(action: Literal["claim", "preview", "release"],
                          issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
-                         request_id: RequestId | None = None,
-                         request_key: RequestId | None = None,
+                         request_key: WorkflowId | None = None,
                          full: bool | None = None, config: str | None = None) -> CallToolResult:
         """Claim an issue, preview its seeds, or release its lease.
-        claim requires request_id; release accepts optional request_key; preview accepts full.
+        claim requires request_key; release accepts optional request_key; preview accepts full.
         Use afxx_verify for submission, status and waiting. Irrelevant parameters are rejected.
         """
         command = "issue " + action
-        supplied = {k for k, v in dict(request_id=request_id, request_key=request_key, full=full).items() if v is not None}
-        allowed = {"claim": {"request_id"}, "preview": {"full"}, "release": {"request_key"}}[action]
-        required = {"request_id"} if action == "claim" else set()
+        supplied = {k for k, v in dict(request_key=request_key, full=full).items() if v is not None}
+        allowed = {"claim": {"request_key"}, "preview": {"full"}, "release": {"request_key"}}[action]
+        required = {"request_key"} if action == "claim" else set()
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
                 f"{action}: missing parameters {sorted(required - supplied)}; irrelevant parameters {sorted(supplied - allowed)}"))
         args = ["--issue-id", issue_id]
         if action == "release":
             return await dispatch(command, args, config, request_key=request_key)
-        if action == "claim": args += ["--request-id", request_id]
+        if action == "claim": args += ["--request-key", request_key]
         if full: args += ["--full"]
         return await dispatch(command, args, config)
 
@@ -407,14 +415,15 @@ def create_server(default_config=None):
     async def afxx_verify(action: Literal["submit", "status", "wait"],
                           issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                           round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
-                          request_id: RequestId | None = None,
+                          workflow_id: WorkflowId | None = None,
+                          operation_id: OperationId | None = None,
                           timeout: Annotated[float, Field(gt=0)] | None = None,
                           full: bool | None = None,
                           config: str | None = None) -> CallToolResult:
         """Submit, inspect or wait for platform verification and its associated regression.
-        submit requires repair request_id; uses the currently installed NPU package, returns an operation receipt.
+        submit requires repair workflow_id; uses the currently installed NPU package, returns an operation receipt.
         status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
-        wait requires round_no and request_id (local operation key); polls every 120s without renewing leases.
+        wait requires round_no and operation_id (local operation key); polls every 120s without renewing leases.
         It returns on failure/invalid/cancelled, attention or completion; skip alone continues. Optional timeout.
         submit/wait receipts are queried with afxx_operation_status.
         Each task's exec_uuid identifies its latest linked target-backend execution; null means no linked execution.
@@ -422,21 +431,21 @@ def create_server(default_config=None):
         Parameters belonging to other actions are rejected.
         """
         command = "verify " + action
-        values = dict(round_no=round_no, request_id=request_id, timeout=timeout, full=full)
+        values = dict(round_no=round_no, workflow_id=workflow_id, operation_id=operation_id, timeout=timeout, full=full)
         supplied = {k for k, v in values.items() if v is not None}
-        allowed = {"submit": {"request_id"}, "status": {"round_no", "full"},
-                   "wait": {"round_no", "request_id", "timeout"}}[action]
-        required = {"request_id"} if action == "submit" else {"round_no", "request_id"} if action == "wait" else {"round_no"}
+        allowed = {"submit": {"workflow_id"}, "status": {"round_no", "full"},
+                   "wait": {"round_no", "operation_id", "timeout"}}[action]
+        required = {"workflow_id"} if action == "submit" else {"round_no", "operation_id"} if action == "wait" else {"round_no"}
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
                 f"{action}: missing parameters {sorted(required - supplied)}; irrelevant parameters {sorted(supplied - allowed)}"))
         args = ["--issue-id", issue_id]
         for key, value in values.items():
-            if value is None or key == "request_id": continue
+            if value is None or key in ("workflow_id", "operation_id"): continue
             if key == "full":
                 if value: args += ["--full"]
             else: args += ["--" + key.replace("_", "-"), str(value)]
-        return await dispatch(command, args, config, request_id)
+        return await dispatch(command, args, config, workflow_id=workflow_id, operation_id=operation_id)
 
     @server.tool()
     async def afxx_case_execution(exec_uuid: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")] | None = None,
@@ -465,32 +474,32 @@ def create_server(default_config=None):
         return await dispatch("case execution", args, config)
 
     @server.tool()
-    async def afxx_evidence_list(request_id: RequestId, offset: Annotated[int, Field(ge=0)] = 0,
+    async def afxx_evidence_list(workflow_id: WorkflowId, offset: Annotated[int, Field(ge=0)] = 0,
                                  run: Annotated[int, Field(ge=1)] | None = None,
                                  config: str | None = None) -> CallToolResult:
         """List remote replay evidence and failure associations. offset is a file-list cursor.
-        Select by request_id/run; omitted run means latest. Pin the returned run for pagination.
+        Select by workflow_id/run; omitted run means latest. Pin the returned run for pagination.
         Requires the configured NPU connection; does not start replay or generate missing dumps.
         """
-        args = ["--request-id", request_id, "--offset", str(offset)]
+        args = ["--workflow-id", workflow_id, "--offset", str(offset)]
         if run is not None: args += ["--run", str(run)]
         return await dispatch("evidence list", args, config)
 
     @server.tool()
-    async def afxx_evidence_read(request_id: RequestId, path: str,
+    async def afxx_evidence_read(workflow_id: WorkflowId, path: str,
                                  offset: Annotated[int, Field(ge=0)] = 0,
                                  limit: Annotated[int, Field(ge=1, le=65536)] = 8192,
                                  sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None,
                                  run: Annotated[int, Field(ge=1)] | None = None,
                                  config: str | None = None) -> CallToolResult:
         """Read a remote artifact from evidence list in byte-sized pages.
-        Select by request_id/run; omitted run means latest. Reuse the run returned by evidence list.
+        Select by workflow_id/run; omitted run means latest. Reuse the run returned by evidence list.
         path is the absolute remote path, never a local path. Reuse sha256 from a previous
         read to reject changed content. CLI enforces allowed evidence roots and symlink restrictions.
         """
         if not path.startswith("/") or ".." in path.split("/"):
             return tool_result(envelope("evidence read", "INVALID_ARGUMENT", "path must be absolute without parent traversal"))
-        args = ["--request-id", request_id, "--path", path, "--offset", str(offset), "--limit", str(limit)]
+        args = ["--workflow-id", workflow_id, "--path", path, "--offset", str(offset), "--limit", str(limit)]
         if run is not None: args += ["--run", str(run)]
         if sha256 is not None:
             args += ["--sha256", sha256]

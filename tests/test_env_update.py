@@ -295,13 +295,13 @@ def test_environment_ids_are_automatic(env_cfg, monkeypatch, action):
 @pytest.mark.parametrize('action', ['init', 'update', 'check'])
 def test_environment_rejects_user_id(monkeypatch, capsys, action):
     import sys, json
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', action, '--request-id', 'custom'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', action, '--workflow-id', 'custom'])
     assert cli.cli() == 2
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'INVALID_ARGUMENT'
 
 
 @pytest.mark.parametrize('action', ['init', 'update', 'check'])
-@pytest.mark.parametrize('extra', [{'request_id': 'custom'}, {'arguments': ['--request-id=custom']}])
+@pytest.mark.parametrize('extra', [{'workflow_id': 'custom'}, {'arguments': ['--workflow-id=custom']}])
 def test_mcp_environment_rejects_user_id(monkeypatch, action, extra):
     from test_mcp_tools import call
     from afxx import mcp_server, mcp_operations
@@ -318,7 +318,7 @@ def test_mcp_environment_auto_id_not_forwarded(monkeypatch, action):
     monkeypatch.setattr(mcp_operations, 'submit', lambda command,args,path,key: seen.append((args,key)) or {'ok': True})
     call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env '+action, 'arguments': ['--afx'] if action == 'update' else []})
     assert seen[0][1] is None  # Allocated atomically by the operation store.
-    assert '--request-id' not in seen[0][0]
+    assert '--workflow-id' not in seen[0][0]
 
 
 @pytest.mark.parametrize('torch_version', ['2.10.0+cpu', '2.10.0'])
@@ -539,11 +539,11 @@ def test_update_uses_normalized_workspace_and_freezes_paths(cfg, tmp_path, monke
     submit = jobs.submit
     monkeypatch.setattr(jobs, 'submit', lambda c, request, key, dry: submit(c, request, key, True))
     result = jobs.submit_environment(normalized, {'command':'update', 'updates':{'triton_ascend':'latest'}}, dry_run)
-    relative = common.grouped_path({'command':'update'}, result['request_id'])
+    relative = common.grouped_path({'command':'update'}, result['job_id'])
     assert result['remote'] == str(root/relative)
     assert probes == ([] if dry_run else [result['remote']])
-    frozen = config.frozen_config(normalized, result['request_id'])
-    assert common.remote_job(frozen, result['request_id']) == root/relative
+    frozen = config.frozen_config(normalized, result['job_id'])
+    assert common.remote_job(frozen, result['job_id']) == root/relative
     if not explicit_root:
         assert 'workspace' not in frozen['remote']
 

@@ -204,7 +204,7 @@ def test_cli_freezes_client_policy_and_mcp_forwards_it(cfg, monkeypatch, ignore_
     from test_mcp_tools import call
     calls=[]
     monkeypatch.setattr(mcp_operations,'submit',lambda command,args,path,key:calls.append(args) or {'ok':True, 'data':{}})
-    call(mcp_server.create_server('/config'), 'afxx_deploy', {'request_id':'deploy-1','ignore_client':ignore_client})
+    call(mcp_server.create_server('/config'), 'afxx_deploy', {'workflow_id':'deploy-1','ignore_client':ignore_client})
     assert ('--ignore-client' in calls[0]) is ignore_client
 
 

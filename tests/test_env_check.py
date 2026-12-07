@@ -25,7 +25,7 @@ def test_report_does_not_write_task_files(monkeypatch, passed):
             snapshot.inspect_environment({'runtime': {'venv_dir': '/venv'}})
         report = error.value.data
     assert report['dependencies'] == dependencies
-    assert 'request_id' not in report
+    assert 'workflow_id' not in report
 
 
 def test_remote_adapter_returns_failure_and_cleans_code(tmp_path, monkeypatch):
