@@ -1,11 +1,11 @@
 ---
 name: afx-issue-repair
-description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofusion 问题，实施修复、部署、本地全量验证、提交平台验证与等待回归，通过后整理总结并 commit 等待检视。用于用户要求执行这套修复闭环或继续已有修复任务时。
+description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofusion 问题，实施修复、部署、本地全量验证、创建 PR 并获取流水线及平台检视结果、提交平台验证与等待回归，通过后整理总结并交付检视。用于用户要求执行这套修复闭环或继续已有修复任务时。
 ---
 
 # AFX Issue 修复
 
-流程：领取 → 复现定位 → 修改 → 部署 → 本地全量验证 → 平台验证及回归 → commit、总结、待检视。仅讨论此流程时不领取问题。
+流程：领取 → 复现定位 → 修改 → 部署 → 本地全量验证 → PR、流水线及平台检视 → 平台验证及回归 → 总结交付。仅讨论此流程时不领取问题。
 
 ## 执行约定
 
@@ -20,14 +20,14 @@ description: 使用 AFXX 领取 AFX 平台 issue，复现并定位 graph-autofus
 
 ### 授权与凭据
 
-- 完整修复请求授权范围内的领取、部署、verify 和本地 commit 无需重复询问；仅诊断或讨论时不执行这些写操作。不自动 push、合并或关闭 issue。
-- 开始时说明目标平台及数据范围：定位复跑和本地验证不上传，verify 提交平台验证，dump 仅在远端采集并按需读取。目标平台或数据范围扩大时重新核对授权。
+- 完整修复请求包含领取、部署、验证、本地 commit、推送本次修复分支、创建 PR 及评论触发流水线；已有授权不重复询问。仅诊断或讨论时不执行这些写操作，不自动合并 PR 或关闭 issue。
+- 开始时说明目标平台及数据范围：定位复跑和本地验证不上传，PR 上传本次修复代码及必要说明，verify 提交平台验证；dump 仅在远端采集并按需读取。目标平台或数据范围扩大时重新核对授权。
 - 复用已有凭据：远端 verify 使用 `platform.remote_token_file`，client 使用 `platform.client_token_file`。缺失或鉴权失败时报告具体字段，不为领取问题重建环境或重新签发 token。
 
 ### 记录与查询
 
 - 同一 NPU 环境复用唯一 client 的 home 和身份，不为 issue/worktree 新建 client 或 source_id。发现重复身份时核对进程及平台记录，不自动删除记录。
-- 沿用任务笔记，记录 issue_id、租约期限、workflow_id、deploy/replay run、verify round_no、AF 包身份及证据路径，不另造状态数据库或复制 wheel/源码快照。
+- 沿用任务笔记，记录 issue_id、租约期限、workflow_id、deploy/replay run、verify round_no、PR 链接及 head SHA、流水线和检视结果、AF 包身份及证据路径，不另造状态数据库或复制 wheel/源码快照。
 - `workflow_id` 默认使用 issue ID，同一修复持续复用；继续已有任务时沿用原值。MCP 操作回执用 `operation_id` 查询：`afxx_operation_status(operation_id=...)`。`completed` 仅表示调用结束，仍须检查 `result.ok/error` 和业务结果。断线查原回执；unknown 时先核对实际任务，不换 ID 盲目重试。
 - 首次查询使用摘要；信息不足时按 `available_sections` 分页读取，仍不足才用 `--full/full=True`。进度、计数和成功确认不使用 full。
 - 历史查询使用本地索引及冻结配置；自定义 `local.state_dir` 时继续提供包含该路径的配置。正常等待最多每 5 分钟汇报一次，失败、阻塞和完成及时汇报。
@@ -59,11 +59,11 @@ afxx issue preview --issue-id <实际返回的issue-id>
 
 仅当已有部署同时满足以下条件时可复用：源码清单精确对应基线 SHA；来源和安装证据可核验，当前 AF 路径及 pyautofuse.so 哈希与 result.json 一致；目标 NPU、CANN 目录和运行环境相同。记录 job ID、SHA 和核验依据；否则部署基线。
 
-优先调用 `afxx_deploy(source=<worktree绝对路径>, workflow_id=<issue-id>)`，查询返回的 `operation_id` 取得基线 run；无对应 MCP 工具时，改用 CLI：
+优先调用 `afxx_deploy(source=<worktree绝对路径>, workflow_id=<workflow-id>)`，查询返回的 `operation_id` 取得基线 run；无对应 MCP 工具时，改用 CLI：
 
 ```bash
 WORKTREE="/absolute/path/to/repair-worktree"
-afxx deploy --source "$WORKTREE" --detach --workflow-id <issue-id>
+afxx deploy --source "$WORKTREE" --detach --workflow-id <workflow-id>
 ```
 
 保存基线 SHA 和返回的 `workflow_id/run`。
@@ -73,7 +73,7 @@ afxx deploy --source "$WORKTREE" --detach --workflow-id <issue-id>
 两种部署方式取得基线 run 后，都使用 CLI 前台阻塞等待：
 
 ```bash
-afxx deploy wait --workflow-id <issue-id> --run <基线run>
+afxx deploy wait --workflow-id <workflow-id> --run <基线run>
 ```
 
 使用 CLI `afxx deploy wait` 前台阻塞等待指定 run，不使用 MCP 等待入口、不转后台、不额外轮询 `deploy status`。命令未结束时，agent 持续等待，不推进后续步骤；命令执行工具返回会话 ID 时，继续等待同一会话结束。
@@ -87,15 +87,15 @@ afxx deploy wait --workflow-id <issue-id> --run <基线run>
 nnsmith 用例整批提交到 client 共享队列；基线和候选定位复跑均带 `--dump --no-upload`，结果写入本轮独立数据库。不重启 client 开启全局 dump，不改变原 seed、输入和精度语义。
 
 ```bash
-afxx replay --dump --no-upload --seeds-file <seed列表绝对路径> --workflow-id <issue-id>
-afxx replay status --workflow-id <issue-id> --run <返回的run>
+afxx replay --dump --no-upload --seeds-file <seed列表绝对路径> --workflow-id <workflow-id>
+afxx replay status --workflow-id <workflow-id> --run <返回的run>
 ```
 
 单例可用 `--seed <seed>`。MCP 使用 `afxx_replay(action="submit", dump=true, no_upload=true, ...)`，直接返回 workflow_id/run；用 `action="list|status"` 查询，不查操作回执。每次 submit 都新增 run，断线先查历史，不盲目重提。
 
 记录源码 SHA、实际包身份和逐例结果。`state=success` 仅表示复跑流程完成，按用例结果处理：
 
-- 全部通过：若当前基线包已跑完 issue 的全部相关用例（affected 和 regression）且均为 pass，直接转[第 6 步：提交并等待 verify](#6-提交并等待-verify)。否则按上述规则补样，仍全部通过时转[第 5 步：本地全量验证](#5-本地全量验证)。不修改源码、不重复部署，不仅凭抽样通过认定 issue 已解决。
+- 全部通过：若当前基线包已跑完 issue 的全部相关用例（affected 和 regression）且均为 pass，直接转[第 5.1 步：生成总结草稿](#51-生成总结草稿)。否则按上述规则补样，仍全部通过时转[第 5 步：本地全量验证](#5-本地全量验证)。不修改源码、不重复部署，不仅凭抽样通过认定 issue 已解决。
 - 复现原错误：目标用例实际执行且失败阶段、关键诊断吻合，转[第 2.4 步：读取定位证据](#24-读取定位证据)。
 - 无覆盖或其他原因未复现：不计为通过，比较环境、包版本及用例条件并记录证据缺口；完成抽样且无执行阻塞后，转[第 5 步：本地全量验证](#5-本地全量验证)。
 
@@ -106,8 +106,8 @@ afxx replay status --workflow-id <issue-id> --run <返回的run>
 读取 [复现证据清单](references/replay-evidence.md)。准备阶段失败先定位出错的子命令；执行失败按 AFX manifest 关联 seed/task/attempt/backend，不凭时间猜测。
 
 ```bash
-afxx evidence list --workflow-id <issue-id> --run <run>
-afxx evidence read --workflow-id <issue-id> --run <run> \
+afxx evidence list --workflow-id <workflow-id> --run <run>
+afxx evidence read --workflow-id <workflow-id> --run <run> \
   --path <list返回的路径> --offset 0 --limit 8192
 ```
 
@@ -128,25 +128,25 @@ afxx evidence read --workflow-id <issue-id> --run <run> \
 - 通过，或原错误消失且实际原因变为新问题：停止追查该用例，记录原错误、新错误及证据，不扩展修复范围。
 - 未执行、超时、缺失结果、环境阻塞或无覆盖：保持待确认。仅文本、PID、路径变化不算错误原因改变。
 
-完成[第 5 步：本地全量验证](#5-本地全量验证)全量复跑、全部相关用例均满足接受条件且相关单测完成后，可转[第 8 步：commit、总结交接、等待检视](#8-commit总结交接等待检视)收尾，不为消除新问题继续修改/部署或重复 verify。已有平台结果如实保留，failed/skip 不改写为 passed。
+错误原因改变的收尾场景中，完成[第 5 步：本地全量验证](#5-本地全量验证)、全部相关用例均满足接受条件且相关单测完成后，再完成[第 6 步：创建 PR 并获取检视意见](#6-创建-pr-并获取检视意见)，即可转[第 9 步：总结交接、等待检视](#9-总结交接等待检视)收尾，不为消除新问题继续修改/部署或重复 verify。已有平台结果如实保留，failed/skip 不改写为 passed。
 
 ## 4. 部署修复版本
 
 按[部署期间的客户端协调](references/platform-evidence.md#部署期间的客户端协调)部署，由 AFXX 在编包后停止客户端、安装并恢复。协调失败先处理，不用 `--ignore-client` 绕过恢复或库占用检查。
 
-优先调用 `afxx_deploy(source=<worktree绝对路径>, workflow_id=<issue-id>)`，查询返回的 `operation_id` 取得候选 run；无对应 MCP 工具时，改用 CLI：
+优先调用 `afxx_deploy(source=<worktree绝对路径>, workflow_id=<workflow-id>)`，查询返回的 `operation_id` 取得候选 run；无对应 MCP 工具时，改用 CLI：
 
 ```bash
-afxx deploy --source "$WORKTREE" --detach --workflow-id <issue-id>
+afxx deploy --source "$WORKTREE" --detach --workflow-id <workflow-id>
 ```
 
 取得候选 run 后，都使用 CLI 前台阻塞等待：
 
 ```bash
-afxx deploy wait --workflow-id <issue-id> --run <候选run>
+afxx deploy wait --workflow-id <workflow-id> --run <候选run>
 ```
 
-确认 `state=success` 且 `passed=true` 后记录候选源码和实际包身份。源码或配置变化仍沿用同一 workflow_id，每次提交新增 run。
+确认 `state=success` 且 `passed=true` 后记录部署源码清单和实际包身份；有未提交修改时，不用 HEAD SHA 代表部署内容。源码或配置变化仍沿用同一 workflow_id，每次提交新增 run。
 
 核对环境一致性 WARNING，确认候选环境可用于本问题；存在差异时不声称精确复现。平台任务仍在运行时，不覆盖其候选环境。
 
@@ -160,95 +160,102 @@ afxx deploy wait --workflow-id <issue-id> --run <候选run>
 ```bash
 afxx issue cases --issue-id <issue-id> --role affected
 afxx issue cases --issue-id <issue-id> --role regression
-afxx replay --no-upload --seeds-file <本批seed列表> --backend <原后端> --workflow-id <issue-id>
-afxx replay status --workflow-id <issue-id> --run <本批run>
+afxx replay --no-upload --seeds-file <本批seed列表> --backend <原后端> --workflow-id <workflow-id>
+afxx replay status --workflow-id <workflow-id> --run <本批run>
 ```
 
-固定每批 run，读取用例结果和已有日志；需要 dump 定位时，仅对失败用例另行执行[第 2.3 步：Replay 复现原问题](#23-replay-复现原问题)和[第 2.4 步：读取定位证据](#24-读取定位证据)。逐例记录结果及源码 SHA、包身份和证据，核对结果覆盖完整清单；流程 `state=success` 不等于用例全部通过。
+固定每批 run，读取用例结果和已有日志；需要 dump 定位时，保持当前候选包、失败用例及原后端，仅对失败用例执行 `replay --dump --no-upload`，再按[第 2.4 步：读取定位证据](#24-读取定位证据)取证；不切回基线包、不重新抽样。逐例记录结果及源码 SHA、包身份和证据，核对结果覆盖完整清单；流程 `state=success` 不等于用例全部通过。
 
-- 全部用例通过：转[第 6 步：提交并等待 verify](#6-提交并等待-verify)平台验证。
-- 原错误仍出现：返回[第 3 步：实施修改](#3-实施修改)修复，重新部署后对全部相关用例再验证一轮。
-- 原错误消失但出现新问题：按[第 3 步：停止条件](#停止条件)记录，不扩展追查；完成全部用例后再判断能否收尾。
+- 全部用例通过：转[第 5.1 步：生成总结草稿](#51-生成总结草稿)。
+- 原错误仍出现：停止提交后续批次，返回[第 3 步：实施修改](#3-实施修改)修复；已提交任务通过支持的取消入口取消，无取消能力则等待结束，确认任务结束后才可重新部署；修复并重新部署后，重新执行全部 affected 和 regression 用例，不只重跑失败或未执行的用例。
+- 原错误消失但出现新问题：按[第 3 步：停止条件](#停止条件)记录新问题及证据，不扩展追查、不中断本轮，继续执行剩余用例；完成全部用例后再判断能否收尾。
 - 未执行、超时、缺失结果或无覆盖：记录缺口并处理，不将本地验证标为通过，不跳过剩余用例。
 
-## 6. 提交并等待 verify
+### 5.1 生成总结草稿
 
-### 6.1 确认客户端
+本地全量验证完成且全部通过或满足[停止条件](#停止条件)后，使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 按其路径规则首次确定并记录原件路径（默认 `<local.state_dir>/issues/<issue-id>/summary.yaml`），生成或更新草稿，再进入[第 6 步：创建 PR 并获取检视意见](#6-创建-pr-并获取检视意见)。无源码修改时也生成草稿。
 
-查询 `client status`。客户端在线，且部署时已确认其使用当前环境，就直接使用，不重复重启。
+## 6. 创建 PR 并获取检视意见
 
-无存活 client 时执行 `client start`；已有唯一 client 但缺少本轮环境核验时，在已授权范围内执行：
+读取并复用目标仓库的 `gitcode-pr` 和 `gitcode-pipeline` 技能；缺失时报告缺少的技能，暂停本步骤。
 
-```bash
-afxx client restart --timeout 300
-```
+1. 使用 `gitcode-pr`，从本轮固定的 `upstream/master` 基线上的修复分支创建或更新草稿 PR，目标为 upstream 的 `master`。用部署源码清单核对 PR head 的文件内容与本地验证源码一致；不一致时重新部署和本地全量验证。
+2. 使用 `gitcode-pipeline`，评论触发当前 PR head 的流水线并等待门禁结果。
+3. 使用 `gitcode-pr` 获取平台检视意见，合并用户输入的检视意见。逐项结合源码、日志或测试验证是否成立：成立后再修改，不成立则记录依据，证据不足则继续核实。若修改源码，重新测试、部署和执行[第 5 步：本地全量验证](#5-本地全量验证)，再更新 PR 并重复本步骤。
 
-MCP client 变更操作指定 `operation_id`，等待实际结果成功。确认 `daemon_running=true`，用 `client retest status` 检查复测开关，必要时执行 `client retest start`。
+当前 PR head 与本地验证的部署源码一致、流水线门禁通过、平台检视完成且平台及用户已提出的阻塞项均已处理后，全部用例通过则进入[第 7 步：提交并等待 verify](#7-提交并等待-verify)；符合[停止条件](#停止条件)的错误原因改变场景则进入[第 9 步：总结交接、等待检视](#9-总结交接等待检视)。平台结果缺失或仍在等待时不得进入后续步骤。
+
+无源码改动时，记录“PR/流水线/平台检视不适用”，不创建空提交或空 PR；仍按上述规则验证用户检视意见，处理阻塞项后按上述分支进入 verify 或总结。若因此修改源码，重新执行测试、部署、本地全量验证及本步骤。
+
+## 7. 提交并等待 verify
+
+### 7.1 确认客户端
+
+按以下顺序执行，优先 MCP，无对应工具时使用 CLI：
+
+1. 查询客户端：`afxx_client(action="status")`，或 `afxx client status`。客户端在线且部署时已核验当前环境时直接复用，不重启。
+2. 无存活 client 时，调用 `afxx_client(action="start", operation_id=<操作ID>, timeout=300)`，或执行 `afxx client start --timeout 300`。已有唯一 client 但缺少本轮环境核验时，改用 `afxx_client(action="restart", operation_id=<操作ID>, timeout=300)`，或 `afxx client restart --timeout 300`。
+3. MCP 启动或重启后，用返回的 `operation_id` 查询 `afxx_operation_status`，确认实际结果成功；CLI 等待命令结束并检查结果。再次查询客户端，确认 `daemon_running=true`。
+4. 查询复测开关：`afxx_client(action="retest-status")`，或 `afxx client retest status`。未开启时，调用 `afxx_client(action="retest-start", operation_id=<操作ID>, timeout=300)`，或执行 `afxx client retest start --timeout 300`。
+5. MCP 开启复测后查询对应操作回执，CLI 等待命令结束。请求受理后再次查询复测开关，确认已开启，再提交 verify。查询操作不传 `operation_id`。
 
 替换环境失败、environment_in_use 或恢复超时时，按[平台定位参考](references/platform-evidence.md)处理；不手改 manager.sqlite、不强杀、不新建第二个 client。
 
-### 6.2 提交验证
+### 7.2 提交验证
 
-```bash
-afxx verify submit --issue-id <issue-id> --workflow-id <issue-id>
-```
+1. 确认验证当前安装的 AF 包，不选择历史部署。已提交时先查原轮次：`afxx_verify(action="status", issue_id=<issue-id>, round_no=<轮次>)`，或 `afxx verify status --issue-id <issue-id> --round-no <轮次>`。
+2. 优先调用 `afxx_verify(action="submit", issue_id=<issue-id>, workflow_id=<workflow-id>)`；无对应工具时执行 `afxx verify submit --issue-id <issue-id> --workflow-id <workflow-id>`。
+3. MCP 用返回的 `operation_id` 查询 `afxx_operation_status`；CLI 等待命令结束。检查实际结果并保存 `round_no`；`submitted` 仅表示提交成功。
+4. 响应丢失时先查原操作回执；仍需重试则沿用原 `workflow_id` 提交，租约和包未变时自动复用原请求及回执。不重启客户端、不重复提交绕过派发问题。
 
-验证当前安装的 AF 包，不选择历史部署。MCP submit 传 workflow_id，查询返回的 operation_id 并保存 round_no。`submitted` 仅表示提交成功。
+### 7.3 等待验证结果
 
-已提交时先查原轮次。响应丢失时，沿用原 `workflow_id` 重新执行提交命令；租约和包未变时，AFXX 自动复用原请求及回执。不为重试或等待再次重启客户端，不重复提交绕过派发问题。
-
-### 6.3 等待验证结果
-
-```bash
-afxx verify wait --issue-id <issue-id> --round-no <verify-round-no>
-```
-
-只启动一个等待器，每 120 秒检查验证及关联回归。MCP 使用 `afxx_verify(action="wait", issue_id=..., round_no=..., operation_id=<等待ID>)`；最多每 120 秒查询本机进程或操作回执，不并行轮询平台状态，不续租、重启或重复提交。
+1. 固定已提交的 `issue_id/round_no`，优先调用 `afxx_verify(action="wait", issue_id=<issue-id>, round_no=<轮次>, operation_id=<等待ID>)`；无对应工具时执行 `afxx verify wait --issue-id <issue-id> --round-no <轮次>`。
+2. 只保留一个等待器，由其每 120 秒检查验证及关联回归。MCP 查询 `afxx_operation_status(operation_id=<等待ID>)`；CLI 等待同一命令或进程会话结束。最多每 120 秒查询一次回执或进程，不并行轮询平台状态，不续租、重启或重复提交。
+3. 读取实际业务结果，按以下分支处理；MCP 回执 `completed` 不代表验证通过。
 
 - verification 未结束：继续等待。排队、领取和执行结果分别取证；运行中的 skip 不算通过。
-- verification.outcome=failed：按[第 6.4 步：读取失败证据](#64-读取失败证据)取证，再按[第 3 步：停止条件](#停止条件)处理。
+- verification.outcome=failed：按[第 7.4 步：读取失败证据](#74-读取失败证据)取证，再按[第 3 步：停止条件](#停止条件)处理。
 - invalid、cancelled、attention：检查包身份、环境和结果缺失，不能计为通过。
-- verification.outcome=passed：转[第 7 步：等待关联回归](#7-等待关联回归)。
+- verification.outcome=passed：转[第 8 步：等待关联回归](#8-等待关联回归)。
 
-`failure_count>0` 且 `terminal=false` 时仍可能有任务运行，先检查失败，不覆盖候选包。超时、断线或中断后等待原 issue/round；等待器已退出时换新 operation_id，不重提 verify。
+4. `failure_count>0` 且 `terminal=false` 时先检查失败，不覆盖候选包。超时、断线或中断后恢复原 issue/round 的等待：原等待器仍在运行则继续查询；已退出则重新启动，MCP 使用新的 `operation_id`，CLI 重跑上述 wait 命令，不重提 verify。
 
-### 6.4 读取失败证据
+### 7.4 读取失败证据
 
 直接使用本轮失败任务的非空 `exec_uuid` 查询 execution。只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <round_no> --failed-only`，直接读取 `verification.tasks` 或 `regression.tasks` 中的失败任务。对非空 exec_uuid 查询 execution；`execution_missing=true` 的失败任务也必须记录，不能丢弃；不按 seed/history 猜本轮 UUID。
 
 历史环境对比使用 `case history` 各记录自身的 env。失败取证、客户端身份和环境阻塞按[平台定位参考](references/platform-evidence.md)处理。
 
-## 7. 等待关联回归
+## 8. 等待关联回归
 
 沿用同一个 verify wait，不重新提交验证或另起轮询，只使用本次候选轮次的证据。
 
 - regression 未结束或 `awaiting_regression=true`：继续等待。
-- regression.outcome=failed：按[第 6.4 步：读取失败证据](#64-读取失败证据)取证和[第 3 步：停止条件](#停止条件)处理。
+- regression.outcome=failed：按[第 7.4 步：读取失败证据](#74-读取失败证据)取证和[第 3 步：停止条件](#停止条件)处理。
 - invalid、attention：处理环境或证据问题，不计为通过。
-- `state=passed` 且 `regression.outcome=passed`：完成验证，转[第 8 步：commit、总结交接、等待检视](#8-commit总结交接等待检视)。
+- `state=passed` 且 `regression.outcome=passed`：完成验证，转[第 9 步：总结交接、等待检视](#9-总结交接等待检视)。
 - `regression=null`：继续跟踪；仅当 `state=passed` 且 `reason=no_regression_candidates` 时记录“平台未选择回归候选”。用户要求必须回归时，补足该要求后再完成。
 
-## 8. commit、总结交接、等待检视
+## 9. 总结交接、等待检视
 
-### 8.1 确认结论与提交
+### 9.1 确认结论
 
 明确区分“本次修复可接受（错误原因改变）”和“平台验证及回归通过”。核对源码与验证部署一致；影响产物的代码再次变化时重新部署验证。
 
 无源码修改时，在总结中记录静态追溯得到的修复 commit SHA、关键改动及其消除原错误的依据；尚未追溯则用 `git log`、`git blame` 和 `git diff` 补齐。静态证据不足时标为“疑似”，找不到则记录“来源未定位”。不要求前后版本运行验证，不回退、bisect 或部署历史版本。
 
-有修改时，按仓库规范仅提交本次修复及必要测试/文档，显式按文件暂存，不用 `git add .`。无修改时不创建空提交。用户要求不提交时遵从。最终交付 SHA 使用本轮已验证源码 SHA，历史候选 SHA 单独记录。
+复用 PR 环节已提交的候选 SHA，不重复 commit。最终交付 SHA 须等于 PR head，提交内容须与本轮部署源码清单一致；有新修改时重新完成部署、本地验证、流水线和平台检视。无源码改动时交付已验证基线 SHA，历史候选修复 SHA 单独记录。
 
-### 8.2 生成总结
+### 9.2 补齐总结并定稿
 
-使用 [afx-issue-summary](../afx-issue-summary/SKILL.md)，沿用任务上下文中的 issue、仓库、基线/修复 SHA、IR/日志/测试证据、本地全量验证清单及 replay run、verify/回归轮次、配置及 worktree 路径，输出 `<local.state_dir>/issues/<issue-id>/summary.yaml`。不另建交接文件，本地取证路径不进入总结正文。
+结论确认后，使用 [afx-issue-summary](../afx-issue-summary/SKILL.md) 沿用[第 5.1 步：生成总结草稿](#51-生成总结草稿)记录的原件路径更新并定稿，再进入[第 9.3 步：交付原工作区](#93-交付原工作区)。
 
-summary.yaml 不暂存、不 commit；无源码修改时也生成总结。
-
-### 8.3 交付原工作区
+### 9.3 交付原工作区
 
 1. 核对原工作区与修复 worktree 属于同一仓库，从最终修复 SHA 创建未占用的新交付分支。名称遵循当前工具或仓库约定，无约定时使用 `repair/<issue-id>`；不覆盖已有分支，不复制源码、cherry-pick、merge 或重写提交。
 2. 原工作区干净时执行 `git switch -c <新分支> <修复SHA>`。有暂存、未提交或未跟踪文件时只创建分支，保留 worktree 并交付切换命令；不自动 stash/reset/clean 或强制切换，报告“分支已创建，工作区切换待处理”。
-3. 将 summary.yaml 复制到原工作区根目录，保留 state_dir 原件。目标已被跟踪或存在不同内容时，改用未占用且未跟踪的 `summary-<issue-id>.yaml`，必要时加序号。核对内容一致且未暂存，不修改 `.gitignore`。
-4. 交付原工作区路径、新分支、最终 SHA、总结绝对路径及验证结论。正常交付应满足原工作区 HEAD 等于最终 SHA、总结已复制且未提交；切换阻塞时单独说明。不自动删除 worktree。
+3. 按 [afx-issue-summary 的检查与交付规则](../afx-issue-summary/SKILL.md#检查与交付)交付总结副本。
+4. 交付原工作区路径、新分支、最终 SHA、总结绝对路径、PR 链接及验证/流水线/检视结论。正常交付应满足原工作区 HEAD 等于最终 SHA、总结已复制且未提交；切换阻塞时单独说明。不自动删除 worktree。
 
-等待人工检视，不自动发布总结。用户明确要求发布后，按[平台提交说明](references/platform-evidence.md)执行 `issue submit-summary`；检视导致代码变化时重新验证并更新总结，不把测试通过称为已合入或已归档。
+等待人工检视；发布按 [afx-issue-summary 的检查与交付规则](../afx-issue-summary/SKILL.md#检查与交付)执行。检视导致代码变化时重新验证并更新总结。
