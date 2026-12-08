@@ -53,7 +53,7 @@ Command = Literal[
     "issue claim",
     "issue preview",
     "verify status",
-    "issue submit-verify",
+    "verify submit",
     "verify wait",
     "issue renew",
     "issue release",
@@ -97,7 +97,7 @@ async def invoke(arguments):
 
 
 LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy", "test",
-                 "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "issue submit-verify"}
+                 "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 Timeout = Annotated[float, Field(gt=0, le=3600)]
@@ -183,7 +183,7 @@ def create_server(default_config=None):
                 {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
         environment_command = command in ("env init", "env update", "env check")
-        current_verify = command == "issue submit-verify" and not any(
+        current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
         grouped = command in {"test", "test list", "test status", "deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status",
@@ -191,7 +191,7 @@ def create_server(default_config=None):
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
         if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command in ("deploy", "test") or current_verify):
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "operation_id is only supplied for client lifecycle, legacy issue submit-verify and wait operations; other receipts are allocated automatically"))
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "operation_id is only supplied for client lifecycle, legacy verify submit and wait operations; other receipts are allocated automatically"))
         if any(a.split("=", 1)[0] in {"--request-id", "--operation-id"} for a in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "use --workflow-id for workflows; operation_id is an MCP parameter"))
         if grouped:
@@ -243,9 +243,9 @@ def create_server(default_config=None):
         config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never workflow_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
-        Long commands: env init/update, deploy, test, client start/stop/shutdown/restart, issue submit-verify.
+        Long commands: env init/update, deploy, test, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; issue submit-verify uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
+        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
         return await dispatch(command, arguments, config, workflow_id, request_key, operation_id)
@@ -423,19 +423,17 @@ def create_server(default_config=None):
         return await dispatch(command, ["--timeout", str(timeout)] + (["--full"] if full else []), config, operation_id=operation_id)
 
     @server.tool()
-    async def afxx_issue(action: Literal["claim", "preview", "release", "submit-verify"],
+    async def afxx_issue(action: Literal["claim", "preview", "release"],
                          issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                          request_key: WorkflowId | None = None,
                          full: bool | None = None, config: str | None = None) -> CallToolResult:
-        """Claim an issue, preview its seeds, release its lease, or submit verification.
+        """Claim an issue, preview its seeds, or release its lease.
         claim requires request_key; release accepts optional request_key; preview accepts full.
-        submit-verify uses the currently installed NPU package and returns an operation receipt.
-        Receipts are reused by issue, lease and package identity.
-        Use afxx_verify for status and waiting. Irrelevant parameters are rejected.
+        Use afxx_verify for submission, status and waiting. Irrelevant parameters are rejected.
         """
         command = "issue " + action
         supplied = {k for k, v in dict(request_key=request_key, full=full).items() if v is not None}
-        allowed = {"claim": {"request_key"}, "preview": {"full"}, "release": {"request_key"}, "submit-verify": set()}[action]
+        allowed = {"claim": {"request_key"}, "preview": {"full"}, "release": {"request_key"}}[action]
         required = {"request_key"} if action == "claim" else set()
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
@@ -448,7 +446,7 @@ def create_server(default_config=None):
         return await dispatch(command, args, config)
 
     @server.tool()
-    async def afxx_verify(action: Literal["status", "wait"],
+    async def afxx_verify(action: Literal["submit", "status", "wait"],
                           issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                           round_no: Annotated[int, Field(ge=1, le=999999)] | None = None,
                           operation_id: OperationId | None = None,
@@ -456,13 +454,14 @@ def create_server(default_config=None):
                           full: bool | None = None,
                           non_pass: bool | None = None,
                           config: str | None = None) -> CallToolResult:
-        """Inspect or wait for platform verification and its associated regression.
+        """Submit, inspect or wait for platform verification and its associated regression.
+        submit uses issue_id and the currently installed NPU package; receipts are reused by issue, lease and package identity. Returns an operation receipt.
         status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
         non_pass keeps nonempty result != pass (including skip/invalid), or result-less invalid/cancelled tasks.
         Pending/running tasks without results are excluded; whole-round states/counts are preserved; source and execution_missing mark provenance and missing UUIDs.
         wait requires round_no and operation_id (local operation key); polls every 120s without renewing leases.
         It returns on failure/invalid/cancelled, attention or completion; skip alone continues. Optional timeout.
-        Wait receipts are queried with afxx_operation_status.
+        submit/wait receipts are queried with afxx_operation_status.
         Each task's exec_uuid identifies its latest linked target-backend execution; null means no linked execution.
         Use non-null UUIDs with afxx_case_execution (exec_uuids for batch). Never replace null with latest seed history.
         Parameters belonging to other actions are rejected.
@@ -470,9 +469,9 @@ def create_server(default_config=None):
         command = "verify " + action
         values = dict(round_no=round_no, operation_id=operation_id, timeout=timeout, full=full, non_pass=non_pass)
         supplied = {k for k, v in values.items() if v is not None}
-        allowed = {"status": {"round_no", "full", "non_pass"},
+        allowed = {"submit": set(), "status": {"round_no", "full", "non_pass"},
                    "wait": {"round_no", "operation_id", "timeout"}}[action]
-        required = {"round_no", "operation_id"} if action == "wait" else {"round_no"}
+        required = set() if action == "submit" else {"round_no", "operation_id"} if action == "wait" else {"round_no"}
         if supplied - allowed or required - supplied:
             return tool_result(envelope(command, "INVALID_ARGUMENT",
                 f"{action}: missing parameters {sorted(required - supplied)}; irrelevant parameters {sorted(supplied - allowed)}"))

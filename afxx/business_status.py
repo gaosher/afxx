@@ -149,9 +149,7 @@ def enrich(payload, context=None):
     """Add public summary/query fields; leave raw data and transport ok intact."""
     if "summary" in payload and "next_query" in payload:
         return payload
-    command = payload.get("command") or ""
-    if " " not in command:
-        command = command.replace("-", " ", 1)
+    command = (payload.get("command") or "").replace("-", " ", 1)
     data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     if command == "mcp operation":
         state = data.get("state")
@@ -169,11 +167,11 @@ def enrich(payload, context=None):
         if state == "pending" and data.get("operation_id"):
             query = dict(tool="afxx_operation_status", arguments={"operation_id": data["operation_id"]})
         elif state != "completed" or (query is None and summary["outcome"] == "unknown" and not summary["terminal"]):
-            kind = "verify" if data.get("command") == "issue submit-verify" else (data.get("command") or "").split(" ")[0]
+            kind = (data.get("command") or "").split(" ")[0]
             query = next_query(kind, data, summary, context)
         return dict(payload, summary=summary, next_query=query)
     supported = {"test", "test status", "deploy", "deploy status", "deploy wait", "replay", "replay status",
-                 "issue submit-verify", "verify status", "verify wait", "env status", "env", "init", "update", "env init", "env update"}
+                 "verify submit", "verify status", "verify wait", "env status", "env", "init", "update", "env init", "env update"}
     if command.startswith("client "):
         # Client lifecycle is distinct from task execution: idle can be a completed start.
         action = command.removeprefix("client ")
@@ -193,7 +191,7 @@ def enrich(payload, context=None):
         return dict(payload, summary=summary, next_query=next_query("client", data, summary, context))
     if command not in supported:
         return payload
-    kind = "verify" if command == "issue submit-verify" else command.split()[0]
+    kind = command.split()[0]
     if kind in ("env", "init", "update"):
         kind = data.get("task_type", "environment")
     summary = summarize(kind, data, payload.get("error"))

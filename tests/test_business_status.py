@@ -42,7 +42,7 @@ def test_replay_collection_is_not_accuracy_pass():
 
 
 def test_submission_and_unknown_do_not_pass():
-    value = cli.response('issue-submit-verify', dict(state='submitted', issue_id='F001', round_no=3))
+    value = cli.response('verify-submit', dict(state='submitted', issue_id='F001', round_no=3))
     assert value['summary']['outcome'] == 'pending' and not value['summary']['terminal']
     assert value['next_query'] == dict(command='verify status', arguments=dict(issue_id='F001', round_no=3))
     from afxx.common import WorkflowError
@@ -69,7 +69,7 @@ def test_verification_failure_while_others_running():
 @pytest.mark.parametrize('command,data,expected', [
     ('deploy', dict(workflow_id='repair', run=4, state='running'), 'running'),
     ('deploy', dict(workflow_id='repair', run=4, state='failed'), 'failed'),
-    ('issue submit-verify', dict(issue_id='F001', round_no=2, state='submitted'), 'pending'),
+    ('verify submit', dict(issue_id='F001', round_no=2, state='submitted'), 'pending'),
     ('env init', dict(job_id='ENV-INIT-123', state='queued', task_type='init'), 'pending'),
     ('deploy', None, 'unknown')])
 def test_completed_operation_uses_business_result(tmp_path, monkeypatch, command, data, expected, full):
@@ -141,7 +141,7 @@ def test_completed_client_does_not_poll_receipt(action, data):
 
 @pytest.mark.parametrize('command,context,tool,args', [
     ('deploy', {'workflow_id':'repair'}, 'afxx_deploy', {'action':'list','workflow_id':'repair'}),
-    ('issue submit-verify', {'issue_id':'F001'}, 'afxx_run', {'command':'issue detail','arguments':['--issue-id','F001']}),
+    ('verify submit', {'issue_id':'F001'}, 'afxx_run', {'command':'issue detail','arguments':['--issue-id','F001']}),
     ('client restart', {}, 'afxx_client', {'action':'status'})])
 def test_lost_worker_queries_business_not_receipt(command, context, tool, args):
     payload=b.enrich({'ok':True,'command':'mcp operation','data':{

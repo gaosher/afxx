@@ -32,7 +32,7 @@
 | `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify status` 内部调用 | `afxx_verify(action="status")` | 默认返回验证及关联回归的精简任务和 exec_uuid（可为 null）；--full 展开完整任务。 |
 | `POST /api/issues/{issue_id}/renew` | Renew | 已封装 | `issue renew` | 仅通过 `afxx_run` | 显式续租；deploy 不参与租约管理。 |
 | `POST /api/issues/{issue_id}/release` | Release | 已封装 | `issue release` | `afxx_issue(action="release")` + `afxx_run` | 幂等释放并停用本地租约；不取消执行任务。 |
-| `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `issue submit-verify` | `afxx_issue(action="submit-verify")` + `afxx_run` | 采集 NPU 当前安装包身份并提交验证；不自动 restart client。 |
+| `POST /api/issues/{issue_id}/verify` | Verify | 已封装 | `verify submit` | `afxx_verify(action="submit")` + `afxx_run` | 采集 NPU 当前安装包身份并提交验证；不自动 restart client。 |
 | `POST /api/issues/{issue_id}/regression-cases` | Issue Pins | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/issues/{issue_id}/knowledge` | Submit Knowledge | 已封装 | `issue submit-summary` | 仅通过 `afxx_run` | 提交已检视总结并归档，不负责生成总结。 |
 | `POST /api/admin/issues/{issue_id}/close` | Close Issue | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
@@ -45,7 +45,7 @@
 | `DELETE /api/admin/clients/{client_id}` | Delete Client | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
 | `POST /api/client/executions` | Upload | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `GET /api/retests` | Retest List | 已封装 | `retest list` | 仅通过 `afxx_run` | 平台最近的手动复测及 issue 验证／回归批次；默认仅身份和结果计数，`--full` 返回完整列表。 |
-| `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 issue submit-verify 不同。 |
+| `POST /api/retests` | Manual Retest | 未封装 | — | — | 按需补 retest submit；与 verify submit 不同。 |
 | `POST /api/client/retests/claim` | Claim Retests | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/client/retests/{task_id}/complete` | Complete Retest | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `GET /api/regression/preview` | Preview | 未封装 | — | — | 回归实际执行集通过 verify status 返回的 regression.tasks 查询。 |

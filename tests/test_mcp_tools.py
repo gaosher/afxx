@@ -333,13 +333,8 @@ def test_issue_action_parameter_contract(monkeypatch,args):
     async def forbidden(*a): pytest.fail('must not execute')
     monkeypatch.setattr(m,'invoke',forbidden)
     monkeypatch.setattr(op,'submit',lambda *a: pytest.fail('must not submit'))
-    tool = 'afxx_issue'
-    args = dict(args, action='submit-verify') if args['action'] == 'verify' else args
-    if 'round_no' in args:
-        from mcp.server.fastmcp.exceptions import ToolError
-        with pytest.raises(ToolError, match='Extra inputs are not permitted'):
-            call(m.create_server(),tool,dict(args,issue_id='F152'))
-        return
+    tool = 'afxx_verify' if args['action'] == 'verify' else 'afxx_issue'
+    args = dict(args, action='submit') if args['action'] == 'verify' else args
     result=call(m.create_server(),tool,dict(args,issue_id='F152'))
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
@@ -353,8 +348,8 @@ def test_issue_claim_explicit_and_verify_async(monkeypatch):
     assert not call(server,'afxx_issue',{'action':'claim','issue_id':'F152','request_key':'r'}).isError
     seen=[]
     monkeypatch.setattr(op,'submit',lambda *a: seen.append(a) or {'ok':True,'data':{},'error':None})
-    call(server,'afxx_issue',{'action':'submit-verify','issue_id':'F152'})
-    assert seen[0][:3]==('issue submit-verify',['issue','submit-verify','--config','/config','--issue-id','F152'],'/config')
+    call(server,'afxx_verify',{'action':'submit','issue_id':'F152'})
+    assert seen[0][:3]==('verify submit',['verify','submit','--config','/config','--issue-id','F152'],'/config')
     assert seen[0][3] != 'v'
     names={t.name for t in asyncio.run(server.list_tools())}
     assert 'afxx_issue' in names

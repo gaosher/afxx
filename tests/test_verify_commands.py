@@ -20,9 +20,9 @@ def test_old_issue_verify_commands_rejected(monkeypatch, capsys, action):
 def test_verify_mcp_inventory():
     tools = {t.name: t for t in asyncio.run(m.create_server().list_tools())}
     assert "afxx_issue_status" not in tools
-    assert tools["afxx_issue"].inputSchema["properties"]["action"]["enum"] == ["claim", "preview", "release", "submit-verify"]
-    assert tools["afxx_verify"].inputSchema["properties"]["action"]["enum"] == ["status", "wait"]
-    assert all(command in get_args(m.Command) for command in ("issue submit-verify", "verify status", "verify wait"))
+    assert tools["afxx_issue"].inputSchema["properties"]["action"]["enum"] == ["claim", "preview", "release"]
+    assert tools["afxx_verify"].inputSchema["properties"]["action"]["enum"] == ["submit", "status", "wait"]
+    assert all(command in get_args(m.Command) for command in ("verify submit", "verify status", "verify wait"))
 
 
 
@@ -61,7 +61,7 @@ def test_verify_tasks_removed_from_cli_and_mcp(monkeypatch, capsys):
 @pytest.mark.parametrize("extra", [["--workflow-id", "F001"], ["--workflow-id=F001"]])
 def test_verify_submit_rejects_workflow_id(monkeypatch, extra):
     from afxx import common
-    monkeypatch.setattr(sys, "argv", ["afxx", "issue", "submit-verify", "--issue-id", "F001", *extra])
+    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F001", *extra])
     with pytest.raises(common.WorkflowError, match="unrecognized arguments"):
         cli.parse_arguments()
 
@@ -76,16 +76,3 @@ def test_verify_mcp_rejects_removed_workflow_id(monkeypatch, action):
     assert "workflow_id" not in schema["properties"]
     with pytest.raises(ToolError):
         call(server, "afxx_verify", dict(action=action, issue_id="F001", workflow_id="old"))
-
-
-def test_verify_submit_removed_from_cli_and_mcp(monkeypatch, capsys):
-    from mcp.server.fastmcp.exceptions import ToolError
-    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F001"])
-    assert cli.cli() == 2
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "INVALID_ARGUMENT"
-    assert "verify submit" not in get_args(m.Command)
-    server = m.create_server()
-    with pytest.raises(ToolError):
-        call(server, "afxx_verify", dict(action="submit", issue_id="F001"))
-    with pytest.raises(ToolError):
-        call(server, "afxx_run", dict(command="verify submit", arguments=["--issue-id", "F001"]))

@@ -183,10 +183,10 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
     monkeypatch.setattr(jobs, "remote", remote)
     with pytest.raises(workflow_common.WorkflowError, match="response lost"):
-        cli("issue submit-verify", "--job-id", "a" * 32)
-    submitted = cli("issue submit-verify", "--job-id", "a" * 32)
+        cli("verify submit", "--job-id", "a" * 32)
+    submitted = cli("verify submit", "--job-id", "a" * 32)
     assert submitted["round_no"] == 1 and submitted["response"]["tasks"] == 1
-    assert cli("issue submit-verify", "--job-id", "a" * 32) == submitted
+    assert cli("verify submit", "--job-id", "a" * 32) == submitted
     assert len(verify_keys) == 2 and verify_keys[0] == verify_keys[1]
 
     pending = cli("verify status", "--round-no", "1")

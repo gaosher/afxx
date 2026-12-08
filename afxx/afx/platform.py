@@ -308,7 +308,7 @@ def verify(c, job, lease=None):
         )
     lease = lease or linked
     workflow_common.require(
-        lease, "issue submit-verify requires --issue-id or an issue-linked deployment"
+        lease, "verify submit requires --issue-id or an issue-linked deployment"
     )
     issue_id = validate_issue_id(lease["id"])
     path = job / "platform.json"

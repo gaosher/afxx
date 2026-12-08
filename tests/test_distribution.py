@@ -60,7 +60,7 @@ def test_mcp_stdio(tmp_path):
             assert "claim" in group_help.content[0].text
             replay_help = await session.call_tool("afxx_help", {"command": "replay"})
             assert not replay_help.isError and "--seed" in replay_help.content[0].text
-            leaf_help = await session.call_tool("afxx_help", {"command": "issue submit-verify"})
+            leaf_help = await session.call_tool("afxx_help", {"command": "verify submit"})
             assert "--job-id" in leaf_help.content[0].text
             grouped = await session.call_tool("afxx_run", {
                 "command": "issue claim", "arguments": ["--issue-id", "F152"], "config": str(tmp_path / "missing.yaml"),
