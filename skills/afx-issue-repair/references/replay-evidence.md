@@ -26,7 +26,7 @@ afxx replay status --workflow-id repair-F001 --run <返回的run> --full
 | 远端复跑文件清单 | `evidence list --workflow-id ID --run N` | offset 为文件游标，每页最多 32 项；固定 run，按 next_offset 继续 |
 | 远端诊断文本 | `evidence read --workflow-id ID --run N --path <返回路径>` | offset/limit 为字节，最多 65536；续读带首次 sha256，防止拼接变化的文件 |
 
-`--dump` 仅开启采集，不支持单独重定向目录。产物以 AFX 回执的 debug_directories 和 manifest 为准。list 不返回内容摘录，优先在任务终态分页，避免新增文件改变排序。
+`--dump` 仅开启采集，不支持单独重定向目录。产物以 AFX 回执的 debug_directories 和 manifest 为准。list 不返回内容摘录，默认隐藏锁文件和空日志；文件的 association_refs 引用本页顶层 associations，不跨页复用引用 ID。即使 files 为空，也按 next_offset 继续，直到 null；仅排查采集或关联问题时使用 --full。优先在任务终态分页，避免新增文件改变排序。
 
 文件归属依据 manifest 或诊断明确引用的路径；共享输入优先使用 seed_short，旧 manifest 回退 seed，关联保留原始 seed 身份。unassociated 不按文件名推断，空 shape_indices 不表示精确关联某个 shape。缺少 IR、kernel 或日志需报告证据缺口。
 

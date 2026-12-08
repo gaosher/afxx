@@ -303,6 +303,8 @@ def parse_arguments():
             cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
             cmd.add_argument("--offset", type=int, default=0)
+        if name == "evidence-list":
+            cmd.add_argument("--full", action="store_true", help="返回完整原始清单，包括锁文件、空日志和逐文件关联信息")
         if name == "evidence-read":
             cmd.add_argument("--path", required=True, help="absolute remote artifact path")
             cmd.add_argument("--limit", type=int, default=8192, help="bytes, maximum 65536")
@@ -583,9 +585,10 @@ def main():
             },
         }
     if args.command in ("evidence-list", "evidence-read"):
-        return replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1],
+        value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1],
             path=getattr(args, "path", None), offset=args.offset,
             limit=getattr(args, "limit", 8192), sha256=getattr(args, "sha256", None))
+        return query_views.evidence_list(value, full=args.full) if args.command == "evidence-list" else value
     if args.command == "status":
         workflow_common.require_code(not args.fields or args.attempt is not None,
                                      "INVALID_ARGUMENT", "--fields requires --attempt")

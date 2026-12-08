@@ -257,7 +257,11 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 | `--run N` | 否 | 轮次，省略为最新一次；返回解析后的 run |
 | `--offset N` | 否 | 默认 0；非负的文件序号，翻页用返回的 `next_offset` |
 
-返回：workflow_id、run、远端文件清单、摘录和明确的 attempt 关联。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
+默认返回 workflow_id、run、dump_enabled、files、associations、returned_file_count、hidden_file_counts、truncated、next_offset 和 full_available；非空 errors/failures 始终保留，不返回内容摘录。
+文件保留绝对 path、category、size_bytes、association_state；association_refs 引用本页顶层 associations 映射。公共关联保留 task/attempt、seed、backend、basis、reference_path 和非空 shape_indices，不能仅凭目录猜测归属。关联 ID 仅在本页内有效。
+默认隐藏 `.lock` 文件及已知大小为 0 的日志（`.log` 或 job_log/replay_log 类别），保留空 IR、空数据文件以及大小未知的日志；hidden_file_counts 分别报告本页隐藏的 lock_files/empty_logs 数量。
+新增 `--full` 返回完整原始清单，包括锁文件、空日志、逐文件 associations、directories 扫描详情和 manifests。摘要不删除远端文件，不改变 evidence read 的路径和权限规则。
+分页沿用原始清单游标，每页扫描最多 32 个文件；过滤后可能不足 32 项甚至为空，必须按 next_offset 翻页直到 null，不能用 files 为空判断结束。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
 
 ### `evidence read`
 
@@ -494,7 +498,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | --- | --- | --- | --- |
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
 | `afxx_verify` | `action`、`issue_id` | submit: 无额外参数；status: round_no/full；wait: round_no/operation_id/timeout | `verify submit/status/wait` |
-| `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`config` | `evidence list` |
+| `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`full=false`、`config` | `evidence list` |
 | `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `evidence read` |
 
 以上工具共用 CLI 实现并直接返回统一 JSON 结果，不创建长操作回执。前两个只查询平台，不要求领取租约或连接 NPU；后两个通过配置连接远端读取已有 replay 产物，不触发新的执行或 dump。
@@ -604,7 +608,7 @@ MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新
 
 `deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --workflow-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
-`evidence list` 仅返回文件元数据和关联信息，不返回内容摘录；每页最多 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
+`evidence list` 仅返回文件元数据和去重关联信息，不返回内容摘录；默认隐藏锁文件和空日志，--full 保留原始清单。每页最多扫描 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
 
 修复组进度按命令组查询：
 

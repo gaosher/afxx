@@ -213,6 +213,7 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
     ('afxx_case', {'action':'history','case_key':'seed','full':True}, ['case','history','--config','/config','--case-key','seed','--limit','10','--full']),
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
+    ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
     ('afxx_evidence_read', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['evidence','read','--config','/config','--workflow-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
 ])
 def test_platform_tools_share_cli(monkeypatch, tool, arguments, tokens):

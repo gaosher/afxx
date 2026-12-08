@@ -100,6 +100,45 @@ def execution(value, full=False, section=None, offset=None, limit=None):
     return out
 
 
+def evidence_list(value, *, full=False):
+    """Compact one raw inventory page without changing its pagination cursor."""
+    if full:
+        return value
+    out = {key: value[key] for key in ("workflow_id", "run", "dump_enabled", "truncated", "next_offset")
+           if key in value}
+    for key in ("errors", "failures"):
+        if value.get(key):
+            out[key] = value[key]
+    files, associations, identities = [], {}, {}
+    hidden = {"lock_files": 0, "empty_logs": 0}
+    for source in value.get("files", []):
+        path = source.get("path", "")
+        if path.endswith(".lock"):
+            hidden["lock_files"] += 1
+            continue
+        if source.get("size_bytes") == 0 and (path.endswith(".log") or source.get("category") in ("job_log", "replay_log")):
+            hidden["empty_logs"] += 1
+            continue
+        row = {key: source[key] for key in ("path", "category", "size_bytes", "association_state") if key in source}
+        references = []
+        for association in source.get("associations", []):
+            item = {key: val for key, val in association.items() if key != "shape_indices" or val}
+            identity = json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if identity not in identities:
+                reference = "association_" + str(len(identities) + 1)
+                identities[identity] = reference
+                associations[reference] = item
+            reference = identities[identity]
+            if reference not in references:
+                references.append(reference)
+        if references:
+            row["association_refs"] = references
+        files.append(row)
+    out.update(files=files, associations=associations, returned_file_count=len(files),
+               hidden_file_counts=hidden, full_available=True)
+    return out
+
+
 def platform_summary(value, *, full=False):
     """Keep current client health and counts; leave historical snapshots opt-in."""
     if full:

@@ -530,13 +530,17 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_evidence_list(workflow_id: WorkflowId, offset: Annotated[int, Field(ge=0)] = 0,
                                  run: Annotated[int, Field(ge=1)] | None = None,
-                                 config: str | None = None) -> CallToolResult:
-        """List remote replay evidence and failure associations. offset is a file-list cursor.
+                                 config: str | None = None, full: bool = False) -> CallToolResult:
+        """List remote replay evidence; file association_refs refer to this page's associations map.
+        Default hides lock files and empty logs; full returns the original inventory.
+        Absolute paths remain usable by evidence read. offset is a raw file-list cursor.
+        Even an empty filtered page may have next_offset; continue until it is null.
         Select by workflow_id/run; omitted run means latest. Pin the returned run for pagination.
         Requires the configured NPU connection; does not start replay or generate missing dumps.
         """
         args = ["--workflow-id", workflow_id, "--offset", str(offset)]
         if run is not None: args += ["--run", str(run)]
+        if full: args += ["--full"]
         return await dispatch("evidence list", args, config)
 
     @server.tool()

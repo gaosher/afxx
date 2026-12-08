@@ -101,7 +101,10 @@ def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, 
     assert cli.cli() == 0
     value = json.loads(capsys.readouterr().out)
     assert value['command'] == 'evidence ' + action
-    assert value['data']['action'] == action
+    if action == 'read':
+        assert value['data']['action'] == action
+    else:
+        assert value['data']['files'] == [] and value['data']['full_available']
     assert value['data']['workflow_id'] == 'repair' and value['data']['run'] == 2
 
 
@@ -228,3 +231,68 @@ def test_manifest_rejects_outside_batch_and_symlink(scene):
     assert replay.diagnostic_manifests(job) == []
     with pytest.raises(ValueError):
         replay.read_evidence(job, str(outside / 'secret.log'), 0, 100)
+
+
+def test_compact_inventory_deduplicates_without_losing_provenance():
+    import copy
+    from afxx import query_views
+    association = {'attempt_id':'a', 'task_id':'t', 'seed':'s', 'backend':'af-mlir',
+                   'basis':'afx_manifest', 'reference_path':'/remote/attempt', 'shape_indices':[]}
+    other = dict(association, shape_indices=[1], basis='explicit_directory_in_afx_diagnostics')
+    raw = {'workflow_id':'w','run':1,'dump_enabled':True, 'truncated':True,'next_offset':32,
+           'directories':{'missing':{'exists':False}}, 'manifests':['/remote/manifest.json'],
+           'errors':[], 'failures':[], 'files':[
+               {'path':'/remote/a.mlir','size_bytes':10,'category':'dump','association_state':'referenced',
+                'associations':[association, other, association]},
+               {'path':'/remote/b.npz','size_bytes':20,'category':'dump','association_state':'referenced',
+                'associations':[dict(reversed(list(association.items())))]},
+               {'path':'/remote/empty.mlir','size_bytes':0,'category':'dump',
+                'association_state':'unassociated','associations':[]},
+               {'path':'/remote/.active.lock','size_bytes':4},
+               {'path':'/remote/.manifest.lock','size_bytes':0},
+               {'path':'/remote/job.log','size_bytes':0},
+               {'path':'/remote/output.txt','category':'replay_log','size_bytes':0},
+               {'path':'/remote/not-empty.log','size_bytes':1},
+               {'path':'/remote/unknown.log','size_bytes':None}]}
+    before=copy.deepcopy(raw)
+    view=query_views.evidence_list(raw)
+    assert view['next_offset']==32 and view['truncated']
+    assert view['hidden_file_counts']=={'lock_files':2,'empty_logs':2}
+    assert view['returned_file_count']==5
+    assert view['files'][0]['association_refs']==['association_1','association_2']
+    assert view['files'][1]['association_refs']==['association_1']
+    assert view['associations']['association_1']=={k:v for k,v in association.items() if k!='shape_indices'}
+    assert view['associations']['association_2']==other
+    assert view['files'][2]['path']=='/remote/empty.mlir'
+    assert 'association_refs' not in view['files'][2]
+    assert view['files'][2]['association_state']=='unassociated'
+    assert all(k not in view for k in ('directories','manifests','errors','failures'))
+    assert query_views.evidence_list(raw,full=True)==before and raw==before
+
+
+def test_filtered_empty_page_keeps_cursor_and_errors():
+    from afxx import query_views
+    raw={'files':[{'path':'/remote/.active.lock','size_bytes':0}], 'next_offset':32,'truncated':True,
+         'errors':[{'path':'/remote/missing','error':'missing'}], 'failures':[{'attempt_id':'a'}]}
+    result=query_views.evidence_list(raw)
+    assert result['files']==[] and result['associations']=={}
+    assert result['returned_file_count']==0 and result['next_offset']==32
+    assert result['errors']==raw['errors'] and result['failures']==raw['failures']
+    empty=query_views.evidence_list({'files':[],'truncated':False,'next_offset':None})
+    assert empty['next_offset'] is None and not empty['truncated']
+
+
+@pytest.mark.parametrize('full',[False,True])
+def test_cli_evidence_full(platform_cfg, monkeypatch, capsys, full):
+    raw={'workflow_id':'repair','run':2,'files':[{'path':'/remote/.active.lock','size_bytes':0}],
+         'directories':{},'next_offset':None,'truncated':False}
+    monkeypatch.setattr(config,'config',lambda *a:platform_cfg)
+    monkeypatch.setattr(replay_runs,'evidence',lambda *a,**kw:raw)
+    monkeypatch.setattr(sys,'argv',['afxx','evidence','list','--workflow-id','repair','--run','2']+(['--full'] if full else []))
+    assert cli.cli()==0
+    result=json.loads(capsys.readouterr().out)['data']
+    if full:
+        assert result==raw
+    else:
+        assert result['files']==[] and result['hidden_file_counts']['lock_files']==1
+        assert result['workflow_id']=='repair' and result['run']==2
