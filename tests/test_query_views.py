@@ -225,3 +225,68 @@ def test_verify_summary_keeps_execution_identity_in_both_rounds():
         assert all('detail' not in t and 'attempts' not in t for t in result[name]['tasks'])
     assert raw == before
     assert v.issue_status(raw, full=True) == before
+
+
+def test_platform_summary_omits_history_preserves_health_and_full():
+    raw = dict(online_clients=1, executions_24h=10, pending_uploads=0,
+               retest_queue={}, latest_afx_version='0.13.8', users=[{'user_id':'owner'}],
+               hourly=[{'hour':1}], db_bytes={'total':123}, clients=[{
+                   'client_id':39, 'display_name':'npu', 'user_id':'owner', 'online':True,
+                   'last_heartbeat_at':123, 'daemon_state':'stopped', 'afx_version':'0.13.8',
+                   'backend_versions':{'torch_npu':'version'}, 'npu_arch':'A2A3',
+                   'npu_used':None, 'npu_total':None, 'busy':0, 'pending_uploads':0,
+                   'blocked_tasks':2, 'last_24h':{'fail':2}, 'machine_id':'machine',
+                   'hostname':'host', 'client_home':'/home/user', 'devices':[0,1],
+                   'card_count':2, 'runtime':[{'state':'idle', 'age':80000, 'versions':{'hash':'x'*1000}}],
+                   'runtime_at':1, 'daemon_state_at':2, 'last_seen_at':3,
+                   'update_status':{'state':'succeeded','version':'old'}, 'workload_controls':{},
+                   'workload_states':{'fuzz':{'state':'stopped','request_id':'old'},
+                                      'retest':{'state':'running','request_id':'new', 'activity':{
+                                          'phase':'claiming','unavailable':['triton-npu'],
+                                          'supported':['af-mlir'], 'at':123}}}}])
+    before = copy.deepcopy(raw)
+    result = v.platform_summary(raw)
+    row = result['clients'][0]
+    assert row['online'] is True and row['daemon_state'] == 'stopped'
+    assert row['workload_states'] == {'fuzz':{'state':'stopped'}, 'retest':{
+        'state':'running', 'activity':{'phase':'claiming','unavailable':['triton-npu']}}}
+    assert row['npu_used'] is None and row['npu_total'] is None
+    assert row['blocked_tasks'] == 2 and row['last_24h'] == {'fail':2}
+    for key in ('runtime','machine_id','hostname','client_home','devices','card_count',
+                'runtime_at','daemon_state_at','last_seen_at','update_status','workload_controls'):
+        assert key not in row
+    assert 'hourly' not in result and 'db_bytes' not in result
+    assert result['users'] == raw['users'] and result['full_available']
+    assert v.platform_summary(raw, full=True) == before and raw == before
+
+
+@pytest.mark.parametrize('update_state', ['running','failed','unknown'])
+def test_platform_summary_retains_pending_controls_and_errors(update_state):
+    source = {'client_id':1, 'online':False, 'update_status':{
+        'state':update_state, 'error':'download failed'},
+        'target_afx_version':'next', 'target_daemon_state':'running',
+        'workload_controls':{'retest':{'state':'pending','request_id':'request'}},
+        'workload_states':{'retest':{'state':'failed','error':'cannot start',
+                                    'activity':{'phase':'blocked','error_code':'ENV_INVALID'}}}}
+    row = v.platform_summary({'clients':[source]})['clients'][0]
+    assert row == source
+    assert 'npu_used' not in row
+
+
+def test_platform_summary_empty_clients():
+    assert v.platform_summary({'clients':[]}) == {'clients':[], 'full_available':True}
+
+
+@pytest.mark.parametrize('full', [False, True])
+@pytest.mark.parametrize('scope', ['mine', 'all'])
+def test_platform_summary_cli(platform_cfg, monkeypatch, capsys, full, scope):
+    raw = {'clients':[{'client_id':1,'runtime':[{'state':'idle'}]}], 'hourly':[1]}
+    monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
+    def api(c, method, path):
+        assert method == 'GET' and path == '/api/ops/summary?scope=' + scope
+        return raw
+    monkeypatch.setattr(platform, 'call', api)
+    monkeypatch.setattr(sys, 'argv', ['afxx','platform','summary','--scope',scope] + (['--full'] if full else []))
+    assert cli.cli() == 0
+    assert json.loads(capsys.readouterr().out)['data'] == (raw if full else {
+        'clients':[{'client_id':1}], 'full_available':True})

@@ -191,8 +191,8 @@ def test_invalid_release_response_does_not_retire_lease(platform_cfg, monkeypatc
     (['issue','cases','--issue-id','F152'], '/api/issues/F152/cases?role=affected', {'cases': [], 'next_cursor': None}),
     (['issue','cases','--issue-id','F152','--role','regression','--after','42'], '/api/issues/F152/cases?role=regression&after=42', {'cases': [{'case_id':43,'stale':True}], 'next_cursor':43}),
     (['platform','me'], '/api/me', {'user_id':'user','role':'developer'}),
-    (['platform','summary'], '/api/ops/summary?scope=mine', {'clients':[], 'users':[]}),
-    (['platform','summary','--scope','all'], '/api/ops/summary?scope=all', {'clients':[]}),
+    (['platform','summary','--full'], '/api/ops/summary?scope=mine', {'clients':[], 'users':[]}),
+    (['platform','summary','--scope','all','--full'], '/api/ops/summary?scope=all', {'clients':[]}),
 ])
 def test_cli_discovery_queries(platform_cfg, monkeypatch, capsys, args, path, data):
     test_queries_are_local_read_only_without_claim(platform_cfg, monkeypatch, capsys, args, path, data)

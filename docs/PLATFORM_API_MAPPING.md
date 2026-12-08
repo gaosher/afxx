@@ -37,7 +37,7 @@
 | `POST /api/issues/{issue_id}/knowledge` | Submit Knowledge | 已封装 | `issue submit-summary` | 仅通过 `afxx_run` | 提交已检视总结并归档，不负责生成总结。 |
 | `POST /api/admin/issues/{issue_id}/close` | Close Issue | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
 | `POST /api/admin/issues/{issue_id}/merge` | Merge Issue | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |
-| `GET /api/ops/summary` | Summary | 已封装 | `platform summary` | 仅通过 `afxx_run` | scope=mine/all，运行快照可见性由平台权限决定。 |
+| `GET /api/ops/summary` | Summary | 已封装 | `platform summary` | 仅通过 `afxx_run` | scope=mine/all，默认客户端状态与计数摘要；--full 返回原始响应。运行快照可见性由平台权限决定。 |
 | `GET /api/ops/efficiency` | Efficiency | 未封装 | — | — | 按需评估，不列入当前修复工作流必需项。 |
 | `POST /api/client/heartbeat` | Heartbeat | AFX 负责 | — | — | 由 AFX client 管理；不重复实现领取、上报或心跳。 |
 | `POST /api/admin/clients/update` | Client Update | 未封装 | — | — | 平台管理权限操作，当前不纳入修复工具包。 |

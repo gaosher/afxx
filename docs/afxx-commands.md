@@ -459,6 +459,7 @@ afxx issue cases --issue-id F152 --role affected
 afxx issue cases --issue-id F152 --role regression --after 100
 afxx platform me
 afxx platform summary --scope mine
+afxx platform summary --scope mine --full
 ```
 
 四个命令均为本机只读 HTTP 查询，使用 `platform.token_file`，无需领取 issue、登录 NPU 或启动 client；支持 `--config`。
@@ -466,7 +467,7 @@ afxx platform summary --scope mine
 - `issue list`：筛选项 `--dimension/--backend/--status/--q` 均可选。`--limit` 默认 50，范围 1–200。返回 `issues` 和 `next_cursor`，将字符串游标原样传入 `--after`；null 表示结束。查询不自动领取问题。
 - `issue cases`：必须指定 `--issue-id`；`--role` 为 affected（默认）或 regression。返回 `cases` 和整数 `next_cursor`，下一页传 `--after`。保留 stale、round_no、result 等平台字段；不会自动排除旧用例。平台当前固定每页最多 100 条，未公开 limit，CLI 不接受该参数。空列表不保证 issue 存在，需要时使用 issue detail 核实。
 - `platform me`：返回当前 token 的 user_id 和 role；平台要求 developer 或更高权限，鉴权错误原样沿用统一错误码。
-- `platform summary`：`--scope mine` 为默认值，可选 all；返回平台原始运行概况，包含 clients、users 等字段。scope 控制运行快照可见性，非“只返回我的客户端”过滤器；实际可见范围由平台身份权限决定。平台在线标记不等价于能够领取某个 verify 任务。
+- `platform summary`：`--scope mine` 为默认值，可选 all；默认返回总体计数、users 汇总及 clients 摘要（身份、在线与心跳、daemon 和 fuzz/retest 状态、活动阶段、不可用后端、当前版本、NPU 使用量和任务计数）。待处理控制、未成功的升级及错误信息仍保留；不把不同层次的状态合并为健康结论。`--full` 原样返回平台响应，包括 runtime 快照、详细设备与身份、多组时间戳、成功的历史升级记录、hourly 趋势和 db_bytes。摘要不限制客户端数量，不将缺失值或 null 推断为 0。scope 控制运行快照可见性，非“只返回我的客户端”过滤器；实际可见范围由平台身份权限决定。平台在线标记不等价于能够领取某个 verify 任务。
 
 没有新增独立结构化 MCP 工具。已有通用 `afxx_run` 可使用相同命令和参数 token，例如 `command="issue list", arguments=["--status", "open"]`。
 

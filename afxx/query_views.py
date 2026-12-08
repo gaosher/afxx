@@ -100,6 +100,46 @@ def execution(value, full=False, section=None, offset=None, limit=None):
     return out
 
 
+def platform_summary(value, *, full=False):
+    """Keep current client health and counts; leave historical snapshots opt-in."""
+    if full:
+        return value
+    fields = ("online_clients", "executions_24h", "pending_uploads", "retest_queue",
+              "latest_afx_version", "users")
+    out = {key: value[key] for key in fields if key in value}
+    client_fields = ("client_id", "display_name", "user_id", "online", "last_heartbeat_at",
+                     "daemon_state", "afx_version", "backend_versions", "npu_arch",
+                     "npu_used", "npu_total", "busy", "pending_uploads", "blocked_tasks", "last_24h")
+    out["clients"] = []
+    for source in value.get("clients", []):
+        row = {key: source[key] for key in client_fields if key in source}
+        if isinstance(source.get("workload_states"), dict):
+            workloads = {}
+            for name, state in source["workload_states"].items():
+                if not isinstance(state, dict):
+                    workloads[name] = state
+                    continue
+                workload = {key: state[key] for key in ("state", "error", "error_code") if key in state}
+                activity = state.get("activity")
+                if isinstance(activity, dict):
+                    workload["activity"] = {key: activity[key] for key in
+                                            ("phase", "unavailable", "error", "error_code") if key in activity}
+                workloads[name] = workload
+            row["workload_states"] = workloads
+        # Pending controls and unsuccessful updates must remain visible.
+        if source.get("workload_controls"):
+            row["workload_controls"] = source["workload_controls"]
+        update = source.get("update_status")
+        if update and (not isinstance(update, dict) or update.get("state") != "succeeded"):
+            row["update_status"] = update
+        for key in ("target_afx_version", "target_daemon_state", "retest_activity"):
+            if source.get(key) is not None:
+                row[key] = source[key]
+        out["clients"].append(row)
+    out["full_available"] = True
+    return out
+
+
 def retest_list(value, *, full=False):
     """Keep batch identity and platform result counters; full preserves all fields."""
     if full:

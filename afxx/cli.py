@@ -122,7 +122,7 @@ def parse_arguments():
         "issue-cases": "分页查询问题关联用例",
         "platform-login": "隐藏输入或复用本地 token，校验并保存；可同步到 NPU",
         "platform-me": "查询当前 token 的用户身份",
-        "platform-summary": "查询平台运行概况",
+        "platform-summary": "查询平台运行概况摘要，--full 展开完整响应",
         "issue-release": "释放已领取问题的租约",
         "case-list": "筛选并分页查询用例及最近执行",
         "case-spec": "查看用例保存的图元数据",
@@ -284,6 +284,7 @@ def parse_arguments():
         if name == "platform-login":
             cmd.add_argument("--sync", action="store_true", help="将已验证的 token 同步到配置的 NPU")
         if name == "platform-summary":
+            cmd.add_argument("--full", action="store_true", help="包含运行快照、详细身份、历史升级和小时趋势")
             cmd.add_argument("--scope", choices=("mine", "all"), default="mine")
         if name == "case-compare":
             cmd.add_argument("--exec-uuids", nargs=2, required=True, metavar=("A", "B"))
@@ -502,7 +503,7 @@ def main():
     if args.command == "platform-me":
         return platform.platform_me(c)
     if args.command == "platform-summary":
-        return platform.platform_summary(c, scope=args.scope)
+        return query_views.platform_summary(platform.platform_summary(c, scope=args.scope), full=args.full)
     if args.command == "case-list":
         return platform.case_list(c, **{key: getattr(args, key) for key in ("backend", "status", "arch", "case_key", "case_id", "q", "after", "limit")})
     if args.command == "case-spec":
