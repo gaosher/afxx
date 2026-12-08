@@ -194,9 +194,11 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 
 读取并复用目标仓库的 `gitcode-pr` 和 `gitcode-pipeline` 技能；缺失时报告缺少的技能，暂停本步骤。
 
-1. 使用 `gitcode-pr`，从本轮固定的 `upstream/master` 基线上的修复分支创建或更新草稿 PR，目标为 upstream 的 `master`。用部署源码清单核对 PR head 的文件内容与本地验证源码一致；不一致时重新部署和本地全量验证。
-2. 使用 `gitcode-pipeline`，评论触发当前 PR head 的流水线并等待门禁结果。
-3. 使用 `gitcode-pr` 获取平台检视意见，合并用户输入的检视意见。逐项结合源码、日志或测试验证是否成立：成立后再修改，不成立则记录依据，证据不足则继续核实。若修改源码，重新测试、部署和执行[第 5 步：本地全量验证](#5-本地全量验证)，再更新 PR 并重复本步骤。
+1. 按 `gitcode-pr` 整理本次修复提交，确认修复 worktree 无遗漏的未提交改动。获取最新 `upstream/develop` 并记录 SHA，用 `git merge-tree --write-tree upstream/develop HEAD` 检查合并冲突，不实际 merge 或 rebase。分支获取失败、检查失败或存在冲突时，报告并暂停提 PR。
+2. 用 `git diff --name-only --no-renames <本轮基线SHA> HEAD` 检查本次全部修改，新增、删除及重命名前后路径均须位于 graph-autofusion 仓库的 `autofuse/mlir/` 下。发现范围外路径时列出并暂停提 PR，不擅自丢弃改动。
+3. 两项检查通过后，使用 `gitcode-pr` 创建或更新草稿 PR，修复分支仍基于本轮固定的 `upstream/master`，PR 目标仍为 upstream 的 `master`。用部署源码清单核对 PR head 的文件内容与本地验证源码一致；不一致时重新部署和本地全量验证。每次更新 PR 前重做上述检查。
+4. 使用 `gitcode-pipeline`，评论触发当前 PR head 的流水线并等待门禁结果。
+5. 使用 `gitcode-pr` 获取平台检视意见，合并用户输入的检视意见。逐项结合源码、日志或测试验证是否成立：成立后再修改，不成立则记录依据，证据不足则继续核实。若修改源码，重新测试、部署和执行[第 5 步：本地全量验证](#5-本地全量验证)，再更新 PR 并重复本步骤。
 
 当前 PR head 与本地验证的部署源码一致、流水线门禁通过、平台检视完成且平台及用户已提出的阻塞项均已处理后，全部用例通过则进入[第 7 步：提交并等待 verify](#7-提交并等待-verify)；符合[停止条件](#停止条件)的错误原因改变场景则进入[第 9 步：总结交接、等待检视](#9-总结交接等待检视)。平台结果缺失或仍在等待时不得进入后续步骤。
 
