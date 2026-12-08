@@ -23,8 +23,8 @@ afxx replay status --workflow-id repair-F001 --run <返回的run> --full
 
 | 来源 | 入口 | 分页单位与检查 |
 | --- | --- | --- |
-| 远端复跑文件清单 | `evidence list --workflow-id ID --run N` | offset 为文件游标，每页最多 32 项；固定 run，按 next_offset 继续 |
-| 远端诊断文本 | `evidence read --workflow-id ID --run N --path <返回路径>` | offset/limit 为字节，最多 65536；续读带首次 sha256，防止拼接变化的文件 |
+| 远端复跑文件清单 | `replay evidence list --workflow-id ID --run N` | offset 为文件游标，每页最多 32 项；固定 run，按 next_offset 继续 |
+| 远端诊断文本 | `replay evidence read --workflow-id ID --run N --path <返回路径>` | offset/limit 为字节，最多 65536；续读带首次 sha256，防止拼接变化的文件 |
 
 `--dump` 仅开启采集，不支持单独重定向目录。产物以 AFX 回执的 debug_directories 和 manifest 为准。list 不返回内容摘录，默认隐藏锁文件和空日志；文件的 association_refs 引用本页顶层 associations，不跨页复用引用 ID。即使 files 为空，也按 next_offset 继续，直到 null；仅排查采集或关联问题时使用 --full。优先在任务终态分页，避免新增文件改变排序。
 
@@ -35,9 +35,9 @@ afxx replay status --workflow-id repair-F001 --run <返回的run> --full
 dump 位于 `<client-home>/debug/<批次目录>/`，批次名由 AFX 分配，不等于 workflow_id/run。共享输入位于 `<seed_short>/inputs/<case-id>/`，后端产物位于 `<seed_short>/<backend>/attempt-<attempt-id>/`；旧 manifest 可能使用原始 seed 目录，以回执和 manifest 为准。旧 worker 候选目录只有诊断明确引用路径时才关联。
 
 ```bash
-afxx evidence list --workflow-id repair-F001 --run 1
-afxx evidence read --workflow-id repair-F001 --run 1 --path <返回路径> --offset 0 --limit 8192
-afxx evidence read --workflow-id repair-F001 --run 1 --path <同一路径> --offset <next_offset> --limit 8192 --sha256 <首次sha256>
+afxx replay evidence list --workflow-id repair-F001 --run 1
+afxx replay evidence read --workflow-id repair-F001 --run 1 --path <返回路径> --offset 0 --limit 8192
+afxx replay evidence read --workflow-id repair-F001 --run 1 --path <同一路径> --offset <next_offset> --limit 8192 --sha256 <首次sha256>
 ```
 
 平台执行 UUID 的证据与字符分页见[平台参考](platform-evidence.md#获取证据)，不能与本节字节偏移混用。

@@ -118,8 +118,8 @@ afxx replay status --workflow-id <workflow-id> --run <返回的run>
 读取 [复现证据清单](references/replay-evidence.md)。准备阶段失败先定位出错的子命令；执行失败按 AFX manifest 关联 seed/task/attempt/backend，不凭时间猜测。
 
 ```bash
-afxx evidence list --workflow-id <workflow-id> --run <run>
-afxx evidence read --workflow-id <workflow-id> --run <run> \
+afxx replay evidence list --workflow-id <workflow-id> --run <run>
+afxx replay evidence read --workflow-id <workflow-id> --run <run> \
   --path <list返回的路径> --offset 0 --limit 8192
 ```
 

@@ -172,8 +172,8 @@ afxx replay status --workflow-id repair-F001
 #### 定位 dump 与结果
 
 ```bash
-afxx evidence list --workflow-id repair-F001 --run <run>
-afxx evidence read --workflow-id repair-F001 --run <run> --path <返回的路径>
+afxx replay evidence list --workflow-id repair-F001 --run <run>
+afxx replay evidence read --workflow-id repair-F001 --run <run> --path <返回的路径>
 ```
 
 `--dump` 开启采集，目录由 AFX 管理，目前不能单独重定向。状态判定、私有结果和证据分页见[Agent 操作约定](docs/AGENT_USAGE.md#复跑单例结果与上传)。

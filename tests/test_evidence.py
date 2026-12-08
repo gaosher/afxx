@@ -92,7 +92,7 @@ def test_remote_evidence_protocol_runs_without_installed_forge(scene, monkeypatc
 @pytest.mark.parametrize('action', ['list', 'read'])
 def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, action):
     job, results = scene
-    args = ['afxx', 'evidence', action, '--workflow-id', 'repair', '--run', '2']
+    args = ['afxx', 'replay', 'evidence', action, '--workflow-id', 'repair', '--run', '2']
     if action == 'read': args += ['--path', str(results/'dump/a.mlir'), '--offset', '4']
     monkeypatch.setattr(sys, 'argv', args)
     monkeypatch.setattr(config, 'config', lambda *args: {})
@@ -100,7 +100,7 @@ def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, 
     monkeypatch.setattr(replay_runs, 'evidence', lambda c, rid, run, act, **kw: dict(workflow_id=rid, run=run, action=act, **kw))
     assert cli.cli() == 0
     value = json.loads(capsys.readouterr().out)
-    assert value['command'] == 'evidence ' + action
+    assert value['command'] == 'replay evidence ' + action
     if action == 'read':
         assert value['data']['action'] == action
     else:
@@ -146,7 +146,7 @@ def test_shared_dump_is_readable_without_copy_and_symlinks_rejected(scene):
 
 @pytest.mark.parametrize('args', [[],['--job-id','old'],['--workflow-id','repair','--job-id','old']])
 def test_evidence_cli_rejects_missing_request_or_old_job_id(monkeypatch,capsys,args):
-    monkeypatch.setattr(sys,'argv',['afxx','evidence','list',*args])
+    monkeypatch.setattr(sys,'argv',['afxx','replay','evidence','list',*args])
     assert cli.cli()==2
     assert json.loads(capsys.readouterr().out)['error']['code']=='INVALID_ARGUMENT'
 
@@ -287,8 +287,9 @@ def test_cli_evidence_full(platform_cfg, monkeypatch, capsys, full):
     raw={'workflow_id':'repair','run':2,'files':[{'path':'/remote/.active.lock','size_bytes':0}],
          'directories':{},'next_offset':None,'truncated':False}
     monkeypatch.setattr(config,'config',lambda *a:platform_cfg)
+    monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
     monkeypatch.setattr(replay_runs,'evidence',lambda *a,**kw:raw)
-    monkeypatch.setattr(sys,'argv',['afxx','evidence','list','--workflow-id','repair','--run','2']+(['--full'] if full else []))
+    monkeypatch.setattr(sys,'argv',['afxx','replay','evidence','list','--workflow-id','repair','--run','2']+(['--full'] if full else []))
     assert cli.cli()==0
     result=json.loads(capsys.readouterr().out)['data']
     if full:
@@ -296,3 +297,12 @@ def test_cli_evidence_full(platform_cfg, monkeypatch, capsys, full):
     else:
         assert result['files']==[] and result['hidden_file_counts']['lock_files']==1
         assert result['workflow_id']=='repair' and result['run']==2
+
+
+@pytest.mark.parametrize('action', ['list', 'read'])
+def test_top_level_evidence_removed(monkeypatch, capsys, action):
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'evidence', action])
+    monkeypatch.setattr(config, 'config', lambda *args: pytest.fail('must reject before loading config'))
+    assert cli.cli() != 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"]["code"] == "INVALID_ARGUMENT"

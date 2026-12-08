@@ -212,9 +212,9 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
     ('afxx_case', {'action':'spec','case_key':'seed'}, ['case','spec','--config','/config','--case-key','seed']),
     ('afxx_case', {'action':'history','case_key':'seed','full':True}, ['case','history','--config','/config','--case-key','seed','--limit','10','--full']),
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
-    ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
-    ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
-    ('afxx_evidence_read', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['evidence','read','--config','/config','--workflow-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
+    ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
+    ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
+    ('afxx_evidence_read', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','read','--config','/config','--workflow-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
 ])
 def test_platform_tools_share_cli(monkeypatch, tool, arguments, tokens):
     async def invoke(args):
@@ -238,14 +238,15 @@ def test_case_list_generic_mcp(monkeypatch):
 @pytest.mark.parametrize('tool,arguments,tokens', [
     ('afxx_case_execution', {'exec_uuid':'exec-0001'}, ['case','execution','--exec-uuid','exec-0001']),
     ('afxx_verify', {'action':'status','issue_id':'F152','round_no':2}, ['verify','status','--issue-id','F152','--round-no','2']),
-    ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':10}, ['evidence','list','--workflow-id','a'*32,'--offset','10']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['evidence','read','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--offset','0','--limit','8192']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','offset':8192,'limit':1024,'sha256':'b'*64}, ['evidence','read','--workflow-id','a'*32,'--path','/remote/a','--offset','8192','--limit','1024','--sha256','b'*64]),
+    ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':10}, ['replay','evidence','list','--workflow-id','a'*32,'--offset','10']),
+    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--offset','0','--limit','8192']),
+    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','offset':8192,'limit':1024,'sha256':'b'*64}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/a','--offset','8192','--limit','1024','--sha256','b'*64]),
 ])
 def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
     payload={'ok':False,'data':None,'error':{'code':'EVIDENCE_UNAVAILABLE','message':'missing'}}
     async def invoke(args):
-        assert args == tokens[:2]+['--config','/explicit']+tokens[2:]
+        command_end = next(i for i, token in enumerate(tokens) if token.startswith('--'))
+        assert args == tokens[:command_end]+['--config','/explicit']+tokens[command_end:]
         return 2,json.dumps(payload)
     monkeypatch.setattr(m,'invoke',invoke)
     result=call(m.create_server('/default'),tool,dict(arguments,config='/explicit'))

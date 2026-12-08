@@ -13,7 +13,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
 - `case`、`platform`、`retest list`，以及除 `verify submit` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
-- `deploy list/status、replay list/status`、`deploy wait`、`env status`、`evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
+- `deploy list/status、replay list/status`、`deploy wait`、`env status`、`replay evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
 - 环境操作、新部署、新复跑、client 管理和 `verify submit`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
 
 已有分组不能通过修改当前配置迁移到另一 NPU 或工作目录后继续提交新轮次；应使用新分组。冻结配置及本地索引用于查询定位，不应删除。提交尚未写出配置时，只能按分组记录的原目标检查状态；找不到本地任务记录时不会猜测当前远端目录。
@@ -172,7 +172,7 @@ AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 
 
 AFXX workflow_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `replay evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
 seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay.devices` 或 `replay.workers` 配置。编译线程由 AFX 管理，AFXX 不接受 `replay.compile_threads` 配置；batch_timeout_seconds 限制单 seed 提交及等待时间，超时保留回执，不自动重提。
 

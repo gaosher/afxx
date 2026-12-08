@@ -65,8 +65,8 @@ Command = Literal[
     "issue submit-summary",
     "case execution",
     "case compare",
-    "evidence list",
-    "evidence read",
+    "replay evidence list",
+    "replay evidence read",
 ]
 
 
@@ -187,7 +187,7 @@ def create_server(default_config=None):
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
         grouped = command in {"test", "test list", "test status", "deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status",
-                              "evidence list", "evidence read"}
+                              "replay evidence list", "replay evidence read"}
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
         if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command in ("deploy", "test") or current_verify):
@@ -230,7 +230,7 @@ def create_server(default_config=None):
         return tool_result(payload,code)
 
     @server.tool()
-    async def afxx_help(command: Command | Literal["config init", "issue", "config", "evidence", "client", "case", "platform", "retest", "env"] | None = None) -> str:
+    async def afxx_help(command: Command | Literal["config init", "issue", "config", "replay evidence", "client", "case", "platform", "retest", "env"] | None = None) -> str:
         """Read CLI help without loading config or contacting the NPU."""
         _, output = await invoke((command.split() if command else []) + ["--help"])
         return output
@@ -515,7 +515,7 @@ def create_server(default_config=None):
                                  config: str | None = None, full: bool = False) -> CallToolResult:
         """List remote replay evidence; file association_refs refer to this page's associations map.
         Default hides lock files and empty logs; full returns the original inventory.
-        Absolute paths remain usable by evidence read. offset is a raw file-list cursor.
+        Absolute paths remain usable by replay evidence read. offset is a raw file-list cursor.
         Even an empty filtered page may have next_offset; continue until it is null.
         Select by workflow_id/run; omitted run means latest. Pin the returned run for pagination.
         Requires the configured NPU connection; does not start replay or generate missing dumps.
@@ -523,7 +523,7 @@ def create_server(default_config=None):
         args = ["--workflow-id", workflow_id, "--offset", str(offset)]
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
-        return await dispatch("evidence list", args, config)
+        return await dispatch("replay evidence list", args, config)
 
     @server.tool()
     async def afxx_evidence_read(workflow_id: WorkflowId, path: str,
@@ -532,18 +532,18 @@ def create_server(default_config=None):
                                  sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None,
                                  run: Annotated[int, Field(ge=1)] | None = None,
                                  config: str | None = None) -> CallToolResult:
-        """Read a remote artifact from evidence list in byte-sized pages.
-        Select by workflow_id/run; omitted run means latest. Reuse the run returned by evidence list.
+        """Read a remote artifact from replay evidence list in byte-sized pages.
+        Select by workflow_id/run; omitted run means latest. Reuse the run returned by replay evidence list.
         path is the absolute remote path, never a local path. Reuse sha256 from a previous
         read to reject changed content. CLI enforces allowed evidence roots and symlink restrictions.
         """
         if not path.startswith("/") or ".." in path.split("/"):
-            return tool_result(envelope("evidence read", "INVALID_ARGUMENT", "path must be absolute without parent traversal"))
+            return tool_result(envelope("replay evidence read", "INVALID_ARGUMENT", "path must be absolute without parent traversal"))
         args = ["--workflow-id", workflow_id, "--path", path, "--offset", str(offset), "--limit", str(limit)]
         if run is not None: args += ["--run", str(run)]
         if sha256 is not None:
             args += ["--sha256", sha256]
-        return await dispatch("evidence read", args, config)
+        return await dispatch("replay evidence read", args, config)
 
     @server.tool()
     async def afxx_case(action: Literal["spec", "history", "compare"], case_key: str | None = None,

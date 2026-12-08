@@ -75,6 +75,8 @@ def response(command, data=None, error=None, *, context=None):
             data.update({key: value for key, value in status.items() if key not in data})
     if command in ("deploy", "test") and isinstance(data, dict):
         data.pop("job_id", None)
+    if command in ("evidence-list", "evidence-read"):
+        command = "replay evidence " + command.split("-", 1)[1]
     return enrich({
         "schema_version": 1,
         "ok": error is None,
@@ -154,7 +156,10 @@ def parse_arguments():
         parent = commands
         leaf = name
         if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "env-")):
-            group = "env" if name in env_jobs else name.split("-", 1)[0]
+            if name.startswith("evidence-"):
+                group = "replay-evidence"
+            else:
+                group = "env" if name in env_jobs else name.split("-", 1)[0]
             leaf = name if name in env_jobs else name.split("-", 1)[1]
             if group not in groups:
                 summary = {
@@ -165,14 +170,16 @@ def parse_arguments():
                     "env": "管理远端 Python、CANN 和依赖环境",
                     "issue": "领取、查看、释放问题及提交总结",
                     "verify": "提交、查询和等待平台验证及回归",
-                    "evidence": "读取远端 replay 定位证据",
+                    "replay-evidence": "读取远端 replay 定位证据",
                 }[group]
-                group_parser = commands.add_parser(
-                    group, help=summary, description=summary,
+                group_parent = groups["replay"] if group == "replay-evidence" else commands
+                group_name = "evidence" if group == "replay-evidence" else group
+                group_parser = group_parent.add_parser(
+                    group_name, help=summary, description=summary,
                     usage=f"%(prog)s <操作> [参数]", allow_abbrev=False,
                 )
                 groups[group] = group_parser.add_subparsers(
-                    dest="action", required=True, title="操作", metavar="", prog=f"afxx {group}",
+                    dest="action", required=True, title="操作", metavar="", prog="afxx " + group.replace("-", " "),
                 )
             parent = groups[group]
             if name.startswith(("client-fuzz-", "client-retest-")):
@@ -316,12 +323,13 @@ def parse_arguments():
             cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
             cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
-            cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 evidence list/read 读取")
+            cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 replay evidence list/read 读取")
             cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
             seeds.add_argument("--seeds-file")
             history = cmd.add_subparsers(dest="replay_action")
+            groups["replay"] = history
             for action in ("list", "status"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="replay-" + action)
@@ -733,8 +741,10 @@ def cli():
         mcp_main(sys.argv[2:])
         return 0
     command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
+    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
+    if command == "replay-evidence" and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
+        command = "evidence-" + sys.argv[3]
     if command == "env" and sys.argv[2:3] == ["status"]:
         command = "env-status"
     if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):

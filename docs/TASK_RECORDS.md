@@ -43,7 +43,7 @@ AFX client 数据目录由 AFX 自己管理，不随 afxx_root 改变；实际 h
 └── debug/<批次目录>/           开启 dump 后生成的 manifest、输入与后端产物
 ```
 
-`--no-upload` 的独立结果数据库保存在 AFXX 本轮 replay 目录，队列仍使用 client 的共享队列。dump 以 `evidence list` 返回的路径为准，不手动猜目录。
+`--no-upload` 的独立结果数据库保存在 AFXX 本轮 replay 目录，队列仍使用 client 的共享队列。dump 以 `replay evidence list` 返回的路径为准，不手动猜目录。
 
 ## 本地目录结构
 

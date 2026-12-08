@@ -57,7 +57,7 @@ afxx env init --config /path/config.yaml
 | `update` | 显式更新环境组件或查询版本 | 跟随日志，可 `--detach` |
 | `check` | 检查远端环境及 Python 依赖 | 同步返回结果，不创建任务或 ID |
 
-### `evidence`
+### `replay evidence`
 
 | 二级命令 | 作用 | 执行方式 |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ afxx env init --config /path/config.yaml
 | --- | --- | --- |
 | `-h` / `--help` | 所有命令及命令分组 | 显示帮助；不读取配置，不连接远端 |
 | `--config PATH` | 除 `help`、`config init` 外的业务命令 | 默认 `~/.config/afxx/config.yaml`。仅使用显式指定或默认路径，**不会**查找工作目录或配置环境变量 |
-| `--workflow-id ID` | `deploy`、`replay`、`deploy status`、`evidence list/read` | 见下方规则 |
+| `--workflow-id ID` | `deploy`、`replay`、`deploy status`、`replay evidence list/read` | 见下方规则 |
 | `--request-key KEY` | `issue claim/release/submit-summary` | 可选；claim 默认生成随机键，其他操作按上下文生成稳定键，重试沿用原键 |
 | `--dry-run` | `env init/update`、`deploy`、`replay`、`doctor` | 默认关闭；跳过远端连接，见 [第 10 节](#10-dry-run-说明) |
 | `--detach` | `env init`、`env update`、`deploy` | 默认关闭（CLI 跟随日志直到结束）。开启后提交即返回，用对应的 `env status` / `deploy status` 查询。MCP 下自动开启 |
@@ -141,7 +141,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 | `replay` | 不引用 job，使用流程 workflow_id |
 | `verify submit` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 | `replay status --attempt` | **replay** job |
-| `evidence list/read` | replay 的 workflow_id/run |
+| `replay evidence list/read` | replay 的 workflow_id/run |
 
 ---
 
@@ -212,7 +212,7 @@ AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 
 | `--workflow-id ID` | 否 | 流程分组，省略生成新分组；同一 ID 多次提交自动递增 run，不去重 |
 | `--seed SEED` | 与 `--seeds-file` 二选一 | 单个 nnsmith seed |
 | `--seeds-file PATH` | 与 `--seed` 二选一 | 本地 seed 文件，每行一个；启用批量复跑 |
-| `--dump` | 否 | 传入 AFX 逐任务 dump；通过 evidence list/read 读取产物 |
+| `--dump` | 否 | 传入 AFX 逐任务 dump；通过 replay evidence list/read 读取产物 |
 
 历史查询：
 
@@ -238,7 +238,7 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 `replay status --workflow-id ID [--run N] --attempt AID [--fields metadata.graph,shape_results]` 读取本轮单次执行，固定解析后的 run，不下载证据。--attempt 与 --full 互斥，--fields 必须搭配 --attempt。MCP 使用 `afxx_replay(action="status", workflow_id=ID, run=N, attempt=AID, fields=[...])`；环境查询使用 `afxx_run(command="env status", arguments=["--job-id", ID])`。底层任务查询函数仅在内部复用，不公开 MCP job 查询工具。
 
-### `evidence list`
+### `replay evidence list`
 
 列出 replay 的远端证据文件。
 
@@ -251,10 +251,10 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 默认返回 workflow_id、run、dump_enabled、files、associations、returned_file_count、hidden_file_counts、truncated、next_offset 和 full_available；非空 errors/failures 始终保留，不返回内容摘录。
 文件保留绝对 path、category、size_bytes、association_state；association_refs 引用本页顶层 associations 映射。公共关联保留 task/attempt、seed、backend、basis、reference_path 和非空 shape_indices，不能仅凭目录猜测归属。关联 ID 仅在本页内有效。
 默认隐藏 `.lock` 文件及已知大小为 0 的日志（`.log` 或 job_log/replay_log 类别），保留空 IR、空数据文件以及大小未知的日志；hidden_file_counts 分别报告本页隐藏的 lock_files/empty_logs 数量。
-新增 `--full` 返回完整原始清单，包括锁文件、空日志、逐文件 associations、directories 扫描详情和 manifests。摘要不删除远端文件，不改变 evidence read 的路径和权限规则。
+新增 `--full` 返回完整原始清单，包括锁文件、空日志、逐文件 associations、directories 扫描详情和 manifests。摘要不删除远端文件，不改变 replay evidence read 的路径和权限规则。
 分页沿用原始清单游标，每页扫描最多 32 个文件；过滤后可能不足 32 项甚至为空，必须按 next_offset 翻页直到 null，不能用 files 为空判断结束。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
 
-### `evidence read`
+### `replay evidence read`
 
 读取单个远端证据文件。
 
@@ -490,12 +490,12 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | --- | --- | --- | --- |
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
 | `afxx_verify` | `action`、`issue_id` | submit: 无额外参数；status: round_no/full；wait: round_no/operation_id/timeout | `verify submit/status/wait` |
-| `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`full=false`、`config` | `evidence list` |
-| `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `evidence read` |
+| `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`full=false`、`config` | `replay evidence list` |
+| `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `replay evidence read` |
 
 以上工具共用 CLI 实现并直接返回统一 JSON 结果，不创建长操作回执。前两个只查询平台，不要求领取租约或连接 NPU；后两个通过配置连接远端读取已有 replay 产物，不触发新的执行或 dump。
 
-`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`workflow_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标，read 的 offset/limit 是字节偏移和长度，limit 为 1–65536。path 使用 evidence list 返回的远端绝对路径，不展开成本机路径；已有 CLI 继续执行证据目录与符号链接限制。连续读取可携带上次返回的 64 位小写 sha256，文件发生变化则报错。
+`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`workflow_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标，read 的 offset/limit 是字节偏移和长度，limit 为 1–65536。path 使用 replay evidence list 返回的远端绝对路径，不展开成本机路径；已有 CLI 继续执行证据目录与符号链接限制。连续读取可携带上次返回的 64 位小写 sha256，文件发生变化则报错。
 
 平台错误、EVIDENCE_UNAVAILABLE、日志缺失/截断和分页信息沿用 CLI 返回，不改写为成功或完整证据。调用示例：
 
@@ -599,7 +599,7 @@ MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新
 
 `deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --workflow-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
-`evidence list` 仅返回文件元数据和去重关联信息，不返回内容摘录；默认隐藏锁文件和空日志，--full 保留原始清单。每页最多扫描 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `evidence read --path <返回路径>`。
+`replay evidence list` 仅返回文件元数据和去重关联信息，不返回内容摘录；默认隐藏锁文件和空日志，--full 保留原始清单。每页最多扫描 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `replay evidence read --path <返回路径>`。
 
 修复组进度按命令组查询：
 
