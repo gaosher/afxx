@@ -39,22 +39,25 @@ def test_update_checks_selected_targets_without_client_control(cfg, tmp_path, mo
     assert paths == expected
 
 
-def test_worker_preserves_update_occupancy_error(cfg, tmp_path, monkeypatch):
+@pytest.mark.parametrize('code,message,details', [
+    ('ENVIRONMENT_IN_USE', 'installation in use', {'processes': [{'pid': 123, 'command': '/venv/bin/python', 'paths': ['/venv/bin/python']}]}),
+    ('ARTIFACT_DOWNLOAD_FAILED', '包下载失败：HTTP 404', {'http_status': 404, 'url': 'https://packages.example/torch.tar.gz'}),
+])
+def test_worker_preserves_update_error(cfg, tmp_path, monkeypatch, code, message, details):
     import subprocess
     from afxx import jobs, job_view
     from afxx.environment import bootstrap
     job = tmp_path / 'job'
-    details = {'processes': [{'pid': 123, 'command': '/venv/bin/python', 'paths': ['/venv/bin/python']}]}
     common.write(job / 'config.yaml', cfg)
     common.write(job / 'request.json', {'command': 'update'})
     monkeypatch.setattr(jobs.workflow_config, 'validate_config', lambda c: c)
     monkeypatch.setattr(bootstrap, 'prepare', lambda *a: '/python')
     def fail(*args, **kwargs):
-        common.write(job / 'result.json', {'error_code': 'ENVIRONMENT_IN_USE', 'error': 'installation in use', 'error_details': details})
+        common.write(job / 'result.json', {'error_code': code, 'error': message, 'error_details': details})
         raise subprocess.CalledProcessError(2, ['/python'])
     monkeypatch.setattr(common, 'run', fail)
     assert jobs.worker(job) == 1
     status = common.read(job / 'status.json')
-    assert status['error_code'] == 'ENVIRONMENT_IN_USE'
-    assert status['error'] == 'installation in use'
+    assert status['error_code'] == code
+    assert status['error'] == message
     assert job_view.status_view(status)['error_details'] == details

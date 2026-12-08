@@ -489,10 +489,24 @@ def fetch(source, destination, checksum=None):
                     "insecure artifact redirect",
                 )
                 shutil.copyfileobj(response, output)
+        except urllib.error.HTTPError as exc:
+            reason = {404: "下载地址不存在，请核对指定日期/版本及 url_template；也可选择其他已发布日期或 latest",
+                      401: "下载源要求身份认证", 403: "下载源拒绝访问",
+                      429: "下载源限流，请稍后重试"}.get(exc.code, "下载源返回 HTTP 错误")
+            if 500 <= exc.code < 600:
+                reason = "下载源服务异常，请稍后重试"
+            raise workflow_common.WorkflowError(
+                "ARTIFACT_DOWNLOAD_FAILED", f"包下载失败：HTTP {exc.code}；{reason}；URL: {source}",
+                {"url": source, "http_status": exc.code, "reason": reason}) from None
+        except urllib.error.URLError as exc:
+            reason = "连接失败或超时，请检查网络及下载源"
+            raise workflow_common.WorkflowError(
+                "ARTIFACT_DOWNLOAD_FAILED", f"包下载失败：{reason}；URL: {source}",
+                {"url": source, "error_type": type(exc.reason).__name__, "reason": reason}) from None
         except Exception as exc:
-            raise RuntimeError(
-                "artifact download failed: " + type(exc).__name__
-            ) from None
+            raise workflow_common.WorkflowError(
+                "ARTIFACT_DOWNLOAD_FAILED", f"包下载或写入失败：{type(exc).__name__}；URL: {source}",
+                {"url": source, "error_type": type(exc).__name__}) from None
     else:
         shutil.copyfile(source, destination)
     actual = workflow_common.sha(destination)
@@ -1033,6 +1047,8 @@ def update(c, job, selection):
                 "managed Python environment is missing a key component")
         try:
             before = update_baseline(c, before, actual, job)
+        except workflow_common.WorkflowError:
+            raise
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             raise workflow_common.WorkflowError("UPDATE_BASELINE_UNAVAILABLE",
                                                 "cannot prepare current environment for rollback: " + str(error)) from error
