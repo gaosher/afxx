@@ -44,9 +44,9 @@ AFXX 的环境快照与 `env check` 统一调用该 CLI 并保存 `backend_versi
 ## 文档修正
 
 - 从 README 移除重复的 MCP 工具表，统一指向 [Agent 操作约定](AGENT_USAGE.md)。
-- 工具表按当前 `afxx/mcp_server.py` 核对：verify 仅 submit/status/wait；case 包括 spec/history/compare；client 包括 shutdown 和独立工作负载控制。
+- 工具表按当前 `afxx/mcp_server.py` 核对：验证提交使用 issue submit-verify；verify 仅 status/wait；case 包括 spec/history/compare；client 包括 shutdown 和独立工作负载控制。
 - 区分 deploy/verify 等本机调用回执与 replay 的直接分组回执，避免错误查询 operation_status。
-- 删除旧 `verify submit --job-id`、`verify tasks` 用法，以及 env check 创建任务、replay 上传错误会报错等过时描述。
+- 删除旧 `issue submit-verify --job-id`、`verify tasks` 用法，以及 env check 创建任务、replay 上传错误会报错等过时描述。
 - 任务目录移至 [任务记录](TASK_RECORDS.md)，补充共享 retest 队列与批次 debug 目录。
 
 ## 验证结果

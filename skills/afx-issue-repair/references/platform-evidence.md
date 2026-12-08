@@ -5,7 +5,7 @@
 ## 平台验证与执行证据
 
 ```bash
-afxx verify submit --issue-id F001
+afxx issue submit-verify --issue-id F001
 afxx verify wait --issue-id F001 --round-no <返回的round_no>
 afxx verify status --issue-id F001 --round-no <round_no> --non-pass
 ```

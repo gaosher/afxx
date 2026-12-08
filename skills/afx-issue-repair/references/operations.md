@@ -59,8 +59,8 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 | `afxx_replay` | submit 直接返回 workflow_id/run；list/status 直接查询，不走 operation_status |
 | `afxx_run(command="env status", arguments=["--job-id", ID])` | 查询环境初始化/更新任务 |
 | `afxx_client` | 状态直接返回；变更操作使用 operation_id 并跟踪回执 |
-| `afxx_issue` | claim 使用 request_key；preview/release 按动作参数直接返回 |
-| `afxx_verify` | submit 使用 issue_id；wait 使用 round_no/operation_id，二者返回操作回执；status 使用 round_no 直接查询 |
+| `afxx_issue` | claim 使用 request_key；preview/release 按动作参数直接返回；submit-verify 使用 issue_id，返回操作回执 |
+| `afxx_verify` | wait 使用 round_no/operation_id，返回操作回执；status 使用 round_no 直接查询 |
 | `afxx_case` | spec/history/compare：图信息、历史和执行对比 |
 | `afxx_case_execution` | 按单个或批量 exec_uuid 查询执行摘要与 section |
 | `afxx_evidence_list` / `afxx_evidence_read` | 直接读取远端复跑证据清单或文本 |

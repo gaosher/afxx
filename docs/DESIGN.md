@@ -58,7 +58,7 @@ NPU 驱动可用，用户具备目标目录权限。包源提供配置要求的 
 1. 介绍。将当前本地源码构建为可核验的远端安装。
 2. 输入。有效配置、工作区文件、可选 issue 租约及 workflow-id。
 3. 处理。生成快照并上传，核对环境与占用情况，同步源码，编包、安装、核验实际加载来源。
-4. 输出。result.json、AF run 包、源码清单和任务状态。平台验证通过独立 verify submit 提交。
+4. 输出。result.json、AF run 包、源码清单和任务状态。平台验证通过独立 issue submit-verify 提交。
 
 ### 功能需求 3 独立复跑
 
@@ -131,7 +131,7 @@ pytest 以临时仓库和目录验证 Git/rsync 行为，通过构建、网络�
 
 主入口命令包括 init、update、deploy、replay、check、status、doctor、issue <操作>。stdout 为 schema_version=1 的 JSON envelope，退出码为 0 或 2。异步任务查询 state，平台查询 terminal/outcome；完整字段及错误码见 [AGENT_USAGE](AGENT_USAGE.md)。
 
-deploy 仅负责同步、构建和安装，不关联 issue 或自动续租；租约由 issue 命令管理。verify submit 在 NPU 采集当前安装包身份，再由本机向平台提交；重试复用已保存的请求。verify wait 使用 round_no 定位验证及其后续回归，不混入其他修复轮次。
+deploy 仅负责同步、构建和安装，不关联 issue 或自动续租；租约由 issue 命令管理。issue submit-verify 在 NPU 采集当前安装包身份，再由本机向平台提交；重试复用已保存的请求。verify wait 使用 round_no 定位验证及其后续回归，不混入其他修复轮次。
 
 ### 接口检查项
 
@@ -226,7 +226,7 @@ SHA-256 用于源码、包、加载文件和锁文件一致性校验。源码同
 python3 -m pytest tests -q
 ```
 
-预期所有脚本用例通过。真实集成验证使用 README 中的 init、deploy、verify submit、verify wait 顺序，并检查实际安装身份及平台终态。
+预期所有脚本用例通过。真实集成验证使用 README 中的 init、deploy、issue submit-verify、verify wait 顺序，并检查实际安装身份及平台终态。
 
 ## 验收标准
 

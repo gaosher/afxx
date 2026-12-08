@@ -254,7 +254,7 @@ def test_deploy_does_not_require_issue_lease(platform_cfg, monkeypatch):
 
 def test_retry_cli_returns_remote_receipt(platform_cfg, monkeypatch):
     monkeypatch.setattr(
-        sys, "argv", ["afxx/cli.py", "verify", "submit", "--job", "a" * 32]
+        sys, "argv", ["afxx/cli.py", "issue", "submit-verify", "--job", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
@@ -315,7 +315,7 @@ def test_issue_verify_propagates_remote_failure(
     platform_cfg, monkeypatch, capsys, failure, expected_code
 ):
     monkeypatch.setattr(
-        sys, "argv", ["workflow", "verify", "submit", "--job-id", "a" * 32]
+        sys, "argv", ["workflow", "issue", "submit-verify", "--job-id", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
@@ -335,7 +335,7 @@ def test_issue_verify_propagates_remote_failure(
 
 def test_issue_verify_accepts_text_only_failure(platform_cfg, monkeypatch):
     monkeypatch.setattr(
-        sys, "argv", ["workflow", "verify", "submit", "--job-id", "a" * 32]
+        sys, "argv", ["workflow", "issue", "submit-verify", "--job-id", "a" * 32]
     )
     monkeypatch.setattr(workflow_config, "config", lambda *args: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *args: None)
@@ -444,7 +444,7 @@ def test_verify_current_without_deployment_records(platform_cfg, candidate, monk
 
 
 def test_verify_cli_requires_no_deploy(platform_cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["afxx", "verify", "submit", "--issue-id", "F152"])
+    monkeypatch.setattr(sys, "argv", ["afxx", "issue", "submit-verify", "--issue-id", "F152"])
     monkeypatch.setattr(workflow_config, "config", lambda *a: platform_cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(p, "claimed", lambda *a: LEASE)

@@ -38,7 +38,7 @@ def status(operation_id, full=False):
     request = json.loads((directory/'request.json').read_text())
     data = {'operation_id': operation_id, 'command': request['command'],
             'config': request['config'], 'log': str(directory/'stderr.log')}
-    if request['command'] in ('deploy', 'deploy wait', 'verify submit'):
+    if request['command'] in ('deploy', 'deploy wait', 'issue submit-verify'):
         arguments = request['input']['arguments']
         for index, argument in enumerate(arguments):
             if argument in ('--workflow-id', '--request-id') and index + 1 < len(arguments):

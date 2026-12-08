@@ -28,7 +28,7 @@ npursync 由 npussh npm 包提供。npm 用于安装工具。PyYAML 可装在现
 | 命令 | 本地连接依赖 |
 | --- | --- |
 | init/update/deploy/replay/check | npussh、Node.js、ssh、npursync、rsync；deploy 另需 Git |
-| status / verify submit | npussh、Node.js、ssh |
+| status / issue submit-verify | npussh、Node.js、ssh |
 | doctor | 按 deploy 检查工具及登录 |
 | issue claim/preview/renew/status/wait | 直接 HTTPS 访问平台，读取本地凭据 |
 | 任务命令 --dry-run | 离线配置检查；deploy/doctor 仍需 Git |

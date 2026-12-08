@@ -71,18 +71,17 @@ afxx env init --config /path/config.yaml
 | `list` / `cases` | 筛选问题 / 查询关联用例 |
 | `claim` / `renew` / `release` | 领取、续租或释放问题 |
 | `preview` / `detail` | 失败摘要和 seed / 问题详情及历史轮次 |
+| `submit-verify` | 采集 NPU 当前安装包身份，本机向平台提交验证 |
 | `submit-summary` | 提交人工检视后的总结 |
 
 ### `verify`
 
 | 二级命令 | 作用 |
 | --- | --- |
-| `submit` | 采集 NPU 当前安装包身份，本机向平台提交验证 |
 | `status` | 单次查询验证及关联回归状态、计数和非 pass seed |
 | `wait` | 每 120 秒阻塞查询，不续租；skip 不提前返回 |
-| `tasks` | 查询指定轮次任务，支持过滤、分页和按需展开 |
 
-旧 issue verify/status/verify-check/wait/wait-for-verify 已移除，不保留别名；回归候选预览入口也已移除。
+旧 verify submit 已迁移到 issue submit-verify，不保留别名。旧 issue verify/status/verify-check/wait/wait-for-verify 已移除，不保留别名；回归候选预览入口也已移除。
 
 ### `execution`
 
@@ -98,7 +97,7 @@ afxx env init --config /path/config.yaml
 首次准备：config init → 编辑配置 → doctor → env init（成功）→ env check（同步结果）
 独立复测：deploy → status（成功）→ replay → replay status（查询诊断结果）；replay 本身不依赖 deploy
 平台修复：issue claim → 复现/修改 → deploy → status（成功）
-        → verify submit → verify status（验证和关联回归通过）
+        → issue submit-verify → verify status（验证和关联回归通过）
         → 生成 summary.yaml → 人工检视 → issue submit-summary
 ```
 
@@ -112,7 +111,7 @@ afxx env init --config /path/config.yaml
 | `--request-key KEY` | `issue claim/release/submit-summary` | 可选；claim 默认生成随机键，其他操作按上下文生成稳定键，重试沿用原键 |
 | `--dry-run` | `env init/update`、`deploy`、`replay`、`doctor` | 默认关闭；跳过远端连接，见 [第 10 节](#10-dry-run-说明) |
 | `--detach` | `env init`、`env update`、`deploy` | 默认关闭（CLI 跟随日志直到结束）。开启后提交即返回，用对应的 `env status` / `deploy status` 查询。MCP 下自动开启 |
-| `verify submit` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `issue submit-verify` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 
 **`--workflow-id` 规则**
 
@@ -139,7 +138,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 | 命令 | `--job-id` 指向 |
 | --- | --- |
 | `replay` | 不引用 job，使用流程 workflow_id |
-| `verify submit` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `issue submit-verify` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 | `replay status --attempt` | **replay** job |
 | `replay evidence list/read` | replay 的 workflow_id/run |
 
@@ -272,9 +271,9 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 ## 9. 平台问题与执行查询
 
 - 所有 `issue *`、`case execution` 命令都支持 `--config`。
-- verify submit 仅需 `--issue-id`，内部按 issue、租约和当前包身份保存回执；claim/release/submit-summary 使用可选的 `--request-key`，默认自动生成，旧参数不再接受。
-- `verify submit` 连接 NPU 采集包身份，本机提交平台请求；其余命令由本地处理，按需访问平台。`issue preview --full` 读取本地领取回执。
-- preview、renew、submit-summary 需要本地领取记录；verify submit 需要已领取问题。detail、verify status/wait 和 case execution 不要求先领取。
+- issue submit-verify 仅需 `--issue-id`，内部按 issue、租约和当前包身份保存回执；claim/release/submit-summary 使用可选的 `--request-key`，默认自动生成，旧参数不再接受。
+- `issue submit-verify` 连接 NPU 采集包身份，本机提交平台请求；其余命令由本地处理，按需访问平台。`issue preview --full` 读取本地领取回执。
+- preview、renew、submit-summary 需要本地领取记录；issue submit-verify 需要已领取问题。detail、verify status/wait 和 case execution 不要求先领取。
 
 ### 领取与续租
 
@@ -295,8 +294,8 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 
 | 命令 | 必填参数 | 可选参数与说明 |
 | --- | --- | --- |
-| `verify submit` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
-| `verify status` | `--issue-id ID`、`--round-no N` | 查询一次；`round-no` 使用 `verify submit` 的返回值 |
+| `issue submit-verify` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
+| `verify status` | `--issue-id ID`、`--round-no N` | 查询一次；`round-no` 使用 `issue submit-verify` 的返回值 |
 | `verify wait` | `--issue-id ID`、`--round-no N` | 每 120 秒查询，不续租；默认持续等待，`--timeout SECONDS` 可设总时限 |
 
 验证通过后的回归由平台安排，没有单独的 AFXX regression run 命令。
@@ -336,8 +335,8 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 | afxx_deploy_wait | workflow_id、operation_id，选填 run、timeout |
 | afxx_replay | workflow_id、seed / seeds_file（二选一）、backends、dump |
 | afxx_client | action=status/start/stop/restart、operation_id（变更操作必填）、timeout |
-| afxx_issue | action=claim/preview/release、issue_id（必填）；其余参数按 action 校验 |
-| afxx_verify | action=submit/status/wait、issue_id；其他参数按 action 校验 |
+| afxx_issue | action=claim/preview/release/submit-verify、issue_id（必填）；其余参数按 action 校验 |
+| afxx_verify | action=status/wait、issue_id；其他参数按 action 校验 |
 | afxx_operation_status | operation_id（本机调用记录，不需要 config） |
 
 业务工具均支持可选的 config。其余操作可用 `afxx_run(command, arguments, config, workflow_id, operation_id, request_key)`；arguments 是 CLI 参数数组，不经 shell。`afxx_help` 提供 CLI 帮助。
@@ -346,7 +345,7 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 
 ### 统一业务摘要与只读查询
 
-`deploy` 的提交/status/wait、`replay` 的提交/status、`verify` 的 submit/status/wait、环境任务提交及 `env status`、MCP operation 回执新增顶层 `summary` 和 `next_query`。原始 `data`、`ok` 和三种 ID 保留；完整诊断仍按原来的 `--full` 获取。CLI、MCP 和等待器共用状态转换，不能将 `ok=true` 或 operation 的 `completed` 当作业务通过。
+`deploy` 的提交/status/wait、`replay` 的提交/status、`issue submit-verify` 和 `verify` 的 status/wait、环境任务提交及 `env status`、MCP operation 回执新增顶层 `summary` 和 `next_query`。原始 `data`、`ok` 和三种 ID 保留；完整诊断仍按原来的 `--full` 获取。CLI、MCP 和等待器共用状态转换，不能将 `ok=true` 或 operation 的 `completed` 当作业务通过。
 
 `summary` 包含 `phase`、`outcome`、`terminal`、`reason`。outcome 为 pending/running/passed/failed/blocked/unknown；terminal 仅说明当前业务任务是否结束。验证提前发现失败可为 failed 且 terminal=false。部署安装已验证但 client 恢复失败为 blocked、phase=restore_client；查询失败或缺少业务结果为 unknown。回归尚待生成时仍为 running。replay 采集完成不构成精度通过证明：有失败结果为 failed，否则保留 unknown，结合原始计数和单例结果诊断。
 
@@ -366,13 +365,13 @@ CLI 保留 command 和命名 arguments；MCP 统一返回 tool 和可直接调�
 
 ### 长调用和查询
 
-`deploy` 使用 `workflow_id`，`verify submit` 使用 `issue_id`；两者自动生成独立的 `operation_id`。`env init/update` 自动分配操作回执和远端 job ID，不接受手工指定 ID。`client` 变更操作及 `verify wait` 使用 `operation_id` 作为本机调用去重键；`deploy wait` 同时使用 `workflow_id` 和 `operation_id`。调用 `afxx_operation_status(operation_id=...)` 查询返回的回执；平台幂等键仍为 `request_key`。
+`deploy` 使用 `workflow_id`，`issue submit-verify` 使用 `issue_id`；两者自动生成独立的 `operation_id`。`env init/update` 自动分配操作回执和远端 job ID，不接受手工指定 ID。`client` 变更操作及 `verify wait` 使用 `operation_id` 作为本机调用去重键；`deploy wait` 同时使用 `workflow_id` 和 `operation_id`。调用 `afxx_operation_status(operation_id=...)` 查询返回的回执；平台幂等键仍为 `request_key`。
 ```text
 afxx_client({"action":"restart","operation_id":"F152-restart-1","config":"/absolute/task.yaml"})
 afxx_operation_status({"operation_id":"F152-restart-1"})
 # completed 后检查 data.result.ok=true 且 data.result.data.state=running
 
-afxx_verify({"action":"submit","issue_id":"F152",
+afxx_issue({"action":"submit-verify","issue_id":"F152",
                    "workflow_id":"repair-F152","config":"/absolute/task.yaml"})
 afxx_operation_status({"operation_id":"<返回的本机回执ID>"})
 # 从 data.result 取得 CLI 的轮次回执，再查询 afxx_verify(action="status")
@@ -489,7 +488,7 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | MCP 工具 | 必填参数 | 可选参数 | 对应 CLI |
 | --- | --- | --- | --- |
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
-| `afxx_verify` | `action`、`issue_id` | submit: 无额外参数；status: round_no/full；wait: round_no/operation_id/timeout | `verify submit/status/wait` |
+| `afxx_verify` | `action`、`issue_id` | status: round_no/full/non_pass；wait: round_no/operation_id/timeout | `verify status/wait` |
 | `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`full=false`、`config` | `replay evidence list` |
 | `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `replay evidence read` |
 
@@ -519,14 +518,14 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | preview | 无 | full | 直接返回失败摘要与 seed |
 | release | 无 | request_key | 直接返回释放结果 |
 
-均支持 config，缺少必填参数或传入无关参数直接报错。验证动作统一使用 afxx_verify(action="submit|status|wait")；submit 按 issue、租约和当前包身份复用提交回执，wait 的 operation_id 用于本机后台调用恢复。
+均支持 config，缺少必填参数或传入无关参数直接报错。验证提交使用 afxx_issue(action="submit-verify")，查询和等待使用 afxx_verify(action="status|wait")；提交按 issue、租约和当前包身份复用提交回执，wait 的 operation_id 用于本机后台调用恢复。
 
 ### MCP 查询收敛
 
 - `afxx_case(action="spec|history|compare", ...)` 统一 case 查询。spec/history 使用 case_key；history 支持 after/limit（默认 10），spec 拒绝分页参数。compare 使用两个 exec_uuids，可选 full。原 case_spec/history 独立工具已移除。
 - `afxx_verify(action="status", issue_id, round_no)` 默认分别返回 task_count 和 task_counts（status/result/function_status/fail_stage），默认同时返回精简 tasks，保留 task_id、case_key、npu_arch、backend、status、result、function_status、fail_stage（平台提供时）及 exec_uuid；无关联执行时 exec_uuid=null。full=true 展开完整任务字段，无回归时 regression 为 null。round_no 指验证轮次；任一查询失败整体返回错误，不能把摘要当作任务读取成功。CLI 默认已包含任务统计与 non_pass_seeds；--include-tasks 保留为兼容参数，加 `--full` 展开完整任务字段。轮次任务通过 status 统一返回，不提供独立 tasks 命令。
 - 复测批次摘要使用 `afxx_run(command="retest list")`，完整响应增加 `arguments=["--full"]`；指定验证轮次仍用 verify 查询工具。原独立 retest_list 工具已移除。
-- 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；deploy 传 workflow_id；verify submit 传 issue_id；client 变更和等待操作传 operation_id；env init/update 自动分配 ID。长调用先返回 operation_id，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
+- 优先使用结构化工具。仅在没有对应工具时使用 afxx_run，不熟悉参数先调用 afxx_help。短调用直接返回 CLI envelope；deploy 传 workflow_id；issue submit-verify 传 issue_id；client 变更和等待操作传 operation_id；env init/update 自动分配 ID。长调用先返回 operation_id，再查 afxx_operation_status；CLI 完成后仍须按 job_id/round_no 跟踪远端执行。
 
 当前注册 14 个 MCP 工具（11 个业务工具、3 个辅助工具），可通过 afxx_run 调用其声明的 CLI 命令。
 
