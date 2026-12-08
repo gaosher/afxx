@@ -115,20 +115,32 @@ def differences(left, right, path=""):
         yield path or "/", left, right
 
 
-def display(value):
+def display(value, limit=1000):
     if value is MISSING:
         return {"present": False}
     # Added/removed compound values remain structured; their complete form is in --full.
     text = json.dumps(value, ensure_ascii=False)
-    if len(text) > 1000:
+    if len(text) > limit:
         return {"present": True, "value_omitted": True, "json_chars": len(text)}
     return {"present": True, "value": value}
 
 
-def compare(left, right, *, full=False):
+SECTIONS = ("environment", "coverage", "fusion_graphs", "results")
+ENVIRONMENT_FIELDS = ("torch_npu", "torch", "afx", "autofusex", "cann", "autofuse_binary", "codegen_binary")
+
+
+def validate_view(full, section):
+    common.require(section is None or section in SECTIONS, "unknown compare section")
+    common.require(not (full and section), "--full and --section are mutually exclusive")
+
+
+def compare(left, right, *, full=False, section=None):
+    validate_view(full, section)
     snapshots = {"left": snapshot(left), "right": snapshot(right)}
     sections = {}
-    for name in ("environment", "coverage", "fusion_graphs", "results"):
+    for name in SECTIONS:
+        if section and name != section:
+            continue
         a, b = snapshots["left"][name], snapshots["right"][name]
         availability = {"left": bool(a), "right": bool(b)}
         complete = all(availability.values())
@@ -140,34 +152,56 @@ def compare(left, right, *, full=False):
         changes = list(differences(a, b))
         # Missing entire sections are evidence gaps, not proof of no coverage/no graph.
         state = "unavailable" if not all(availability.values()) else "incomplete" if not complete else "different" if changes else "equal"
-        shown = changes if full else changes[:20]
+        expanded = full or section is not None
+        if expanded:
+            shown = changes
+        elif name == "environment":
+            shown = [change for change in changes if change[0] in
+                     {"/" + key for key in ENVIRONMENT_FIELDS}]
+        elif name == "coverage":
+            shown = changes[:len(COVERAGE_FIELDS)]
+        else:
+            shown = []
         sections[name] = dict(state=state, available=availability, difference_count=len(changes),
-                              changes=[{"path": path, "left": display(av), "right": display(bv)} for path, av, bv in shown],
+                              changes=[{"path": path, "left": display(av, 1000 if expanded else 160), "right": display(bv, 1000 if expanded else 160)} for path, av, bv in shown],
                               truncated=len(shown) < len(changes), returned_difference_count=len(shown))
         if name == "coverage":
             sections[name]["missing_fields"] = {side: [key for key in COVERAGE_FIELDS if key not in value or value[key] is None]
                                                 for side, value in (("left", a), ("right", b))}
             sections[name]["probe_installed"] = {"left": a.get("installed"), "right": b.get("installed")}
         if name == "fusion_graphs":
-            sections[name]["parse_errors"] = {side: [{key: row[key] for key in ("shape_index", "graph", "reason") if key in row}
+            sections[name]["parse_error_count"] = {side: sum(row["parse_state"] != "available" for row in value)
+                                                       for side, value in (("left", a), ("right", b))}
+            if expanded:
+                sections[name]["parse_errors"] = {side: [{key: row[key] for key in ("shape_index", "graph", "reason") if key in row}
                                                     for row in value if row["parse_state"] != "available"]
                                                for side, value in (("left", a), ("right", b))}
-    keys = ("exec_uuid", "case_key", "case_revision", "backend", "run_kind", "created_at", "user_name", "client_name")
+            sections[name]["graph_count"] = {"left": len(a), "right": len(b)}
+            sections[name]["changed_graph_count"] = sum(
+                av != bv for av, bv in zip(a, b)) + abs(len(a) - len(b))
+        if name == "results":
+            shapes_a, shapes_b = a.get("shapes", {}), b.get("shapes", {})
+            sections[name]["shape_count"] = {"left": len(shapes_a), "right": len(shapes_b)}
+            sections[name]["changed_shape_count"] = sum(
+                shapes_a.get(key, MISSING) != shapes_b.get(key, MISSING)
+                for key in shapes_a.keys() | shapes_b.keys())
+    keys = ("exec_uuid", "case_key", "case_revision", "backend", "run_kind", "created_at", "user_name", "client_name", "status", "function_status", "accuracy_status", "fail_stage")
     out = {"executions": {"left": {k: left[k] for k in keys if k in left},
                            "right": {k: right[k] for k in keys if k in right}},
            "same_case": left["case_key"] == right["case_key"] if left.get("case_key") and right.get("case_key") else None,
-           "sections": sections, "full_available": True,
+           "sections": sections, "full_available": True, "available_sections": list(SECTIONS),
            "fusion_basis": "saved_ascir_construction_not_final_kernels"}
     if full:
         out["snapshots"] = snapshots
     return out
 
 
-def query(c, exec_uuids, *, full=False):
+def query(c, exec_uuids, *, full=False, section=None):
+    validate_view(full, section)
     common.require(isinstance(exec_uuids, (list, tuple)) and len(exec_uuids) == 2
                    and all(isinstance(value, str) and UUID.fullmatch(value) for value in exec_uuids),
                    "--exec-uuids requires exactly two valid execution UUIDs")
     common.require(exec_uuids[0] != exec_uuids[1], "choose two different execution UUIDs")
     left = platform.execution_detail(c, exec_uuids[0])
     right = platform.execution_detail(c, exec_uuids[1])
-    return compare(left, right, full=full)
+    return compare(left, right, full=full, section=section)

@@ -99,7 +99,11 @@ def test_large_diffs_are_bounded_and_full_is_explicit():
     a['env']={str(i):'a' for i in range(100)}
     b['env']={str(i):'b' for i in range(100)}
     out=c.compare(a,b)['sections']['environment']
-    assert out['difference_count']==100 and out['returned_difference_count']==20 and out['truncated']
+    assert out['difference_count']==100 and out['returned_difference_count']==0 and out['truncated']
+    section=c.compare(a,b,section='environment')
+    assert list(section['sections']) == ['environment']
+    assert len(section['sections']['environment']['changes']) == 100
+    assert 'snapshots' not in section
     assert len(c.compare(a,b,full=True)['sections']['environment']['changes'])==100
 
 
@@ -152,3 +156,80 @@ def test_failed_platform_read_is_not_reported_as_equal(monkeypatch):
     monkeypatch.setattr(platform,'execution_detail',read)
     with pytest.raises(c.common.WorkflowError,match='not found'):
         c.query({},['exec-0001','exec-0002'])
+
+
+@pytest.mark.parametrize('section', c.SECTIONS)
+def test_sections_match_full_differences(section):
+    a,b=execution('exec-0001'),execution('exec-0002','post8')
+    b['shapes'][0]['accuracy_status']='fail'
+    full=c.compare(a,b,full=True)
+    selected=c.compare(a,b,section=section)
+    assert selected['sections'] == {section:full['sections'][section]}
+    assert selected['available_sections'] == list(c.SECTIONS)
+    assert 'snapshots' not in selected
+
+
+def test_many_shapes_and_parse_errors_do_not_expand_default():
+    a,b=execution('exec-0001'),execution('exec-0002')
+    for raw,status in ((a,'pass'),(b,'fail')):
+        raw['shapes']=[{'shape_index':i,'accuracy_status':status,'log_summary':'x'*2000} for i in range(1000)]
+        raw['detail']['contexts']['execution']['ascir_sources']=[
+            {'shape_index':i,'graph':'g','source':'not python!'} for i in range(1000)]
+    before=copy.deepcopy((a,b))
+    summary=c.compare(a,b)
+    graphs=summary['sections']['fusion_graphs']
+    results=summary['sections']['results']
+    assert graphs['parse_error_count']=={'left':1000,'right':1000}
+    assert graphs['state']=='incomplete' and 'parse_errors' not in graphs
+    assert results['changed_shape_count']==1000 and results['changes']==[]
+    assert results['truncated'] and results['difference_count']==1000
+    assert len(json.dumps(summary)) < 4000
+    assert len(c.compare(a,b,section='fusion_graphs')['sections']['fusion_graphs']['parse_errors']['left'])==1000
+    assert (a,b)==before
+
+
+def test_key_environment_values_are_bounded_with_complete_full_snapshot():
+    a,b=execution('exec-0001'),execution('exec-0002','x'*3000)
+    change=c.compare(a,b)['sections']['environment']['changes'][0]
+    assert change['path']=='/torch_npu' and change['right']['value_omitted']
+    assert c.compare(a,b,full=True)['snapshots']['right']['environment']['torch_npu']=='x'*3000
+
+
+@pytest.mark.parametrize('kwargs', [{'section':'invalid'}, {'section':'coverage','full':True}])
+def test_invalid_compare_view_never_requests_platform(monkeypatch, kwargs):
+    monkeypatch.setattr(platform,'execution_detail',lambda *a:pytest.fail('must not query'))
+    with pytest.raises(ValueError):
+        c.query({},['exec-0001','exec-0002'],**kwargs)
+
+
+@pytest.mark.parametrize('section', c.SECTIONS)
+def test_cli_section_routes(platform_cfg, monkeypatch, capsys, section):
+    monkeypatch.setattr(config,'config',lambda *a:platform_cfg)
+    monkeypatch.setattr(platform,'execution_detail',lambda cfg,identity:execution(identity))
+    monkeypatch.setattr(sys,'argv',['afxx','case','compare','--exec-uuids','exec-0001','exec-0002','--section',section])
+    assert cli.cli()==0
+    assert list(json.loads(capsys.readouterr().out)['data']['sections'])==[section]
+
+
+def test_mcp_compare_section_and_exclusivity(monkeypatch):
+    seen=[]
+    async def invoke(args):
+        seen.append(args)
+        return 0,json.dumps(dict(ok=True,data={},error=None))
+    monkeypatch.setattr(mcp_server,'invoke',invoke)
+    server=mcp_server.create_server('/config')
+    args=dict(action='compare',exec_uuids=['exec-0001','exec-0002'],section='results')
+    assert not call(server,'afxx_case',args).isError
+    assert seen==[['case','compare','--config','/config','--exec-uuids','exec-0001','exec-0002','--section','results']]
+    assert call(server,'afxx_case',dict(args,full=True)).isError
+    assert call(server,'afxx_case',dict(action='history',case_key='seed',section='results')).isError
+    assert len(seen)==1
+
+
+def test_cli_full_section_conflict_before_http(platform_cfg, monkeypatch, capsys):
+    monkeypatch.setattr(config,'config',lambda *a:platform_cfg)
+    monkeypatch.setattr(platform,'execution_detail',lambda *a:pytest.fail('must not query'))
+    monkeypatch.setattr(sys,'argv',['afxx','case','compare','--exec-uuids','exec-0001','exec-0002',
+                                  '--section','results','--full'])
+    assert cli.cli()==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='INVALID_ARGUMENT'

@@ -565,11 +565,13 @@ def create_server(default_config=None):
                         limit: Annotated[int, Field(ge=1, le=200)] | None = None,
                         config: str | None = None,
                         exec_uuids: Annotated[list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")]], Field(min_length=2, max_length=2)] | None = None,
-                        full: bool | None = None) -> CallToolResult:
+                        full: bool | None = None,
+                        section: Literal["environment", "coverage", "fusion_graphs", "results"] | None = None) -> CallToolResult:
         """Read a case's saved graph spec or execution history. Read-only, no NPU required.
         spec/history require case_key. spec returns graph metadata and rejects pagination parameters.
         compare requires two distinct exec_uuids (left, right), rejects case_key/after/limit.
-        It returns structured environment, coverage, saved ASCIR construction and result differences.
+        Default compare returns section counts and key environment/coverage differences.
+        section expands one category; mutually exclusive with full.
         Missing evidence is unknown, not zero coverage. full expands normalized snapshots, never raw logs/source.
         Graph summaries describe saved construction, not final fused kernels.
         history defaults to 10 compact executions; full=True returns the complete current page. Pass next_cursor as after.
@@ -578,13 +580,14 @@ def create_server(default_config=None):
         """
         command = "case " + action
         if action == "compare":
-            if exec_uuids is None or len(set(exec_uuids)) != 2 or case_key is not None or after is not None or limit is not None:
-                return tool_result(envelope(command, "INVALID_ARGUMENT", "compare requires two distinct exec_uuids; case_key/after/limit are not accepted"))
+            if exec_uuids is None or len(set(exec_uuids)) != 2 or case_key is not None or after is not None or limit is not None or (full and section):
+                return tool_result(envelope(command, "INVALID_ARGUMENT", "compare requires two distinct exec_uuids; case_key/after/limit are not accepted; full and section are mutually exclusive"))
             args = ["--exec-uuids", *exec_uuids]
+            if section: args += ["--section", section]
             if full: args += ["--full"]
             return await dispatch(command, args, config)
-        if not case_key or exec_uuids is not None or (action == "spec" and full is not None):
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "spec/history require case_key; exec_uuids is compare-only and full is not accepted by spec"))
+        if not case_key or exec_uuids is not None or section is not None or (action == "spec" and full is not None):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "spec/history require case_key; exec_uuids/section are compare-only and full is not accepted by spec"))
         if action == "spec" and (after is not None or limit is not None):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "spec does not accept after/limit"))
         args = ["--case-key", case_key]

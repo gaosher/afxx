@@ -288,6 +288,7 @@ def parse_arguments():
             cmd.add_argument("--scope", choices=("mine", "all"), default="mine")
         if name == "case-compare":
             cmd.add_argument("--exec-uuids", nargs=2, required=True, metavar=("A", "B"))
+            cmd.add_argument("--section", choices=("environment", "coverage", "fusion_graphs", "results"), help="展开指定类别的全部规范化差异；与 --full 互斥")
             cmd.add_argument("--full", action="store_true", help="展开规范化对比数据，不包含完整日志或源码")
         if name == "case-execution":
             cmd.add_argument("--section", choices=("logs", "ascir", "diagnostics"))
@@ -514,7 +515,7 @@ def main():
         return query_views.retest_list(platform.retest_list(c), full=args.full)
     if args.command == "case-compare":
         from afxx.case_compare import query
-        return query(c, args.exec_uuids, full=args.full)
+        return query(c, args.exec_uuids, full=args.full, section=args.section)
     if args.command == "case-execution":
         if args.exec_uuids is not None:
             from afxx.execution_batch import query

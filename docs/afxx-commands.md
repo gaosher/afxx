@@ -706,6 +706,7 @@ verify status 默认返回平台轮次 outcome、分别统计的 task_counts，�
 
 ```bash
 afxx case compare --exec-uuids <A> <B>
+afxx case compare --exec-uuids <A> <B> --section results
 afxx case compare --exec-uuids <A> <B> --full
 ```
 
@@ -714,11 +715,13 @@ afxx case compare --exec-uuids <A> <B> --full
 `sections.environment/coverage/fusion_graphs/results` 分别返回 state、available、difference_count、changes 和 truncated。
 state 为 equal/different/unavailable/incomplete；后两种表示证据缺失或无法完整解析，不代表相同或没有融合覆盖。
 changes 中 path 是规范化快照的 JSON Pointer，left/right 用 present 区分缺失与 null；较大值以 value_omitted 标记，完整值见 --full 的 snapshots。
-默认每类最多展示 20 项；--full 展开所有规范化差异及快照，仍不返回原始日志、diagnostics 或 ASCIR 源码。
+默认只返回两次执行的身份与结果、各类比较状态和差异数，以及关键环境版本/包哈希和覆盖计数差异；单个差异值超过 160 字符时省略并标记。融合图和 shape 不展开 changes，只返回数量、变化数量及图解析错误计数。图变化数按规范化排序后的位置比较，新增/删除可能导致后续位置变化，不代表语义变化图数；shape 按 shape_index 对齐。
+`--section environment|coverage|fusion_graphs|results` 只展开指定类别的全部差异（融合图类别还展开解析错误），不附带两份快照。展开值超过 1,000 字符时仍以 value_omitted 标记；完整值通过 --full 的 snapshots 获取。section 查询可能较大。
+`--full` 展开所有规范化差异及快照，仍不返回原始日志、diagnostics 或 ASCIR 源码；与 --section 互斥。available_sections 列出可选类别，truncated/returned_difference_count 指示差异列表是否完整。两种选项仅影响输出，不减少平台 execution 详情请求。
 覆盖比较保留原始计数和探针标记；融合摘要只静态解析保存的 ascir 构图语句，返回 shape_index、graph、op、显式 dtype，不执行源码、不推断最终 kernel 分组或语义等价性。
 原始日志或源码使用 `case execution --section logs|ascir` 按需读取。
 
-MCP：`afxx_case(action="compare", exec_uuids=["A", "B"], full=False)`；不接受 case_key/after/limit。spec/history 的原有参数不变。
+MCP：`afxx_case(action="compare", exec_uuids=["A", "B"], full=False)`；支持 `section="results"` 等同名类别，section 与 full=True 互斥；不接受 case_key/after/limit。spec/history 的原有参数不变。
 
 ### case execution 批量读取
 

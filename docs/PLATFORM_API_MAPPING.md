@@ -90,7 +90,7 @@
 | CLI | MCP | 实现边界 |
 | --- | --- | --- |
 | `case execution --exec-uuids A B ...` | `afxx_case_execution(exec_uuids=[...])` + `afxx_run` | 最多 20 条、4 个并发，复用 execution 单条接口；按输入顺序返回独立结果与错误。 |
-| `case compare` | `afxx_case(action="compare")` + `afxx_run` | 读取两个 execution 详情并在本机比较环境、覆盖、ASCIR 构图与结果；没有新增平台 API。 |
+| `case compare` | `afxx_case(action="compare")` + `afxx_run` | 读取两个 execution 详情并在本机比较；默认状态及计数摘要，--section/section 展开单类差异，--full/full 展开全部差异和快照；没有新增平台 API。 |
 | `issue preview` | `afxx_issue(action="preview")` + `afxx_run` | 读取本地领取快照，输出失败摘要/seed；必要时调用 issue cases 补全 |
 | `verify status` | `afxx_verify(action="status")` + `afxx_run` | 根据指定 round_no 聚合 issue detail、round tasks 及回归状态 |
 | `verify wait` | `afxx_verify(action="wait")` + `afxx_run` | 轮询上述状态；不是新的平台 API |
