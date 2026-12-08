@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # AFX 0.13.6 batch replay and local environment contracts.
-      AFX_REVISION: 77d0be85b693e56733f1ce47714e3194f50fc09a
+      # AFX 0.13.10 replay, environment identity and client lifecycle contracts.
+      AFX_REVISION: ba4b32817e0de0f81a61c2c05dd7dd505a1a04c5
     steps:
       - uses: actions/checkout@v4
 
