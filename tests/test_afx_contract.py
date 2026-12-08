@@ -245,6 +245,12 @@ def test_batch_replay_command_contract(afx, tmp_path, backends):
 
 
 def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
+    import urllib.request
+
+    def unexpected_network(*args, **kwargs):
+        pytest.fail("managed client contract must not access the network")
+
+    monkeypatch.setattr(urllib.request, "urlopen", unexpected_network)
     from autofusex.client import modern_cli
     from afxx.afx.launcher import MANAGED_START
     import json
@@ -257,16 +263,20 @@ def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
         print(json.dumps({"ok": True, "data": modern_cli._legacy(argv)}))
         return 0
     monkeypatch.setattr(management_cli, "main", daemon_main)
-    original = modern_cli.run
+    # Intercept the public facade: internal run/_run routing differs between
+    # AFX versions. Keep real init and argument parsing, without starting clients.
+    original = modern_cli.main
     calls = []
     def run(argv):
-        calls.append(argv)
-        if argv[2] == "init":
+        args = modern_cli.parser().parse_args(argv)
+        calls.append(args.command)
+        if args.command == "init":
             return original(argv)
-        if argv[2] == "start":
-            return {"state": "preparing", "run_id": "r"}
-        return {"runs": [{"id": "r", "state": "running"}]}
-    monkeypatch.setattr(modern_cli, "run", run)
+        data = ({"state": "preparing", "run_id": "r"} if args.command == "start"
+                else {"runs": [{"id": "r", "state": "running"}]})
+        print(json.dumps({"ok": True, "data": data}))
+        return 0
+    monkeypatch.setattr(modern_cli, "main", run)
     monkeypatch.setattr(modern_cli, "_legacy", lambda argv: {"runs": [{"id": "r", "state": "running"}]})
     request = dict(home=str(home), token_file=str(token), endpoint="https://example.test", devices=["npu:0"], daemon_only=False)
     monkeypatch.setattr(sys, "argv", ["adapter", json.dumps(request)])
@@ -276,7 +286,7 @@ def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
         assert "status" in json.loads(output), output
         assert json.loads(output)["status"]["runs"][0]["state"] == "running"
         assert "test-secret" not in output
-    assert sum(argv[2] == "init" for argv in calls) == 1
+    assert calls.count("init") == 1
     assert json.loads((home / "client.json").read_text())["platform"]["retest"] is True
 
     # Existing AFX configuration remains authoritative when workflow settings differ.
@@ -291,10 +301,12 @@ def test_managed_client_facade_contract(afx, tmp_path, monkeypatch, capsys):
     request["devices"] = ["npu:0"]
     monkeypatch.setattr(sys, "argv", ["adapter", json.dumps(request)])
     def failed_run(argv):
-        if argv[2] == "start":
-            return {"state": "preparing", "run_id": "r"}
-        return {"runs": [{"id": "r", "state": "failed"}]}
-    monkeypatch.setattr(modern_cli, "run", failed_run)
+        args = modern_cli.parser().parse_args(argv)
+        data = ({"state": "preparing", "run_id": "r"} if args.command == "start"
+                else {"runs": [{"id": "r", "state": "failed"}]})
+        print(json.dumps({"ok": True, "data": data}))
+        return 0
+    monkeypatch.setattr(modern_cli, "main", failed_run)
     monkeypatch.setattr(modern_cli, "_legacy", lambda argv: {"runs": [{"id": "r", "state": "failed"}]})
     exec(compile(MANAGED_START, "managed_adapter", "exec"), {"__name__": "__main__"})
     assert json.loads(capsys.readouterr().out)["error"] == "PLATFORM_CLIENT_START_FAILED"
