@@ -52,11 +52,12 @@ AFX client 数据目录由 AFX 自己管理，不随 afxx_root 改变；实际 h
 ```text
 ~/.local/state/afxx/
 ├── repair-F001/
-│   ├── deploy/run-1/          本轮提交配置、请求、执行代码及源码快照
+│   ├── deploy/run-1/          本轮提交配置、请求及源码快照
 │   ├── deploy/run-2/
-│   └── replay/run-1/          本轮提交配置、请求及执行代码
+│   └── replay/run-1/          本轮提交配置及请求
 ├── ENV-INIT-<id>/             环境初始化提交材料
 ├── ENV-UPDATE-<id>/           环境更新提交材料
+├── runtimes/<sha256>/        各任务共用的执行代码与 runtime.json 清单
 ├── requests/                 提交回执与幂等记录
 ├── deploy-groups/            部署轮次索引和锁
 ├── replay-groups/            复跑轮次索引和锁
@@ -83,3 +84,5 @@ AFX client 数据目录由 AFX 自己管理，不随 afxx_root 改变；实际 h
 保留本地索引才能跨 CLI/MCP 查询同一组历史。源码快照是普通目录树：本地在确认远端启动后清理，远端在同步校验成功后清理；失败或状态不明确时保留现场。删除快照不等于归档未提交源码，原始修复仍需通过 Git 等方式保存。
 
 全量 CANN 包下载到远端 `/tmp`，安装成功后清理，失败保留。AF run 包、任务报告和环境恢复所需记录持续保留。本机 evidence_path 也在 `/tmp`，重要证据需另行归档。环境重建见[冻结配置说明](CONFIGURATION.md#从冻结配置重建环境)。
+
+任务请求中的 `runtime.path` 和 `runtime.sha256` 指向远端 `<afxx_root>/runtimes/<sha256>/`。同一代码内容只需保存一份；任务目录不再携带 AFXX 源码。runtime 不随源码 snapshot 清理，也不会被新版本覆盖；仍被任务引用时不可删除。

@@ -457,6 +457,7 @@ def validate_config(c):
     )
     source = Path(c["remote"]["source_dir"])
     for value in [
+        str(workflow_common.remote_workspace(c) / "runtimes"),
         c["remote"]["state_dir"],
         *[c["runtime"][k] for k in ("install_root", "venv_dir")],
         c["replay"]["results_dir"],

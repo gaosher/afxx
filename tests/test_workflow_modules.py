@@ -50,8 +50,10 @@ def test_submitted_bundle_imports_without_repository(cfg, tmp_path):
     # All job commands ship the same bundle; exercise submission and isolated imports once.
     command = "deploy"
     result = workflow_jobs.submit(cfg, {"command": command}, "bundle-" + command, True)
-    directory = Path(result["local"])
-    assert (directory / "afxx/query_views.py").is_file()
+    request = json.loads((Path(result["local"]) / "request.json").read_text())
+    directory = Path(cfg["local"]["state_dir"]) / "runtimes" / request["runtime"]["sha256"]
+    assert (directory / "afxx/worker.py").is_file()
+    assert not (Path(result["local"]) / "afxx").exists()
     modules = [
         ".".join(Path(name).with_suffix("").parts)
         for name in workflow_bundle.FILES
@@ -77,7 +79,7 @@ assert json.loads((root / 'afxx/environment/package_sources.json').read_text())
     completed = subprocess.run(
         [
             sys.executable,
-            "-I",
+            "-I", "-S",
             "-c",
             script,
             str(directory),
@@ -92,8 +94,9 @@ assert json.loads((root / 'afxx/environment/package_sources.json').read_text())
     assert completed.returncode == 0, completed.stderr
 
 
-def test_copied_runtime_dependency_probe_is_executable(tmp_path):
-    workflow_bundle.copy_to(tmp_path)
+def test_copied_runtime_dependency_probe_is_executable(cfg, tmp_path):
+    receipt = workflow_bundle.prepare(cfg)
+    directory = Path(cfg["local"]["state_dir"]) / "runtimes" / receipt["sha256"]
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
     completed = subprocess.run(
         [
@@ -105,7 +108,7 @@ def test_copied_runtime_dependency_probe_is_executable(tmp_path):
             "replay",
             sys.prefix,
         ],
-        cwd=tmp_path,
+        cwd=directory,
         env=env,
         capture_output=True,
         text=True,

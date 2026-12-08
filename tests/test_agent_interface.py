@@ -51,6 +51,7 @@ def test_concurrent_local_submission_has_one_job(cfg):
 
 
 def test_lost_launch_reply_retries_without_upload_or_launch(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "ensure_runtime", lambda *a: None)
     status = {"state": "not_found"}
     launches, uploads = [], []
 
@@ -73,6 +74,7 @@ def test_lost_launch_reply_retries_without_upload_or_launch(cfg, monkeypatch):
 
 
 def test_transfer_failure_retries_same_job(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "ensure_runtime", lambda *a: None)
     uploads = []
     monkeypatch.setattr(
         workflow_jobs,
@@ -116,9 +118,11 @@ def test_remote_concurrent_launch_and_uncertain_intent(tmp_path):
     (job / "afxx").mkdir()
     # Match the uploaded regular package so an installed AFXX cannot shadow it.
     (job / "afxx/__init__.py").touch()
-    (job / "afxx/cli.py").write_text(
+    (job / "afxx/worker.py").write_text(
         "from pathlib import Path\np=Path(__file__).parent.parent/'starts'\nwith p.open('a') as f:f.write('start\\n')\n"
     )
+
+    workflow_common.write(job / "request.json", {"runtime": {"path": str(job)}})
 
     def launch():
         result = subprocess.run(
@@ -293,6 +297,7 @@ def test_cleaned_submission_cannot_restart_missing_remote_job(cfg, monkeypatch):
 
 
 def test_status_cleans_snapshot_after_lost_launch_reply(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "ensure_runtime", lambda *a: None)
     monkeypatch.setattr(workflow_jobs, "prepare_source_reuse", lambda *a: False)
     status = {"state": "not_found"}
 
@@ -319,6 +324,7 @@ def test_status_cleans_snapshot_after_lost_launch_reply(cfg, monkeypatch):
 
 
 def test_upload_failure_retains_snapshot(cfg, monkeypatch):
+    monkeypatch.setattr(workflow_jobs, "ensure_runtime", lambda *a: None)
     monkeypatch.setattr(workflow_jobs, "prepare_source_reuse", lambda *a: False)
     monkeypatch.setattr(workflow_jobs, "query_job", lambda *a: {"state": "not_found"})
     original = workflow_common.run
@@ -347,6 +353,8 @@ def test_local_cleanup_error_keeps_acknowledgement_and_task_success(cfg, monkeyp
         assert workflow_common.read(record)["remote_accepted"]
         raise PermissionError("busy")
 
+    from afxx import bundle
+    bundle.prepare(cfg)
     monkeypatch.setattr(shutil, "rmtree", fail)
     result = workflow_jobs.submit(cfg, request("deploy"), "cleanup-error", False)
     assert result["state"] == "success"
@@ -381,20 +389,17 @@ def test_env_command_transfers_frozen_config_and_runs_installer(cfg, monkeypatch
     monkeypatch.setattr(shutil, "which", lambda name: name)
     cfg["python_env"] = {"base_python": "/fixture/python3.11"}
     job = Path(workflow_jobs.submit(cfg, request(mode), "env-request", True)["local"])
-    assert (job / "afxx/environment/python.py").is_file() and (
-        job / "afxx/environment/cann.py"
-    ).is_file()
+    runtime_id = workflow_common.read(job / "request.json")["runtime"]["sha256"]
+    runtime = Path(cfg["local"]["state_dir"]) / "runtimes" / runtime_id
+    assert (runtime / "afxx/environment/python.py").is_file()
+    assert (runtime / "afxx/environment/cann.py").is_file()
+    assert not (job / "afxx").exists()
     assert not (job / "snapshot").exists()
 
     def run(argv, **kwargs):
         assert kwargs["cwd"] == job
-        assert argv == [
-            "/fixture/python3.11",
-            "-m",
-            "afxx.environment.python",
-            f"_{mode}_job",
-            job,
-        ]
+        assert argv == workflow_common.runtime_command(
+            "/fixture/python3.11", "afxx.environment.python", f"_{mode}_job", str(job))
         assert workflow_common.read(job / "config.yaml") == cfg
         workflow_common.write(job / "result.json", {"state": "success"})
 

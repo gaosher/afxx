@@ -73,7 +73,9 @@ def test_cli_snapshot_and_group_history(cfg, monkeypatch):
     local = Path(result['local'])
     assert result['run'] == 1 and result['remote'].endswith('/repair/test/run-1')
     assert (local / 'source.json').exists() and (local / 'snapshot/old.cpp').exists()
-    assert (local / 'afxx/testing.py').exists()
+    runtime = common.read(local / 'request.json')['runtime']
+    assert (Path(cfg['local']['state_dir']) / 'runtimes' / runtime['sha256'] / 'afxx/testing.py').exists()
+    assert not (local / 'afxx').exists()
     assert common.read(local / 'request.json')['suite'] == 'ut'
     monkeypatch.setattr(sys, 'argv', ['afxx', 'test', 'status', '--workflow-id', 'repair', '--run', '1'])
     assert cli.main()['state'] == 'prepared'

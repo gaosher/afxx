@@ -405,8 +405,6 @@ def main():
     os.umask(0o077)
     if len(sys.argv) == 5 and sys.argv[1] == "_python_check":
         return workflow_runtime.check_main(sys.argv[2:])
-    if len(sys.argv) == 3 and sys.argv[1] == "_worker":
-        return workflow_jobs.worker(sys.argv[2])
     args = parse_arguments()
     if args.command == "update":
         from afxx.environment.python import validate_selection
@@ -739,7 +737,7 @@ def cli():
         command += "-" + sys.argv[2]
     if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
         command += "-" + sys.argv[3]
-    if command in ("_worker", "_python_check"):
+    if command == "_python_check":
         return main()
     from afxx.business_status import context_from_arguments
     context = context_from_arguments(sys.argv[1:])

@@ -62,6 +62,7 @@ def test_identical_source_skips_rsync_but_ignores_build_products(cfg, tmp_path, 
 @pytest.mark.parametrize('command', ['deploy', 'test'])
 @pytest.mark.parametrize('matching', [True, False])
 def test_submit_excludes_snapshot_only_after_remote_confirmation(cfg, tmp_path, monkeypatch, matching, command):
+    monkeypatch.setattr(jobs, "ensure_runtime", lambda *a: None)
     from test_agent_interface import request
     monkeypatch.setattr(jobs, 'query_job', lambda c, job, action: {'state': 'not_found' if action == 'prepare' else 'queued'})
     calls = []
@@ -171,19 +172,19 @@ def test_installed_reuse_rejects_mismatches(cfg, installed, monkeypatch, change)
 
 
 def test_remote_adapter_checks_matching_source_without_copying(cfg, tmp_path, monkeypatch):
-    import shlex
     import subprocess
     import sys
     source.sync_source(cfg, job_snapshot(cfg, tmp_path/'first'))
     local = job_snapshot(cfg, tmp_path/'submission')
-    common.write(local/'request.json', {'command':'deploy','execution_id':'new'})
-    original = common.capture
-    def capture(argv, **kwargs):
-        assert argv[0] == 'npussh'
-        command = shlex.split(argv[2])
-        return subprocess.run([sys.executable, *command[1:]], stdin=kwargs['stdin'],
-                              text=True, capture_output=True, check=True).stdout
-    monkeypatch.setattr(common, 'capture', capture)
+    from afxx import bundle
+    receipt = bundle.prepare(cfg)
+    local_runtime = Path(cfg['local']['state_dir']) / 'runtimes' / receipt['sha256']
+    common.write(local/'request.json', {'command':'deploy','execution_id':'new', 'runtime': {'path':str(local_runtime)}, 'large_request': 'x' * 300000})
+    import json
+    def remote(c, argv, **kwargs):
+        assert sum(map(len, argv)) < 4096
+        return json.loads(subprocess.check_output([sys.executable, *argv[1:]], text=True, **kwargs))
+    monkeypatch.setattr(jobs, 'remote', remote)
     remote = tmp_path/'remote-job'
     assert jobs.prepare_source_reuse(cfg, local, remote)
     assert not (remote/'snapshot').exists()
@@ -220,6 +221,7 @@ def test_deploy_reuses_install_without_build_or_client_restart(cfg, installed, m
 
 @pytest.mark.parametrize('force', [False, True])
 def test_force_uploads_even_matching_source(cfg, tmp_path, monkeypatch, force):
+    monkeypatch.setattr(jobs, "ensure_runtime", lambda *a: None)
     from test_agent_interface import request
     monkeypatch.setattr(jobs, 'query_job', lambda c, job, action: {'state': 'not_found' if action == 'prepare' else 'queued'})
     monkeypatch.setattr(jobs, 'prepare_source_reuse', lambda *a: True)

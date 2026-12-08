@@ -216,8 +216,7 @@ def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
     assert workflow_common.read(job / "result.json").get("state") != "success"
 
 
-@pytest.mark.parametrize("help_args", [["--help"], ["mcp", "upgrade", "--help"]])
-def test_cli_dry_run_never_connects(cfg, tmp_path, help_args):
+def test_cli_dry_run_never_connects(cfg, tmp_path):
     p = tmp_path / "config.yaml"
     import yaml
 
@@ -239,26 +238,11 @@ def test_cli_dry_run_never_connects(cfg, tmp_path, help_args):
     assert envelope["ok"]
     result = envelope["data"]
     assert Path(result["local"], "source.json").exists()
-    assert Path(result["local"], "afxx/afx/replay.py").is_file()
-    staged = subprocess.run(
-        # Load dependencies without site initialization: editable .pth hooks must
-        # not supply missing modules from the source checkout.
-        [sys.executable, "-S", "-c",
-         "import runpy,sys,sysconfig; "
-         "sys.path.extend(dict.fromkeys(sysconfig.get_path(k) for k in ('purelib','platlib'))); "
-         f"sys.argv={['afxx.cli', *help_args]!r}\n"
-         "try:\n runpy.run_module('afxx.cli',run_name='__main__')\n"
-         "except SystemExit as error:\n"
-         " assert 'afxx.integration' not in sys.modules\n"
-         " assert 'afxx.integration_json' not in sys.modules\n"
-         " raise error"],
-        cwd=result["local"],
-        capture_output=True,
-        text=True,
-    )
-    assert staged.returncode == 0, staged.stdout + staged.stderr
-    if help_args[0] == "mcp":
-        assert all(agent in staged.stdout for agent in ("codex", "claude-code", "deepseek-harness", "opencode"))
+    request = workflow_common.read(Path(result["local"]) / "request.json")
+    runtime = Path(cfg["local"]["state_dir"]) / "runtimes" / request["runtime"]["sha256"]
+    assert (runtime / "afxx/worker.py").is_file()
+    assert not (runtime / "afxx/cli.py").exists()
+    assert not Path(result["local"], "afxx").exists()
     assert not Path(result["remote"]).exists()
 
 
@@ -428,7 +412,7 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
     monkeypatch.setattr(workflow_execution, "record_environment", lambda *a: {"af": {"sha": "submitter"}})
     monkeypatch.setattr(workflow_runtime, "environment", lambda *a: {"EXISTING_HOME": "retained"})
     def run(argv, **kwargs):
-        assert argv == [workflow_runtime.python(cfg), "-m", "afxx.afx.fuzz_replay", str(job)]
+        assert argv == workflow_common.runtime_command(workflow_runtime.python(cfg), "afxx.afx.fuzz_replay", str(job))
         assert kwargs["env"] == {"EXISTING_HOME": "retained"}
         if failure == "launch":
             raise OSError("launch failed")

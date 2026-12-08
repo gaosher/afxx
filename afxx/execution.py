@@ -280,7 +280,7 @@ def replay(c, job, request):
                 workflow_id=request.get("workflow_id", request.get("request_id")), run=request.get("run"),
                 submitter_runtime=snapshot.get("af"), execution_mode="client_replay")
             completed = workflow_common.run(
-                [workflow_runtime.python(c), "-m", "afxx.afx.fuzz_replay", str(job)],
+                workflow_common.runtime_command(workflow_runtime.python(c), "afxx.afx.fuzz_replay", str(job)),
                 env=workflow_runtime.environment(c), cwd=job, check=False,
             )
             report = workflow_common.read(job / "result.json")

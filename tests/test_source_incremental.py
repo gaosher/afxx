@@ -79,6 +79,7 @@ def test_receiver_holds_source_lock_and_first_upload_has_no_basis(cfg, tmp_path,
 
 def test_snapshot_transfer_failure_never_launches_and_keeps_local_input(cfg, monkeypatch):
     from afxx import jobs
+    monkeypatch.setattr(jobs, "ensure_runtime", lambda *a: None)
     from test_agent_interface import request
     def query(c, job, action):
         assert action == 'prepare', 'must not launch an incomplete snapshot'

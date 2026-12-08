@@ -193,7 +193,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入，并验证 pyautofuse、adapter、codegen 的加载身份与本轮构建产物一致。安装后检查失败仍判定部署失败。
 
 
-源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单、任务元数据和执行代码，不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
+源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单和任务元数据（共用执行代码不存在时另行上传），不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
 
 源码不一致时先上传任务元数据，再用 rsync 增量上传本轮 snapshot：接收端持有同一源码锁，通过 `--copy-dest` 以受管理的远端源码为基准，相同文件在远端复制、修改文件传输差异数据；不使用硬链接，不修改正在构建的工作区。没有可用基准（首次部署）或指定 `--force` 时不使用 copy-dest。snapshot 仍是独立完整快照，同步到工作区前按本轮清单校验；`--delete` 清除上传重试中快照的多余文件。
 
@@ -825,14 +825,26 @@ MCP `afxx_test` 返回操作回执，先查 operation_status，再查 action=sta
 ├── workflow-state/<workflow_id>/
 │   ├── test/run-N/                   # 测试请求、日志、结果和环境记录
 │   └── deploy/run-N/                 # 部署请求、日志、结果及 packages/
+├── runtimes/<sha256>/afxx/          # 各任务共用的不可变执行代码
 ├── workflow-env-state/              # 环境记录及缓存
 ├── venv/
 └── Ascend/
 ```
 
-每个 run 保存 `config.yaml`、`request.json`、`source.json` 及远端执行代码。
+每个 run 保存 `config.yaml`、`request.json`，deploy/test 另存 `source.json`。
+`request.json.runtime` 固定本轮执行代码的 `sha256` 和远端 `path`，不在 run 目录复制 `afxx/`。
 源码变化时临时创建该 run 的 `snapshot/`，通过 rsync 增量上传，完整性验证和工作区同步成功后清理；
 源码一致时不上传源码，也不创建远端 `snapshot/`。本地仍创建冻结快照用于确定本轮源码身份。
 任务记录按 run 隔离，源码和 build 不按 run 复制；同一工作区上的 test/deploy 串行执行。
 
 源码锁沿用运行时注册目录下的 `source-<目录摘要>.lock`（系统临时目录中的用户专属 `af-workflow-<uid>/`），不放在各 run 内。
+
+### 共用远端执行代码
+
+deploy、test、replay 和 env 任务共用 `<afxx_root>/runtimes/<sha256>/`。本地从当前安装的 AFXX 提取 worker、构建/环境/复跑及其依赖模块，冻结到 `local.state_dir/runtimes/<sha256>/`；不包含 CLI、MCP、skill 安装器和本机任务提交模块。无需在远端安装 AFXX。
+
+提交时先核对远端 runtime 的文件清单与 SHA-256；已有完整副本就复用，否则上传到临时目录，校验后加锁原子发布，再上传并启动任务。并发提交使用同一份最终 runtime，不覆盖已发布代码。runtime 损坏会阻止提交，不静默覆盖。
+
+worker 直接从本轮记录的 runtime 启动，env/replay 子进程也显式使用该路径。升级 AFXX 或修改 editable 源码会生成新 hash；已提交任务和同 job-id 重试仍引用原代码。这里只管理执行代码，与 graph-autofusion 的源码复用和增量同步互相独立。
+
+runtime 暂不自动清理；清理前须确认没有任务引用它。本次不提供旧任务目录内 `afxx/` 的执行兼容入口。dry-run 只生成本地任务材料和 runtime 缓存，不上传或连接远端。

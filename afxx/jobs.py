@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local preflight, remote job transport and worker dispatch."""
+"""Local preflight, remote runtime provisioning and task transport."""
 
 import json
 import os
@@ -7,14 +7,14 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
+import tempfile
 import uuid
 from afxx import bundle as workflow_bundle
 from afxx import common as workflow_common
 from afxx import config as workflow_config
-from afxx import execution as workflow_execution
+from afxx.worker import worker, phase_error
 from afxx.environment import runtime as workflow_runtime
 from afxx import source as workflow_source
 
@@ -49,137 +49,6 @@ def cleanup_after_status(c, job_id, status):
         if saved["job"] != job_id or workflow_common.read(local / "config.yaml") != c:
             return None
         return confirm_submission(record, saved, local, status)
-
-
-def worker(job):
-    job = Path(job).resolve()
-    timed_job = False
-    os.umask(0o077)
-
-    def interrupted(signum, frame):
-        raise RuntimeError("interrupted by signal " + str(signum))
-
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    try:
-        c = workflow_config.validate_config(workflow_common.read(job / "config.yaml"))
-        request = workflow_common.read(job / "request.json")
-        if request.get("command") in ("init", "deploy", "test"):
-            workflow_common.task_timing(job, start=True, task=request["command"])
-            timed_job = True
-        workflow_common.require_code(
-            request.get("command") in ("deploy", "test", "init", "update", "replay", "check"),
-            "INVALID_ARGUMENT", "unsupported worker command",
-        )
-        source = Path(c["remote"]["source_dir"]).resolve()
-        for value in (
-            c["remote"]["state_dir"],
-            c["runtime"]["install_root"],
-            c["runtime"]["venv_dir"],
-            c["replay"]["results_dir"],
-        ):
-            other = Path(value).resolve()
-            workflow_common.require(
-                not workflow_common.inside(other, source)
-                and not workflow_common.inside(source, other),
-                "resolved remote paths overlap",
-            )
-        for key in ("llvm_build_dir", "lld_bin"):
-            if c["build"][key] is None:
-                continue
-            workflow_common.require(
-                not workflow_common.inside(Path(c["build"][key]).resolve(), source),
-                "resolved toolchain overlaps source",
-            )
-        workflow_common.phase(job, "starting")
-        if request["command"] == "deploy":
-            workflow_execution.deploy(c, job)
-        elif request["command"] == "test":
-            from afxx.testing import execute
-            execute(c, job, request)
-        elif request["command"] in ("init", "update"):
-            workflow_common.phase(job, request["command"])
-            from afxx.environment import bootstrap
-
-            workflow_common.phase(job, "python_bootstrap")
-            interpreter = bootstrap.prepare(c, job)
-            workflow_common.phase(job, request["command"])
-            try:
-                workflow_common.run(
-                    [
-                        interpreter,
-                        "-m",
-                        "afxx.environment.python",
-                        "_" + request["command"] + "_job",
-                        job,
-                    ],
-                    cwd=job,
-                )
-            except subprocess.CalledProcessError:
-                report = workflow_common.read(job / "result.json") if (job / "result.json").is_file() else {}
-                if report.get("error_code"):
-                    raise workflow_common.WorkflowError(report["error_code"], report["error"], report.get("error_details"))
-                raise
-        elif request["command"] == "replay":
-            workflow_execution.replay(c, job, request)
-        else:
-            with (
-                workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
-                workflow_common.lock(
-                    workflow_runtime.registry(c).with_suffix(".lock"), shared=True
-                ),
-            ):
-                workflow_execution.record_environment(c, job)
-                workflow_runtime.venv_preflight(
-                    c, workflow_runtime.environment(c), job, "full"
-                )
-        workflow_common.write(
-            job / "status.json",
-            {
-                "job": workflow_common.execution_id(job),
-                "state": "success",
-                "pid": os.getpid(),
-                "artifact": str(
-                    job
-                    / (
-                        {
-                            "init": "result.json",
-                            "update": "result.json",
-                            "deploy": "result.json",
-                            "test": "result.json",
-                            "replay": "result.json",
-                            "check": "environment.json",
-                        }[request["command"]]
-                    )
-                ),
-                "log": str(job / "job.log"),
-            },
-        )
-        return 0
-    except Exception as exc:
-        previous = (
-            workflow_common.read(job / "status.json")
-            if (job / "status.json").exists()
-            else {}
-        )
-        workflow_common.write(
-            job / "status.json",
-            {
-                "job": workflow_common.execution_id(job),
-                "state": "failed",
-                "phase": previous.get("phase"),
-                "error": str(exc),
-                "error_code": exc.code if isinstance(exc, workflow_common.WorkflowError) else phase_error(previous.get("phase")),
-                "error_details": exc.data if isinstance(exc, workflow_common.WorkflowError) else None,
-                "exit_code": getattr(exc, "returncode", 1),
-                "pid": os.getpid(),
-            },
-        )
-        print(str(exc), file=sys.stderr)
-        return 1
-    finally:
-        if timed_job:
-            workflow_common.task_timing(job, finish=True)
 
 
 def local_preflight(command, dry_run=False):
@@ -290,26 +159,6 @@ def local_preflight(command, dry_run=False):
         )
 
 
-def phase_error(phase):
-    if phase in {"cann_hardware_detect", "cann_release_select"} or (phase or "").startswith(("cann_download_", "cann_check_")):
-        return "CANN_PREPARE_FAILED"
-    return {
-        "platform_verify": "PLATFORM_VERIFY_FAILED",
-        "environment_snapshot": "ENVIRONMENT_SNAPSHOT_FAILED",
-        "python_dependencies": "REMOTE_DEPENDENCY_FAILED",
-        "python_bootstrap": "PYTHON_BOOTSTRAP_FAILED",
-        "sync": "SOURCE_SYNC_FAILED",
-        "build": "BUILD_FAILED",
-        "install": "INSTALL_FAILED",
-        "verify_install": "INSTALL_VERIFY_FAILED",
-        "replay": "REPLAY_FAILED",
-        "fuzz": "FUZZ_FAILED",
-        "replay_prepare": "REPLAY_PREPARE_FAILED",
-        "cann_preflight": "CANN_PREPARE_FAILED",
-        "cann_install": "CANN_INSTALL_FAILED",
-    }.get(phase, "WORKER_FAILED")
-
-
 REMOTE_JOB = r"""import fcntl,json,os,subprocess,sys,uuid
 from pathlib import Path
 p=Path(sys.argv[1]); action=sys.argv[2]
@@ -375,7 +224,8 @@ with (p/'.submit.lock').open('a') as guard:
   write(p/'launch.json',{'state':'starting','job':identity()})
   write(p/'status.json',{'state':'queued','job':identity()})
   with (p/'job.log').open('ab') as log:
-   child=subprocess.Popen([sys.executable,'-m','afxx.cli','_worker',str(p)],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,cwd=p)
+   runtime=json.loads((p/'request.json').read_text())['runtime']
+   child=subprocess.Popen([sys.executable,'-I',str(Path(runtime['path'])/'afxx/worker.py'),str(p)],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True,cwd=p)
   write(p/'launch.json',{'state':'started','pid':child.pid,'job':identity()})
   data=inspect()
  if action=='view':
@@ -385,7 +235,7 @@ with (p/'.submit.lock').open('a') as guard:
 """
 
 
-def remote(c, argv):
+def remote(c, argv, *, stdin=None, timeout=60):
     try:
         result = workflow_common.run(
             [
@@ -396,7 +246,7 @@ def remote(c, argv):
             stdout=subprocess.PIPE,
             stderr=sys.stderr,
             text=True,
-            timeout=60,
+            stdin=stdin, timeout=timeout,
         )
         data = json.loads(result.stdout)
         workflow_common.require(
@@ -429,8 +279,33 @@ def query_job(c, job_id, action="status"):
     )
 
 
+def ensure_runtime(c, local):
+    """Upload immutable execution code once, before publishing a task that references it."""
+    from afxx import runtime_store
+    runtime = workflow_common.read(local / "request.json")["runtime"]
+    identity = runtime["sha256"]
+    root = str(workflow_common.remote_workspace(c) / "runtimes")
+    workflow_common.require(runtime["path"] == str(Path(root) / identity), "runtime path mismatch")
+    script = Path(runtime_store.__file__).read_text() + "\nimport sys\nprint(json.dumps(control(*sys.argv[1:])))\n"
+    def control(action, stage=None):
+        return remote(c, ["python3", "-c", script, root, action, identity, *([stage] if stage else [])])
+    if control("check")["state"] == "success":
+        return
+    cache = Path(c["local"]["state_dir"]) / "runtimes" / identity
+    runtime_store.verify(cache, identity)
+    stage = ".upload-" + uuid.uuid4().hex
+    control("prepare", stage)
+    workflow_common.run(
+        ["npursync", "-a", "--checksum", "--exclude=__pycache__/", str(cache) + "/",
+         c["connection"]["environment"] + ":" + str(Path(root) / stage) + "/"],
+        stdout=sys.stderr, stderr=sys.stderr, timeout=600,
+    )
+    control("publish", stage)
+
+
 def upload_task(c, request, local, remote_job):
     """Prepare source reuse and upload task metadata before any source delta."""
+    ensure_runtime(c, local)
     has_source = request["command"] in ("deploy", "test")
     if has_source:
         workflow_common.require_code(
@@ -462,7 +337,7 @@ def upload_task(c, request, local, remote_job):
             # Stage the receiver code/config first, then populate this run's
             # isolated snapshot from a locked remote basis plus delta bytes.
             receiver = shlex.join([
-                "python3", str(Path(remote_job) / "afxx/source.py"), remote_job,
+                "python3", str(Path(workflow_common.read(local / "request.json")["runtime"]["path"]) / "afxx/source.py"), remote_job,
             ])
             workflow_common.run(
                 ["npursync", "-a", "--checksum", "--delete",
@@ -529,11 +404,11 @@ def submit(c, request, job_id, dry_run):
                 workflow_common.write(local / "config.yaml", c)
                 workflow_common.write(
                     local / "request.json",
-                    dict(request, execution_id=job_id, submission={"request_key": identity}),
+                    dict(request, execution_id=job_id, submission={"request_key": identity},
+                         runtime=workflow_bundle.prepare(c)),
                 )
                 if request["command"] in ("deploy", "test"):
                     workflow_source.freeze(c, local)
-                workflow_bundle.copy_to(local)
                 saved["prepared"] = True
                 workflow_common.write(record, saved)
             if dry_run:
@@ -709,26 +584,31 @@ def adapter_call(c, modules, bootstrap, arguments, timeout, unavailable):
 
 
 def prepare_source_reuse(c, local, remote_job):
-    modules = ('__init__.py', 'common.py', 'source.py', 'environment/__init__.py', 'environment/runtime.py')
-    bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib
+    request = workflow_common.read(local / "request.json")
+    script = """import json,sys,contextlib
 from pathlib import Path
-with tempfile.TemporaryDirectory(prefix='afxx-source-check-') as directory:
-    zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.argv[1]))).extractall(directory)
-    sys.path.insert(0,directory)
-    from afxx.source import prepare_reuse
-    from afxx.common import WorkflowError
-    try:
-        with contextlib.redirect_stdout(sys.stderr):
-            data=prepare_reuse(json.loads(sys.argv[2]),Path(sys.argv[3]),json.loads(sys.argv[4]),json.loads(sys.argv[5]))
-        result={'data':data}
-    except WorkflowError as error:
-        result={'error':{'code':error.code,'message':str(error)}}
-    print(json.dumps(result))
+sys.path.insert(0,sys.argv[1])
+from afxx.source import prepare_reuse
+from afxx.common import WorkflowError
+payload=json.load(sys.stdin)
+try:
+    with contextlib.redirect_stdout(sys.stderr):
+        reused=prepare_reuse(payload['config'],Path(payload['job']),payload['source'],payload['request'])
+    result={'state':'success','reused':reused}
+except WorkflowError as error:
+    result={'state':'failed','error_code':error.code,'error':str(error),'error_details':error.data}
+print(json.dumps(result))
 """
-    return adapter_call(c, modules, bootstrap,
-                        [json.dumps(c), str(remote_job), json.dumps(workflow_common.read(local/'source.json')),
-                         json.dumps(workflow_common.read(local/'request.json'))],
-                        600, 'remote source comparison failed; retry the same request')
+    # Large source inventories must not travel in SSH/exec arguments.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as payload:
+        json.dump({"config": c, "job": str(remote_job),
+                   "source": workflow_common.read(local / "source.json"), "request": request}, payload)
+        payload.seek(0)
+        result = remote(c, ["python3", "-I", "-c", script, request["runtime"]["path"]],
+                        stdin=payload, timeout=600)
+    if result["state"] == "failed":
+        raise workflow_common.WorkflowError(result["error_code"], result["error"], result.get("error_details"))
+    return result["reused"]
 
 
 def environment_check(c):

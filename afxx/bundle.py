@@ -2,14 +2,12 @@
 """Files required to run a workflow independently of the local repository."""
 
 from pathlib import Path
-import shutil
+import tempfile
+from afxx import common, runtime_store
 
 FILES = (
-    "afxx/cli.py",
-    "afxx/agent_targets.py",
-    "afxx/skills.py",
-    "afxx/credentials.py",
-    "afxx/config_save.py",
+    "afxx/worker.py",
+    "afxx/runtime_store.py",
     "afxx/__init__.py",
     "afxx/environment/__init__.py",
     "afxx/afx/__init__.py",
@@ -22,33 +20,36 @@ FILES = (
     "afxx/environment/runtime.py",
     "afxx/execution.py",
     "afxx/testing.py",
-    "afxx/test_runs.py",
     "afxx/deploy_client.py",
-    "afxx/jobs.py",
-    "afxx/replay_runs.py",
-    "afxx/run_groups.py",
-    "afxx/deploy_runs.py",
-    "afxx/job_view.py",
-    "afxx/query_views.py",
-    "afxx/business_status.py",
     "afxx/build_resources.py",
-    "afxx/evidence_bundle.py",
-    "afxx/bundle.py",
     "afxx/environment/snapshot.py",
     "afxx/afx/replay.py",
     "afxx/afx/fuzz_replay.py",
-    "afxx/afx/platform.py",
     "afxx/afx/launcher.py",
     "afxx/afx/managed_client.py",
     "afxx/environment/package_sources.json",
-    "afxx/resources/config.example.yaml",
 )
 
 
-def copy_to(destination):
-    destination = Path(destination)
+def prepare(c):
+    """Freeze exact runtime bytes once; editable changes receive a different identity."""
     root = Path(__file__).resolve().parent.parent
-    for name in FILES:
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(root / name, target)
+    contents = {name: (root / name).read_bytes() for name in FILES}
+    files = {name: runtime_store.sha(data) for name, data in contents.items()}
+    identity = runtime_store.identity(files)
+    cache = Path(c["local"]["state_dir"]) / "runtimes"
+    cache.mkdir(parents=True, exist_ok=True)
+    with common.lock(cache / ".lock"):
+        destination = cache / identity
+        if destination.exists():
+            runtime_store.verify(destination, identity)
+        else:
+            with tempfile.TemporaryDirectory(prefix=".prepare-", dir=cache) as temporary:
+                staged = Path(temporary) / "runtime"
+                for name, data in contents.items():
+                    target = staged / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                common.write(staged / "runtime.json", {"sha256": identity, "files": files})
+                runtime_store.publish(cache, identity, staged)
+    return {"sha256": identity, "path": str(common.remote_workspace(c) / "runtimes" / identity)}

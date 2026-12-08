@@ -1,6 +1,6 @@
 import pytest
 
-from afxx import common, jobs
+from afxx import common, jobs, execution
 from afxx.environment import bootstrap
 
 
@@ -59,7 +59,7 @@ def test_deploy_worker_logs_elapsed_time(cfg, tmp_path, monkeypatch, capsys, fai
         common.phase(job, 'build')
         if failure:
             raise RuntimeError('build failed')
-    monkeypatch.setattr(jobs.workflow_execution, 'deploy', deploy)
+    monkeypatch.setattr(execution, 'deploy', deploy)
     assert jobs.worker(job) == int(failure)
     record = common.read(job / 'timing.json')
     assert record['task'] == 'deploy' and record['finished']
