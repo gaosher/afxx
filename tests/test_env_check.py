@@ -95,7 +95,7 @@ def test_cli_check_result_view(monkeypatch, failed, full):
     from afxx import cli
     import copy
     report = {"state": "failed" if failed else "success", "captured_at": "now",
-              "connection": {"environment": "test"}, "python": {"packages": {"large": "catalog"}},
+              "connection": {"environment": "test"}, "python": {"packages": {"large": {"version": "1", "location": "/venv/site-packages", "source": {"url": "file:///old.whl"}}}},
               "runtime": {"venv_dir": "/venv"}, "cann": {"path": "/cann"}, "af": {"hash": "abc"},
               "errors": [], "dependencies": {"passed": not failed, "checks": [
                   {"name": "pip", "passed": True, "stdout": "success details"},
@@ -117,7 +117,9 @@ def test_cli_check_result_view(monkeypatch, failed, full):
     else:
         result = cli.main()
     if full:
-        assert result == original
+        assert {k: v for k, v in result.items() if k != "python"} == {k: v for k, v in original.items() if k != "python"}
+        assert result["python"]["packages"] == {"large": {"version": "1", "location": "location_1"}}
+        assert result["python"]["locations"] == {"location_1": "/venv/site-packages"}
     else:
         assert "python" not in result and "runtime" not in result
         assert result["dependencies"]["check_count"] == 2
@@ -164,3 +166,72 @@ def test_update_grouped_paths_keep_legacy_records(cfg):
     common.write(record, {'remote_relative': identity})
     assert common.remote_job(cfg, identity) == Path(cfg['remote']['state_dir']) / identity
     assert common.local_job(cfg, identity) == Path(cfg['local']['state_dir']) / identity
+
+
+def test_python_inventory_deduplicates_paths_without_mutating_snapshot():
+    from copy import deepcopy
+    from afxx.query_views import environment_check
+    report = {'python': {'version': '3.11', 'executable': '/venv/bin/python', 'prefix': '/venv', 'packages': {
+        'torch': {'version': '2', 'location': '/venv/site-packages', 'source': {'url': 'file:///tmp/old.whl'}},
+        'torch_npu': {'version': '2.1', 'location': '/venv/site-packages'},
+        'opc': {'version': '1', 'location': '/cann/site-packages'},
+        'unknown': {'version': '0'},
+    }}, 'af': {'sha256': 'keep'}, 'errors': []}
+    original = deepcopy(report)
+    result = environment_check(report, full=True)
+    python = result['python']
+    assert python['package_count'] == 4
+    assert len(python['locations']) == 2
+    assert python['packages']['torch']['location'] == python['packages']['torch_npu']['location']
+    assert python['locations'][python['packages']['opc']['location']] == '/cann/site-packages'
+    assert python['packages']['unknown']['location'] is None
+    assert all(set(value) == {'version', 'location'} for value in python['packages'].values())
+    assert result['af'] == original['af'] and report == original
+
+
+@pytest.mark.parametrize('failed', [False, True])
+@pytest.mark.parametrize('full', [False, True])
+def test_cli_package_lookup_retains_provenance_and_health_error(monkeypatch, failed, full):
+    from afxx import cli
+    package = {'version': '2', 'location': '/venv/site-packages', 'source': {
+        'url': 'file:///historical.whl', 'archive_info': {'hashes': {'sha256': 'abc'}}}}
+    report = {'state': 'failed' if failed else 'success', 'python': {'packages': {'torch_npu': package, 'other': {'version': '1'}}},
+              'errors': [], 'af': {'sha256': 'keep'}, 'dependencies': {'passed': not failed, 'checks': []}}
+    monkeypatch.setattr(cli.workflow_config, 'config', lambda *a: {})
+    def check(c):
+        if failed: raise common.WorkflowError('ENV_CHECK_FAILED', 'dependency error', report)
+        return report
+    monkeypatch.setattr(jobs, 'environment_check', check)
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', 'check', '--package', 'Torch-NPU'] + (['--full'] if full else []))
+    if failed:
+        with pytest.raises(common.WorkflowError) as error: cli.main()
+        assert error.value.code == 'ENV_CHECK_FAILED'
+        result = error.value.data
+    else:
+        result = cli.main()
+    assert result['python']['packages'] == {'torch_npu': package}
+    assert result['python']['package_found'] is True
+    assert ('af' in result) == full
+
+
+def test_python_empty_missing_and_unavailable():
+    from afxx.query_views import environment_check
+    assert environment_check({'python': {'packages': {}}}, full=True)['python'] == {
+        'package_count': 0, 'locations': {}, 'packages': {}}
+    result = environment_check({'python': {'packages': {}}}, package='absent')['python']
+    assert result['packages'] == {} and result['package_found'] is False
+    unavailable = {'errors': [{'component': 'python', 'error': 'unavailable'}]}
+    result = environment_check(unavailable, package='torch')
+    assert 'python' not in result and result['errors'] == unavailable['errors']
+
+
+def test_mcp_check_package_routes_directly(monkeypatch):
+    from test_mcp_tools import call
+    from afxx import mcp_server
+    monkeypatch.setattr(mcp_operations, 'submit', lambda *a: pytest.fail('no operation'))
+    async def invoke(args):
+        assert args == ['env', 'check', '--config', '/config', '--package', 'torch-npu']
+        return 0, json.dumps({'ok': True, 'data': {'python': {'package_found': True}}, 'error': None})
+    monkeypatch.setattr(mcp_server, 'invoke', invoke)
+    result = call(mcp_server.create_server('/config'), 'afxx_run', {'command': 'env check', 'arguments': ['--package', 'torch-npu']})
+    assert result.structuredContent['data']['python']['package_found'] is True

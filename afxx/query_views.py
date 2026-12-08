@@ -1,6 +1,7 @@
 """Bounded public query views; stored and internal results remain complete."""
 from collections import Counter
 import json
+import re
 
 
 def bounded(value, depth=0):
@@ -234,10 +235,35 @@ def operation_result(value):
             "full_available": True}
 
 
-def environment_check(report, *, full=False):
+def python_environment(value, *, package=None):
+    """Compact package inventory; explicit package lookup preserves provenance."""
+    out = {key: value[key] for key in ("version", "executable", "prefix") if key in value}
+    packages = value.get("packages", {})
+    out["package_count"] = len(packages)
+    if package is not None:
+        normalize = lambda name: re.sub(r"[-_.]+", "-", name).lower()
+        selected = {name: record for name, record in packages.items() if normalize(name) == normalize(package)}
+        out.update(packages=selected, package_query=package, package_found=bool(selected))
+        return out
+    paths = sorted({record["location"] for record in packages.values() if record.get("location") is not None})
+    locations = {path: f"location_{index}" for index, path in enumerate(paths, 1)}
+    out["locations"] = {identity: path for path, identity in locations.items()}
+    out["packages"] = {
+        name: {"version": record.get("version"), "location": locations.get(record.get("location"))}
+        for name, record in packages.items()
+    }
+    return out
+
+
+def environment_check(report, *, full=False, package=None):
     """Keep failures and collection errors visible without listing every installed package."""
-    if full or not isinstance(report, dict):
+    if not isinstance(report, dict):
         return report
+    if full:
+        out = dict(report)
+        if isinstance(report.get("python"), dict):
+            out["python"] = python_environment(report["python"], package=package)
+        return out
     out = {key: report[key] for key in ("state", "captured_at", "connection") if key in report}
     out["full_available"] = True
     dependencies = report.get("dependencies")
@@ -255,6 +281,8 @@ def environment_check(report, *, full=False):
     out["collection_error_count"] = len(errors)
     if errors:
         out["errors"] = errors
+    if package is not None and isinstance(report.get("python"), dict):
+        out["python"] = python_environment(report["python"], package=package)
     return out
 
 

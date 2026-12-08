@@ -234,7 +234,8 @@ def parse_arguments():
                     query.add_argument("--run", type=int)
                     query.add_argument("--full", action="store_true")
         if name == "check":
-            cmd.add_argument("--full", action="store_true", help="返回完整环境快照和全部依赖检查")
+            cmd.add_argument("--full", action="store_true", help="展开环境与全部包版本；公共安装路径合并，来源用 --package 查询")
+            cmd.add_argument("--package", help="查询单个 Python 包的安装位置、来源和归档哈希；支持名称大小写及 -/_ 别名")
         if name == "update":
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
@@ -476,8 +477,8 @@ def main():
             report = workflow_jobs.environment_check(c)
         except workflow_common.WorkflowError as error:
             raise workflow_common.WorkflowError(error.code, str(error),
-                query_views.environment_check(error.data, full=args.full)) from error
-        return query_views.environment_check(report, full=args.full)
+                query_views.environment_check(error.data, full=args.full, package=args.package)) from error
+        return query_views.environment_check(report, full=args.full, package=args.package)
     if args.command.startswith("test-"):
         workflow_jobs.local_preflight("status")
         return test_runs.list_runs(c, args.workflow_id) if args.command == "test-list" else test_runs.status(c, args.workflow_id, args.run, full=args.full)

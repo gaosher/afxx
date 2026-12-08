@@ -568,14 +568,16 @@ MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 
 afxx env check --full
 ```
 
-`--full` 返回完整原始环境记录，额外展开：
+`--full` 展开环境与全部依赖检查，Python 包清单使用精简结构：
 
-- Python 版本、解释器和环境路径，以及全部已安装包的版本、安装位置和来源信息（若有）。
+- Python `version`、`executable`、`prefix` 和 `package_count`。全部包保留 `version`、`location`；`location` 是本次响应中 `locations` 的引用，公共安装路径只出现一次。缺失安装位置返回 null。
+- 不逐包返回 wheel 来源、归档哈希等历史安装元数据；用 `afxx env check --package torch-npu` 按包读取原始位置和来源。包名匹配忽略大小写，将 `-`、`_`、`.` 视为等价；未找到时 `package_found=false`、`packages={}`。采集失败仍保留原错误，不推断包不存在。
+- `--package` 单独使用时保留默认检查摘要，只展开选定包；与 `--full` 组合时保留其他完整环境字段，但 Python 包列表仍只展示选定包。
 - CANN 实际路径、Toolkit 和 OPS 的版本文件内容。
 - 运行时配置和 AF 探测结果。
 - 全部依赖检查明细，包括通过的检查项。
 
-MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。该参数仅改变输出范围，不增加检查项目、不创建任务，也不改变成功判定规则。
+MCP 使用 `afxx_run(command="env check", arguments=["--full"])`。按包查询使用 `afxx_run(command="env check", arguments=["--package", "torch-npu"])`。这些参数仅改变输出范围，不增加检查项目、不创建任务，也不改变成功判定规则。原始采集数据及部署等任务保存的 `environment.json` 不裁剪。
 
 ### 更新本机 skill 和 MCP
 
