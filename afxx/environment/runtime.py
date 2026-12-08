@@ -426,16 +426,45 @@ def check_main(args):
     return 0 if report["passed"] else 1
 
 
-def af_identity(env):
-    version, sha256 = env.get("cann"), env.get("autofuse_binary")
-    workflow_common.require(
-        isinstance(version, str)
-        and version
-        and isinstance(sha256, str)
-        and re.fullmatch("[0-9a-f]{64}", sha256),
-        "AFX cannot identify installed AF",
-    )
-    return {"version": version, "sha256": sha256}
+def backend_versions(c, env=None):
+    """Read platform-compatible backend identities from the selected live runtime."""
+    try:
+        result = workflow_common.run(
+            [python(c), "-m", "afx", "env", "versions"],
+            env=environment(c) if env is None else env, timeout=120, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise workflow_common.WorkflowError(
+            "AFX_ENV_VERSIONS_FAILED", "Could not run afx env versions: " + str(error)) from error
+    try:
+        response = json.loads(result.stdout)
+    except (ValueError, TypeError) as error:
+        raise workflow_common.WorkflowError(
+            "AFX_ENV_VERSIONS_FAILED", "afx env versions returned no valid JSON; check the installed AFX version") from error
+    workflow_common.require_code(isinstance(response, dict) and response.get("schema_version") == 1,
+                                 "AFX_ENV_VERSIONS_FAILED", "Invalid afx env versions response")
+    if response.get("ok") is not True or result.returncode != 0:
+        error = response.get("error") or {}
+        message = error.get("message") if isinstance(error, dict) else str(error)
+        raise workflow_common.WorkflowError("AFX_ENV_VERSIONS_FAILED", message or "afx env versions failed")
+    versions = response.get("data")
+    workflow_common.require_code(isinstance(versions, dict), "AFX_ENV_VERSIONS_FAILED",
+                                 "afx env versions data must be a backend identity map")
+    for backend, identity in versions.items():
+        workflow_common.require_code(
+            isinstance(identity, dict) and isinstance(identity.get("version"), str)
+            and bool(identity["version"].strip()) and isinstance(identity.get("sha256"), str)
+            and re.fullmatch("[0-9a-f]{64}", identity["sha256"]),
+            "AFX_ENV_VERSIONS_FAILED", "Invalid backend identity: " + backend)
+    return versions
+
+
+def af_identity(versions):
+    identity = versions.get("af-mlir")
+    workflow_common.require_code(isinstance(identity, dict), "AF_BACKEND_UNAVAILABLE",
+                                 "afx env versions did not report af-mlir; verify cannot be submitted")
+    return {"version": identity["version"], "sha256": identity["sha256"]}
 
 
 if __name__ == "__main__":

@@ -325,15 +325,7 @@ def verify(c, job, lease=None):
             )
             return state
         # Capture the selected binary afresh, including retries of an uncertain POST.
-        code = "import json; from autofusex.execution.environment import collect; print(json.dumps(collect()))"
-        package = workflow_runtime.af_identity(
-            json.loads(
-                workflow_common.capture(
-                    [workflow_runtime.python(c), "-c", code],
-                    env=workflow_runtime.environment(c),
-                ).splitlines()[-1]
-            )
-        )
+        package = workflow_runtime.af_identity(workflow_runtime.backend_versions(c))
         return submit_issue_round(c, path, state, lease, package)
 
 
@@ -672,9 +664,7 @@ def verify_current(c, lease):
     validate_issue_id(lease["id"])
     with (workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
           workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock"), shared=True)):
-        code = "import json; from autofusex.execution.environment import collect; print(json.dumps(collect()))"
-        package = workflow_runtime.af_identity(json.loads(workflow_common.capture(
-            [workflow_runtime.python(c), "-c", code], env=workflow_runtime.environment(c)).splitlines()[-1]))
+        package = workflow_runtime.af_identity(workflow_runtime.backend_versions(c))
         # The same issue, lease and installed binary reuse a frozen POST; new binaries
         # get their own receipt without treating an old deployment as the runtime.
         key = workflow_common.digest({"lease": lease, "package": package})

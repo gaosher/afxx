@@ -264,7 +264,7 @@ def environment_check(report, *, full=False, package=None):
         if isinstance(report.get("python"), dict):
             out["python"] = python_environment(report["python"], package=package)
         return out
-    out = {key: report[key] for key in ("state", "captured_at", "connection") if key in report}
+    out = {key: report[key] for key in ("state", "captured_at", "connection", "backend_versions") if key in report}
     out["full_available"] = True
     dependencies = report.get("dependencies")
     if dependencies is not None:

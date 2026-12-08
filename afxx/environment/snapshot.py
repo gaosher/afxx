@@ -60,6 +60,10 @@ def capture(c, job=None):
         report["errors"].append({"component": "python", "error": str(error)})
     else:
         try:
+            report["backend_versions"] = runtime.backend_versions(c, env)
+        except (OSError, ValueError, subprocess.SubprocessError, common.WorkflowError) as error:
+            report["errors"].append({"component": "backend_versions", "error": str(error)})
+        try:
             report["af"] = runtime.probe(c, env, job)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             report["errors"].append({"component": "af", "error": str(error)})

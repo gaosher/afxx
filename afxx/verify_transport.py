@@ -25,13 +25,7 @@ with tempfile.TemporaryDirectory(prefix='afxx-verify-probe-') as directory:
     try:
         with common.lock(runtime.venv_lock(c),shared=True), common.lock(runtime.registry(c).with_suffix('.lock'),shared=True):
             with contextlib.redirect_stdout(sys.stderr):
-                output=common.capture([runtime.python(c),'-m','afx','status'],env=runtime.environment(c),timeout=60)
-                response=json.loads(output)
-                if response.get('ok') is False:
-                    error=response.get('error') or {}
-                    raise common.WorkflowError(error.get('code','PLATFORM_VERIFY_FAILED'),error.get('message','AFX status failed'))
-                env=response.get('data',response)['environment']
-                package=runtime.af_identity({'cann':env.get('cann_version'),'autofuse_binary':env.get('pyautofuse_sha256')})
+                package=runtime.af_identity(runtime.backend_versions(c))
             print(json.dumps({'data':package}),flush=True)
             # EOF on connection loss also releases both locks.
             sys.stdin.readline()
@@ -57,7 +51,7 @@ def installed_package(c):
         process.stdin.flush()
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
-            if not selector.select(120):
+            if not selector.select(150):
                 raise common.WorkflowError('REMOTE_UNAVAILABLE', 'verify package probe timed out; no verification submitted')
         response = json.loads(process.stdout.readline())
         if response.get('error'):

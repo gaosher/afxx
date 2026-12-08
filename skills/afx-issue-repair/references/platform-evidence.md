@@ -10,7 +10,7 @@ afxx verify wait --issue-id F001 --round-no <返回的round_no>
 afxx verify status --issue-id F001 --round-no <round_no> --failed-only
 ```
 
-- **调用**：部署及客户端恢复成功后提交 verify。它采集当前安装 AF 的身份，由本机提交平台，不通过历史 deploy ID 选择包。issue 领取、租约处理和前置验证步骤遵循[修复 Skill](../SKILL.md)。
+- **调用**：部署及客户端恢复成功后提交 verify。它通过 `afx env versions` 取得当前环境的 `af-mlir` 版本和组合哈希；后端缺失或查询失败时不提交，不回退到单库哈希。身份由本机提交平台，不通过历史 deploy ID 选择包。issue 领取、租约处理和前置验证步骤遵循[修复 Skill](../SKILL.md)。
 - **查询**：status/wait 使用返回的 issue ID 和 round_no；wait 每 120 秒检查验证及关联回归，不同时重复轮询。失败任务和执行详情按下文[获取证据](#获取证据)读取。
 - **成功条件**：`summary.terminal=true` 且 `summary.outcome=passed`。空任务、skip、未执行和 awaiting_regression 不能自行判为通过。
 - **异常恢复**：超时或断开后继续查询原轮次；失败则读取对应任务证据。verify 按 issue、租约和实际包身份保存回执，同包重试复用，包变化生成新验证；不要把重新提交当作查询。

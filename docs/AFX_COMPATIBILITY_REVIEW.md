@@ -2,6 +2,14 @@
 
 核对日期：2026-12-06。范围：本地 AFX `e2b1584` 与 AFXX 当前工作区（基于 `06cc70e`，含 replay 默认后端调整）。未拉取远端代码，未运行真实 NPU 构建、执行或生产平台请求；结论不代表全部版本的端到端兼容保证。
 
+## 环境版本接口接入（2026-12-07）
+
+补充核对本地 AFX `0f688a2`：`afx env versions` 在当前进程环境调用 `collect` 和 `installed_packages`，无需客户端初始化或 daemon。AF-MLIR 与 AF-legacy 使用 pyautofuse 和 codegen 的组合指纹；可选 NPU 后端经 AFX 能力探测后返回，不可用者省略。
+
+AFXX 的环境快照与 `env check` 统一调用该 CLI 并保存 `backend_versions`；verify 使用其中的 `af-mlir` 身份，不再解析 `afx status` 或直接导入 AFX 内部采集函数。部署仍独立核对实际加载库路径、哈希和 MLIR 能力，复跑仍以 attempt 保存的执行环境为准，不用当前版本查询改写历史结果。
+
+契约测试调用真实 AFX CLI 和指纹逻辑，仅替换硬件探测输入，验证 codegen 单独改变会改变包身份、缺失后端不会产生伪造身份。不代表已完成真实 NPU 端到端验证。
+
 ## 关联问题与修复
 
 2026-12-07 已修复下述问题：共享输入路径优先使用 manifest 的 `seed_short`，缺少该字段的旧 manifest 仍使用 `seed`；关联结果保留原始 seed 身份。以下问题描述记录修复前的行为。

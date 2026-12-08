@@ -445,3 +445,35 @@ def test_environment_replay_cli_probe_contract(afx, scope):
     result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert '--request-id' in result.stdout and '--no-upload' in result.stdout
+
+
+def test_env_versions_identity_matches_latest_afx(afx, cfg, monkeypatch, tmp_path):
+    """Exercise the real CLI and fingerprint policy; replace only hardware probes."""
+    import contextlib
+    import hashlib
+    import io
+    from autofusex.cli import main
+    from autofusex.execution import environment
+    from autofusex.client import backend_capabilities
+    from afxx.environment import runtime
+
+    observed = {'cann': '9.2 / rc', 'autofuse_binary': 'a' * 64, 'codegen_binary': 'b' * 64}
+    monkeypatch.setattr(environment, 'collect', lambda *a: observed)
+    monkeypatch.setattr(backend_capabilities, 'probe', lambda *a: False)
+    home = tmp_path / 'uninitialized'
+    def run(argv, **kwargs):
+        assert argv[1:] == ['-m', 'afx', 'env', 'versions']
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(['env', 'versions', '--data-dir', str(home)])
+        return subprocess.CompletedProcess(argv, code, output.getvalue(), '')
+    monkeypatch.setattr(workflow_common, 'run', run)
+    versions = runtime.backend_versions(cfg, {})
+    first = runtime.af_identity(versions)
+    assert first == {'version': '9.2___rc', 'sha256': hashlib.sha256(('a' * 64 + 'b' * 64).encode()).hexdigest()}
+    assert versions['af-legacy'] == versions['af-mlir']
+    observed['codegen_binary'] = 'c' * 64
+    assert runtime.af_identity(runtime.backend_versions(cfg, {})) != first
+    del observed['codegen_binary']
+    assert runtime.backend_versions(cfg, {}) == {}
+    assert not home.exists()

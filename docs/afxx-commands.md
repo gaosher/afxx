@@ -562,11 +562,13 @@ MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 
 
 `env check` 在 CLI/MCP 均同步返回检查结果，不生成任务或 MCP 调用记录；不支持 workflow_id、--dry-run、--detach。远端仅临时解包检查代码并在结束后清理，检查失败返回 ENV_CHECK_FAILED 和检查详情，连接中断可直接重跑。
 
-`env check` 默认仅返回目标环境、采集时间、state、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。
+`env check` 默认返回目标环境、采集时间、state、后端版本与包身份 `backend_versions`、依赖检查总数/失败数及采集错误数；失败时附带失败检查项的完整诊断。采集错误始终展示，即使依赖检查通过，也不能将其理解为所有环境探测都成功。
 
 ```bash
 afxx env check --full
 ```
+
+`backend_versions` 来自 `afx env versions`，按后端返回 `{version, sha256}`，任务快照 `environment.json` 也保存该字段。不可用后端按 AFX 返回省略，空对象不代表采集失败；命令失败记入采集错误，不回退到旧探测口径。Python 包清单、CANN 版本文件和 AF 加载路径/MLIR 能力检查仍独立保留。
 
 `--full` 展开环境与全部依赖检查，Python 包清单使用精简结构：
 
@@ -612,7 +614,9 @@ afxx replay status --workflow-id F001 --run 2
 
 deploy/replay 的 --run 分别计数；省略时查询最新轮次，后续查询建议固定返回的 run。MCP 使用 afxx_run(command="replay status", arguments=["--workflow-id", "F001", "--run", "2"])；需要完整诊断时追加 --full。旧 replay show 和 status --type replay 入口已移除。env 任务仍通过 status --job-id ENV-ID 查询。
 
-verify 的幂等回执保存在本机 state_dir/verification/<issue_id>/<租约及包身份摘要>.json。远端通过 AFX status 采集包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 issue_id，租约和包身份不变时复用已冻结的 request_key。会复用旧 workflow 目录中匹配的回执，原文件保留；多个不同去重键的未确认回执返回 VERIFY_RECEIPT_CONFLICT，先核对平台轮次，不另建请求。
+verify 必须取得有效的 `af-mlir` 身份；缺失时报 `AF_BACKEND_UNAVAILABLE`，接口失败或响应无效时报 `AFX_ENV_VERSIONS_FAILED`，均不提交验证。AF 哈希由 AFX 按 pyautofuse 和 codegen 组合生成，AFXX 原样传递，不使用单个库哈希替代；因此仅 codegen 改变也会生成新回执。旧单库身份的回执保留，但不作为新组合身份的重试回执。
+
+verify 的幂等回执保存在本机 state_dir/verification/<issue_id>/<租约及包身份摘要>.json。远端在配置指定的 Python/CANN 环境运行 `afx env versions`，使用 `data["af-mlir"]` 的版本及组合哈希作为包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 issue_id，租约和包身份不变时复用已冻结的 request_key。会复用旧 workflow 目录中匹配的回执，原文件保留；多个不同去重键的未确认回执返回 VERIFY_RECEIPT_CONFLICT，先核对平台轮次，不另建请求。
 
 ### 客户端等待验证
 

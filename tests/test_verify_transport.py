@@ -52,7 +52,7 @@ def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, f
     fake = tmp_path / 'fake'
     (fake / 'afx').mkdir(parents=True)
     (fake / 'afx/__init__.py').write_text('')
-    (fake / 'afx/__main__.py').write_text("import json; print(json.dumps({'data':{'environment':{'cann_version':'9.3','pyautofuse_sha256':'a'*64}}}))")
+    (fake / 'afx/__main__.py').write_text("import json,sys; assert sys.argv[1:]==['env','versions']; print(json.dumps({'schema_version':1,'ok':True,'data':{'af-mlir':{'version':'9.3','sha256':'a'*64}}}))")
     (cann / 'set_env.sh').write_text('export PYTHONPATH=' + shlex.quote(str(fake)) + '\n')
     c = {'connection': {'environment': 'test'}, 'runtime': {'venv_dir': str(venv), 'install_root': str(cann.parent)},
          'build': {'jobs': None, 'enable_mlir': True, 'llvm_build_dir': '/tmp', 'lld_bin': '/usr/bin/ld'}}

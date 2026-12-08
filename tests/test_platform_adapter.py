@@ -79,9 +79,9 @@ def candidate(platform_cfg, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
     monkeypatch.setattr(
-        workflow_common,
-        "capture",
-        lambda *a, **k: json.dumps({"cann": "9.3", "autofuse_binary": "a" * 64}),
+        workflow_runtime,
+        "backend_versions",
+        lambda *a, **k: {"af-mlir": {"version": "9.3", "sha256": "a" * 64}},
     )
     monkeypatch.setattr("afxx.afx.launcher.ensure_started", lambda *a: None)
     return job
@@ -119,9 +119,9 @@ def test_verify_rejects_drift_before_post(
 ):
     if failure == "binary":
         monkeypatch.setattr(
-            workflow_common,
-            "capture",
-            lambda *a, **k: json.dumps({"cann": "9.3", "autofuse_binary": "b" * 64}),
+            workflow_runtime,
+            "backend_versions",
+            lambda *a, **k: {"af-mlir": {"version": "9.3", "sha256": "b" * 64}},
         )
     else:
         workflow_common.write(
@@ -437,7 +437,7 @@ def test_verify_current_without_deployment_records(platform_cfg, candidate, monk
     first = p.verify_current(platform_cfg, LEASE)
     assert p.verify_current(platform_cfg, LEASE) == first
     assert len(calls) == 1
-    monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: json.dumps({"cann": "9.3", "autofuse_binary": "b" * 64}))
+    monkeypatch.setattr(workflow_runtime, "backend_versions", lambda *a, **k: {"af-mlir": {"version": "9.3", "sha256": "b" * 64}})
     second = p.verify_current(platform_cfg, LEASE)
     assert second["round_no"] == 2 and second["package"]["sha256"] == "b" * 64
     assert calls[0]["request_key"] != calls[1]["request_key"]

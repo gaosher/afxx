@@ -26,6 +26,7 @@ def test_live_snapshot_preserves_config_without_state_or_wheel(
         },
     }
     monkeypatch.setattr(runtime, "environment", lambda c: {})
+    monkeypatch.setattr(runtime, "backend_versions", lambda *a: {"af-mlir": {"version": "9.2", "sha256": "c" * 64}})
     monkeypatch.setattr(common, "capture", lambda *a, **kw: json.dumps(live))
     monkeypatch.setattr(
         runtime,
@@ -35,6 +36,7 @@ def test_live_snapshot_preserves_config_without_state_or_wheel(
     execution.record_environment(cfg, job)
     data = common.read(job / "environment.json")
     assert data["python"] == live
+    assert data["backend_versions"]["af-mlir"] == {"version": "9.2", "sha256": "c" * 64}
     assert data["af"]["codegen"]["sha256"] == "b" * 64
     assert (job / "config.yaml").read_bytes() == before
     # Missing CANN metadata is recorded, not inferred from a stale init receipt.
@@ -43,6 +45,7 @@ def test_live_snapshot_preserves_config_without_state_or_wheel(
 
 def test_unavailable_af_is_recorded_for_first_deploy(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "environment", lambda c: {})
+    monkeypatch.setattr(runtime, "backend_versions", lambda *a: {"af-mlir": {"version": "9.2", "sha256": "c" * 64}})
     monkeypatch.setattr(
         common, "capture", lambda *a, **kw: '{"version":"3.11.9","packages":{}}'
     )
