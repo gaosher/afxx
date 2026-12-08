@@ -124,7 +124,7 @@ afxx env update --<组件> <version/yyyymmdd>
 | Triton Ascend | `--triton-ascend` |
 | CANN Toolkit / OPS | `--cann` / 配套 `--ops` |
 
-更新只处理指定组件。版本格式、组合限制和配置回写见[配置说明](docs/CONFIGURATION.md)。环境任务断线后可用 `afxx status --job-id <返回的ENV任务ID>` 查询。
+更新只处理指定组件。版本格式、组合限制和配置回写见[配置说明](docs/CONFIGURATION.md)。环境任务断线后可用 `afxx env status --job-id <返回的ENV任务ID>` 查询。
 
 ### 源码部署
 

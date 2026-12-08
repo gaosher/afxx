@@ -244,7 +244,12 @@ def task_summary(tasks):
     }
 
 
-def failed_tasks(value):
+def is_non_pass(task):
+    result = task.get("result")
+    return bool(result and result != "pass") or (not result and task.get("status") in ("invalid", "cancelled"))
+
+
+def non_pass_tasks(value):
     """Filter only task rows; preserve round states, counts and source grouping."""
     out = dict(value)
     for source in ("verification", "regression"):
@@ -254,14 +259,14 @@ def failed_tasks(value):
         out[source] = dict(rnd, tasks=[
             dict(task, source=source, exec_uuid=task.get("exec_uuid"),
                  execution_missing=not bool(task.get("exec_uuid")))
-            for task in rnd["tasks"] if task.get("result") == "fail"
+            for task in rnd["tasks"] if is_non_pass(task)
         ])
     return out
 
 
-def issue_status(value, full=False, *, failed_only=False):
+def issue_status(value, full=False, *, non_pass=False):
     if full:
-        return failed_tasks(value) if failed_only else value
+        return non_pass_tasks(value) if non_pass else value
     out = dict(value)
     for name in ("verification", "regression"):
         rnd = value.get(name)
@@ -272,8 +277,7 @@ def issue_status(value, full=False, *, failed_only=False):
         out[name].update(task_summary(tasks))
         out[name]["non_pass_seeds"] = sorted({
             task["case_key"] for task in tasks if task.get("case_key")
-            and ((task.get("result") and task["result"] != "pass")
-                 or (not task.get("result") and task.get("status") in ("invalid", "cancelled")))
+            and is_non_pass(task)
         })
         fields = ("task_id", "case_key", "npu_arch", "backend", "status", "result", "function_status", "fail_stage")
         out[name]["tasks"] = [
@@ -281,7 +285,7 @@ def issue_status(value, full=False, *, failed_only=False):
             for task in tasks
         ]
         out[name]["tasks_compacted"] = True
-    return failed_tasks(out) if failed_only else out
+    return non_pass_tasks(out) if non_pass else out
 
 
 def operation_result(value):

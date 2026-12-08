@@ -234,7 +234,7 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 
 ### 7.4 读取失败证据
 
-直接使用本轮失败任务的非空 `exec_uuid` 查询 execution。只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <round_no> --failed-only`，直接读取 `verification.tasks` 或 `regression.tasks` 中的失败任务。对非空 exec_uuid 查询 execution；`execution_missing=true` 的失败任务也必须记录，不能丢弃；不按 seed/history 猜本轮 UUID。
+直接使用本轮失败任务的非空 `exec_uuid` 查询 execution。只有摘要时，调用一次 `verify status --issue-id <issue-id> --round-no <round_no> --non-pass`，直接读取 `verification.tasks` 或 `regression.tasks` 中的非 pass 任务，按原始 result 区分 fail、skip、invalid 等，不把无 AF 覆盖当作 fail。对需要定位且 exec_uuid 非空的任务查询 execution；`execution_missing=true` 的任务也必须记录，不能丢弃；不按 seed/history 猜本轮 UUID。
 
 历史环境对比使用 `case history` 各记录自身的 env。失败取证、客户端身份和环境阻塞按[平台定位参考](references/platform-evidence.md)处理。
 

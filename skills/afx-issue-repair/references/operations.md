@@ -57,7 +57,7 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 | `afxx_deploy_wait` | 传 workflow_id/run 和 operation_id，后台等待部署 |
 | `afxx_test` | submit 返回 operation_id；取得 workflow_id/run 后以 list/status 查询仓库测试，不安装、不上传结果 |
 | `afxx_replay` | submit 直接返回 workflow_id/run；list/status 直接查询，不走 operation_status |
-| `afxx_job_status` | 按 job_id 查询环境任务或底层执行记录 |
+| `afxx_run(command="env status", arguments=["--job-id", ID])` | 查询环境初始化/更新任务 |
 | `afxx_client` | 状态直接返回；变更操作使用 operation_id 并跟踪回执 |
 | `afxx_issue` | claim 使用 request_key；preview/release 按动作参数直接返回 |
 | `afxx_verify` | submit 使用 issue_id；wait 使用 round_no/operation_id，二者返回操作回执；status 使用 round_no 直接查询 |
@@ -71,7 +71,7 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 ## 环境管理
 
 - **调用**：`env init` 初始化；`env update` 只更新显式指定组件；`env check` 同步检查。init/update 默认跟随日志，`--detach` 后台提交。
-- **查询**：init/update 用 `status --job-id <返回的ENV任务ID>`；check 无远端任务或 MCP 操作回执。
+- **查询**：init/update 用 `env status --job-id <返回的ENV任务ID>`；check 无远端任务或 MCP 操作回执。
 - **成功条件**：init/update 读取 `summary.outcome=passed` 且 `summary.terminal=true`，并检查环境清单；check 依赖检查通过，同时检查采集错误，不能将部分采集失败理解为全部探测成功。
 - **异常恢复**：check 断线可重跑；init/update 查询原任务。Python 更新失败同时查看原始错误和 rollback，CANN 不保证自动回滚。`CONFIG_SAVE_CONFLICT` 单独处理配置回写，不为回写重复更新环境。
 

@@ -7,7 +7,7 @@
 ```bash
 afxx verify submit --issue-id F001
 afxx verify wait --issue-id F001 --round-no <返回的round_no>
-afxx verify status --issue-id F001 --round-no <round_no> --failed-only
+afxx verify status --issue-id F001 --round-no <round_no> --non-pass
 ```
 
 - **调用**：部署及客户端恢复成功后提交 verify。它通过 `afx env versions` 取得当前环境的 `af-mlir` 版本和组合哈希；后端缺失或查询失败时不提交，不回退到单库哈希。身份由本机提交平台，不通过历史 deploy ID 选择包。issue 领取、租约处理和前置验证步骤遵循[修复 Skill](../SKILL.md)。
@@ -22,16 +22,16 @@ afxx verify status --issue-id F001 --round-no <round_no> --failed-only
 | 目的 | AFXX 命令 | 使用方式 |
 | --- | --- | --- |
 | 生命周期与轮次 | issue detail --issue-id <issue-id> | 默认检查 status、当前 round_no 和租约；仅需追溯历史轮次 rounds 或事件 events 时追加 --full |
-| 验证结果与执行 UUID | verify status --issue-id <issue-id> --round-no <verify-round-no> --failed-only | 从 verification.tasks / regression.tasks 直接读取失败任务的 exec_uuid；已有结果则复用 |
+| 验证结果与执行 UUID | verify status --issue-id <issue-id> --round-no <verify-round-no> --non-pass | 从 verification.tasks / regression.tasks 直接读取失败任务的 exec_uuid；已有结果则复用 |
 | 执行详情与日志 | case execution --exec-uuid <exec_uuid> | 使用已有可核验执行 UUID，默认读取环境、Shape、错误摘要及截断标记；按 available_sections 使用 --section logs/ascir/diagnostics 获取证据 |
 
-`verify status` 返回任务中的 `exec_uuid` 均来自平台轮次任务 API，表示该任务目标后端最新的关联执行。已有非空 UUID 时直接传给 `case execution`，不再额外查 history 来获取同一 UUID。MCP 对应 `afxx_verify(action="status", issue_id=..., round_no=<verify-round-no>, failed_only=true)`；使用 `verification.tasks` 或 `regression.tasks` 中实际失败任务的 UUID，并保留其所属轮次。一次最多读取 20 个记录；批量读取使用 `case execution --exec-uuids <A> <B>` 或 `afxx_case_execution(exec_uuids=[...])`，逐项检查 ok/error。UUID 为 null 时保留证据缺口，结合任务状态、detail 和无覆盖记录分析；不能按同 seed 的最新 history 记录冒充本轮执行。
+`verify status` 返回任务中的 `exec_uuid` 均来自平台轮次任务 API，表示该任务目标后端最新的关联执行。已有非空 UUID 时直接传给 `case execution`，不再额外查 history 来获取同一 UUID。MCP 对应 `afxx_verify(action="status", issue_id=..., round_no=<verify-round-no>, non_pass=true)`；使用 `verification.tasks` 或 `regression.tasks` 中实际失败任务的 UUID，并保留其所属轮次。一次最多读取 20 个记录；批量读取使用 `case execution --exec-uuids <A> <B>` 或 `afxx_case_execution(exec_uuids=[...])`，逐项检查 ok/error。UUID 为 null 时保留证据缺口，结合任务状态、detail 和无覆盖记录分析；不能按同 seed 的最新 history 记录冒充本轮执行。
 
 `case history` 默认保留各次执行自身的 torch_npu、user_name 和 npu_arch。需要核对 AF 包哈希、其他环境版本或 client_name 时，用 --full 查看当前页完整字段，再按各自环境选择历史对比对象，使用 `case compare --exec-uuids <A> <B>`。缺失版本或哈希保持未知，不使用当前机器环境补齐。
 
 同一诊断过程中复用已读取的执行详情；记录 exec_uuid、section、offset/limit 及截断情况，不重复获取已有页面。任务状态、运行中的记录或尚缺证据的记录仍需重新查询，不能把不完整缓存当作最终结果。
 
-`verify status` 默认返回计数摘要和验证及关联回归的精简任务列表，包含 case_key、backend、status、result 和 exec_uuid；`--full` 展开完整任务字段；正常等待使用 verify wait，不反复获取完整任务。task_count 是整轮任务总数；task_counts 是各字段独立分布，task_joint_counts 是 status/result/function_status/fail_stage 联合分类。仅定位失败时使用 `--failed-only`（MCP `failed_only=true`），直接获取验证及关联回归中 `result=fail` 的任务。任务保留 `source` 和 `execution_missing`；UUID 缺失的失败任务仍返回，应记录证据缺口。此参数只筛选 tasks，不改变整轮状态、计数或 non_pass_seeds。使用非空 exec_uuid 查询执行。需要失败任务完整诊断字段时使用 `verify status --failed-only --full`。分析 skip/invalid 时按实际 result 分类另行筛选，不把失败页为空当作全部通过。
+`verify status` 默认返回计数摘要和验证及关联回归的精简任务列表，包含 case_key、backend、status、result 和 exec_uuid；`--full` 展开完整任务字段；正常等待使用 verify wait，不反复获取完整任务。task_count 是整轮任务总数；task_counts 是各字段独立分布，task_joint_counts 是 status/result/function_status/fail_stage 联合分类。定位非 pass 结果时使用 `--non-pass`（MCP `non_pass=true`），获取验证及关联回归中非空 result 不为 pass 的任务，以及无 result 的 invalid/cancelled；无结果的 pending/leased/running 不返回。任务保留 `source` 和 `execution_missing`；UUID 缺失的失败任务仍返回，应记录证据缺口。此参数只筛选 tasks，不改变整轮状态、计数或 non_pass_seeds。使用非空 exec_uuid 查询执行。需要失败任务完整诊断字段时使用 `verify status --non-pass --full`。按实际 result 区分 fail、skip、invalid；no_autofuse_coverage 不改判为 fail，非 pass 列表为空也不代表尚未结束的轮次已通过。
 
 `case execution` 的 shape_count 是总数，returned_shape_count 是本次返回数，shapes_truncated 表示 Shape 列表截断；summary_truncated 和各 Shape 的 error_truncated 表示错误摘要截断。需要日志、ASCIR 或详细诊断时调用 `case execution --section logs|ascir|diagnostics`；MCP 使用 section 参数。offset/limit 按字符分页，默认 8192、最多 65536 字符，沿 next_offset 继续，null 表示结束。JSON section 拼接全部 content 后解析。log_truncated=true 表示平台日志截断，log_missing=true 表示日志缺失；--full 不能恢复平台已丢弃的内容。
 

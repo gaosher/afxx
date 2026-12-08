@@ -13,7 +13,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
 - `case`、`platform`、`retest list`，以及除 `verify submit` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
-- `deploy list/status、replay list/status`、`deploy wait`、`status`、`evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
+- `deploy list/status、replay list/status`、`deploy wait`、`env status`、`evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
 - 环境操作、新部署、新复跑、client 管理和 `verify submit`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
 
 已有分组不能通过修改当前配置迁移到另一 NPU 或工作目录后继续提交新轮次；应使用新分组。冻结配置及本地索引用于查询定位，不应删除。提交尚未写出配置时，只能按分组记录的原目标检查状态；找不到本地任务记录时不会猜测当前远端目录。
@@ -188,7 +188,7 @@ seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay
 
 存在本地 token 时，环境 init 成功后通过 SSH 标准输入同步到远端，文件权限为 0600，token 内容不进入命令参数、配置快照、job 文件或日志。相同 token 复用；任一目标已有不同 token 时停止，不覆盖原凭据。配置文件只保存路径。
 
-普通 env init 在返回前完成同步。`--detach`、MCP 或中途停止查看日志的任务，需要后续 `status` / `status --wait` 确认成功并同步；仅提交任务不表示 token 已就绪。缺少本地 token 时返回 auth.state=not_configured，可随后执行 `afxx platform login --sync`；登录命令非交互运行时需预先提供 token 文件。dry-run 不读取、不输入、不同步 token；update 不触发凭据同步。
+普通 env init 在返回前完成同步。`--detach`、MCP 或中途停止查看日志的任务，需要后续 `env status` / `env status --wait` 确认成功并同步；仅提交任务不表示 token 已就绪。缺少本地 token 时返回 auth.state=not_configured，可随后执行 `afxx platform login --sync`；登录命令非交互运行时需预先提供 token 文件。dry-run 不读取、不输入、不同步 token；update 不触发凭据同步。
 
 成功结果的 auth.state 为 ready。凭据同步失败时返回 PLATFORM_CREDENTIAL_SYNC_FAILED 或 PLATFORM_CREDENTIAL_CONFLICT，并保留 job_id、environment_state=success；修正文件/权限后查询同一 init job 重试，不重新初始化 venv。续查使用本地 job 的冻结配置定位凭据文件，重复同步不会重写相同内容。不要把另一环境的配置用于恢复本任务。
 
@@ -202,7 +202,7 @@ AFXX 不创建独立执行调度器，也不调用 `afx sync once` 补传。独�
 
 AFX 仅接受 `python_env.afx.version`（默认 `latest`），不再接受 wheel 路径、URL 或用户配置的 sha256。下载包的实际哈希仍自动记录在环境清单与 environment_lock 中，用于缓存校验和冻结恢复；冻结配置将 latest 展开为实际版本。
 
-`env update --save-config` 仅在更新成功后回写选中组件的实际版本/日期（`latest` 展开为具体值），保留注释和其他字段。更新 torch_npu 时也记录匹配的 torch 版本。dry-run 不写文件；`--detach` 或 MCP 提交后，由后续 `status` / 等待终态完成本地回写。回写目标是提交时使用的配置文件；等待期间文件被编辑则报冲突，不覆盖编辑，远端成功的更新不因此回滚。重复查询复用回写结果。
+`env update --save-config` 仅在更新成功后回写选中组件的实际版本/日期（`latest` 展开为具体值），保留注释和其他字段。更新 torch_npu 时也记录匹配的 torch 版本。dry-run 不写文件；`--detach` 或 MCP 提交后，由后续 `env status` / 等待终态完成本地回写。回写目标是提交时使用的配置文件；等待期间文件被编辑则报冲突，不覆盖编辑，远端成功的更新不因此回滚。重复查询复用回写结果。
 
 单个 `cann.date` 无法表达不同批次的 Toolkit 和 OPS。若选用 `--save-config` 会产生这种组合，则安装前拒绝；使用 `--cann DATE --ops --save-config` 同批更新，或省略回写参数。
 

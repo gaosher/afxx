@@ -56,7 +56,7 @@ def test_history_without_current_config(tmp_path, monkeypatch, cfg):
     monkeypatch.setattr(config.Path, 'home', lambda: tmp_path)
     cfg['local']['state_dir'] = str(tmp_path / '.local/state/afxx')
     common.write(common.local_job(cfg, 'ENV-INIT-test') / 'config.yaml', cfg)
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--job-id', 'ENV-INIT-test'])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', 'status', '--job-id', 'ENV-INIT-test'])
     monkeypatch.setattr(jobs, 'local_preflight', lambda *a: None)
     seen=[]
     monkeypatch.setattr(jobs, 'query_status', lambda c,*a,**kw: seen.append(c) or {'state':'running'})
@@ -66,7 +66,7 @@ def test_history_without_current_config(tmp_path, monkeypatch, cfg):
 
 def test_missing_history_does_not_fall_back_to_current_target(tmp_path, monkeypatch):
     path = platform_file(tmp_path)
-    monkeypatch.setattr(sys, 'argv', ['afxx', 'status', '--job-id', 'missing', '--config', str(path)])
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'env', 'status', '--job-id', 'ENV-INIT-missing', '--config', str(path)])
     monkeypatch.setattr(jobs, 'local_preflight', lambda *a: None)
     monkeypatch.setattr(jobs, 'remote', lambda *a: pytest.fail('no current target fallback'))
     with pytest.raises(common.WorkflowError) as caught:

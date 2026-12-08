@@ -228,22 +228,22 @@ def test_worker_phase_error_code(cfg, tmp_path, monkeypatch):
 
 
 def test_status_failure_is_successful_query(cfg, tmp_path, monkeypatch, capsys):
-    workflow_common.write(workflow_common.local_job(cfg, "a" * 32) / "config.yaml", cfg)
+    workflow_common.write(workflow_common.local_job(cfg, "ENV-INIT-test") / "config.yaml", cfg)
     p = tmp_path / "config.yaml"
     workflow_common.write(p, cfg)
     monkeypatch.setattr(
-        sys, "argv", ["afxx/cli.py", "status", "--config", str(p), "--job-id", "a" * 32]
+        sys, "argv", ["afxx/cli.py", "env", "status", "--config", str(p), "--job-id", "ENV-INIT-test"]
     )
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     monkeypatch.setattr(
         workflow_jobs,
         "query_status",
-        lambda *a, **kw: {"state": "failed", "error_code": "REPLAY_FAILED"},
+        lambda *a, **kw: {"state": "failed", "error_code": "ENV_INIT_FAILED"},
     )
     assert afxx.cli.cli() == 0
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["ok"] and envelope["data"]["state"] == "failed"
-    assert envelope["data"]["error_code"] == "REPLAY_FAILED"
+    assert envelope["data"]["error_code"] == "ENV_INIT_FAILED"
 
 
 @pytest.mark.parametrize("output", ["noise", "[]", '{"state":"unexpected"}'])

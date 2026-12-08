@@ -98,7 +98,7 @@
 | `deploy wait` | `afxx_deploy_wait` | 本机每 60 秒等待固定部署轮次，无新增平台 API |
 | `deploy` / `replay` | `afxx_deploy` / `afxx_replay` + `afxx_run` | 同步、构建、安装及批量 replay；replay 按 workflow_id 分组，每次新建 run，不依赖 deploy，不等价于平台 retest submit |
 | `replay list/status` | `afxx_run` | 本地流程索引与远端执行记录查询；不调用平台 API |
-| `status` | `afxx_job_status` + `afxx_run` | 查询 AFXX 远端 job、attempt/fields 或等待变化，不查询平台 model job |
+| `env status` | `afxx_run` | 查询环境初始化/更新任务或等待变化；部署、测试、复跑使用各自 status，不查询平台 model job |
 | `env init/update/check`、`doctor` | 仅通过 `afxx_run` | 环境初始化、更新和检查 |
 | `evidence list` | `afxx_evidence_list` + `afxx_run` | 按 workflow_id/run 选择复跑，按文件游标列出远端产物与失败关联 |
 | `evidence read` | `afxx_evidence_read` + `afxx_run` | 按 workflow_id/run 选择复跑，按字节偏移/长度读取远端证据；可传 sha256 拒绝变化内容 |

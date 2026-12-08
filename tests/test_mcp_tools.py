@@ -27,9 +27,9 @@ def test_config_conflict_before_execution(monkeypatch, args, explicit):
 
 def test_config_precedence_and_same_path_dedup(tmp_path):
     p=str(tmp_path/'cfg')
-    args,path=m.prepare('status',['--config='+p,'--config',p],p,'/default')
+    args,path=m.prepare('env status',['--config='+p,'--config',p],p,'/default')
     assert args==['--config',p] and path==p
-    assert m.prepare('status',[],None,'/default')[1]=='/default'
+    assert m.prepare('env status',[],None,'/default')[1]=='/default'
 
 
 def test_typed_preview_uses_cli_tokens(monkeypatch):
@@ -365,36 +365,14 @@ def test_case_spec_rejects_pagination(monkeypatch,args):
     assert call(m.create_server(),'afxx_case',args).structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
-@pytest.mark.parametrize('args', [
-    {'fields':['state']}, {'attempt':'a','wait':True}, {'timeout':30},
-    {'since':'cursor'}, {'attempt':''}, {'attempt':'a','fields':[]},
-    {'attempt':'a','fields':['x,y']},
-])
-def test_job_status_rejects_ignored_options(monkeypatch,args):
-    async def forbidden(*a): pytest.fail('must not invoke')
-    monkeypatch.setattr(m,'invoke',forbidden)
-    assert call(m.create_server(),'afxx_job_status',dict(args,job_id='a'*32)).isError
-
-
-@pytest.mark.parametrize('args,tokens', [
-    ({'attempt':'attempt-1','fields':['state','result.correctness']}, ['--attempt','attempt-1','--fields','state,result.correctness']),
-    ({'wait':True,'since':'cursor'}, ['--wait','--timeout','30','--since','cursor']),
-])
-def test_job_status_extended_queries(monkeypatch,args,tokens):
-    async def invoke(argv):
-        assert argv==['status','--config','/config','--job-id','a'*32]+tokens
-        return 0,json.dumps({'ok':True,'data':{},'error':None})
-    monkeypatch.setattr(m,'invoke',invoke)
-    assert not call(m.create_server('/config'),'afxx_job_status',dict(args,job_id='a'*32)).isError
-
-
 def test_consolidated_tool_inventory():
     names={t.name for t in asyncio.run(m.create_server().list_tools())}
     assert 'afxx_case' in names
     assert not names.intersection({'afxx_case_spec','afxx_case_history','afxx_retest_list','afxx_issue_tasks'})
     assert 'afxx_deploy_wait' in names
     assert 'afxx_test' in names
-    assert len(names)==15
+    assert 'afxx_job_status' not in names
+    assert len(names)==14
 
 
 def test_verify_check_mcp_is_direct_readonly(monkeypatch):
@@ -415,21 +393,6 @@ def test_verify_check_mcp_constraints(monkeypatch,options):
     assert r.isError
 
 
-def test_readable_job_id_forwarded(monkeypatch):
-    async def invoke(args):
-        assert args==['status','--config','/config','--job-id','deploy-F152-001']
-        return 0,json.dumps({'ok':True,'data':{},'error':None})
-    monkeypatch.setattr(m,'invoke',invoke)
-    assert not call(m.create_server('/config'),'afxx_job_status',{'job_id':'deploy-F152-001'}).isError
-
-
-@pytest.mark.parametrize('identity',['.','..','requests','../bad'])
-def test_mcp_job_id_reserved_names(identity):
-    from mcp.server.fastmcp.exceptions import ToolError
-    with pytest.raises(ToolError):
-        call(m.create_server(),'afxx_job_status',{'job_id':identity})
-
-
 @pytest.mark.parametrize('command,options', [('replay list', []), ('replay status', ['--run', '2'])])
 def test_replay_history_mcp_forwards_group(monkeypatch, command, options):
     async def invoke(args):
@@ -440,7 +403,7 @@ def test_replay_history_mcp_forwards_group(monkeypatch, command, options):
     assert not call(m.create_server('/config'), 'afxx_run', dict(command=command, arguments=options, workflow_id='repair')).isError
 
 
-@pytest.mark.parametrize('command', ['replay', 'replay status', 'status'])
+@pytest.mark.parametrize('command', ['replay', 'replay status'])
 def test_replay_and_status_reject_conflicting_group(monkeypatch, command):
     async def forbidden(*a):
         pytest.fail('conflicting request must not execute')
@@ -512,20 +475,6 @@ def test_mcp_replay_has_no_upload_switch():
     tools = asyncio.run(m.create_server().list_tools())
     replay = next(t for t in tools if t.name == 'afxx_replay')
     assert 'upload' not in replay.inputSchema['properties']
-
-
-def test_group_status_parameters(monkeypatch):
-    calls=[]
-    async def invoke(args):
-        calls.append(args)
-        return 0, '{"ok":true,"data":{}}'
-    monkeypatch.setattr(m,'invoke',invoke)
-    server=m.create_server('/config')
-    result=call(server,'afxx_job_status',{'workflow_id':'repair','task_type':'deploy','run':2})
-    assert not result.isError
-    assert '--type' in calls[0] and 'deploy' in calls[0]
-    assert calls[0][calls[0].index('--run')+1]=='2'
-    assert call(server,'afxx_job_status',{'workflow_id':'repair','run':2}).isError
 
 
 @pytest.mark.parametrize('tool,arguments,expected', [

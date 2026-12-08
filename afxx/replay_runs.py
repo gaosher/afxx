@@ -1,6 +1,7 @@
 """Local replay groups; execution records remain isolated and immutable per run."""
 
 from collections import Counter
+import re
 
 from afxx import common, jobs, run_groups
 
@@ -103,7 +104,14 @@ def list_runs(c, workflow_id):
     return {"workflow_id": workflow_id, "runs": [_view(c, entry, overview=True) for entry in _load(c, workflow_id)["runs"]]}
 
 
-def status(c, workflow_id, run=None, *, full=False):
+def status(c, workflow_id, run=None, *, full=False, attempt_id=None, fields=None):
+    common.require_code(attempt_id is None or bool(attempt_id.strip()), "INVALID_ARGUMENT", "attempt must not be empty")
+    common.require_code(fields is None or (attempt_id is not None and bool(fields) and all(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", key) for key in fields)),
+        "INVALID_ARGUMENT", "fields requires attempt and nonempty dotted field names")
+    common.require_code(not (full and attempt_id is not None), "INVALID_ARGUMENT", "full and attempt are mutually exclusive")
+    if attempt_id is not None:
+        return run_groups.status(c, workflow_id, "replay", run, attempt_id=attempt_id, fields=fields)
     c = run_groups.history_config(c, workflow_id, "replay")
     return {"workflow_id": workflow_id, **_view(c, _select(c, workflow_id, run), full=full)}
 

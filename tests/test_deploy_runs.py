@@ -199,14 +199,10 @@ def test_group_status_resolves_once_without_evidence(cfg, monkeypatch, kind, wai
     assert 'job_id' not in result
 
 
-def test_cli_group_status(cfg, monkeypatch):
-    monkeypatch.setattr(cli.workflow_config,'config',lambda *a:cfg)
-    monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
-    monkeypatch.setattr(run_groups,'status',lambda c,r,k,n,**kw: {'workflow_id':r,'task_type':k,'run':n})
+def test_removed_global_group_status(cfg, monkeypatch):
+    monkeypatch.setattr(jobs,'local_preflight',lambda *a:pytest.fail('must not connect'))
     monkeypatch.setattr(sys,'argv',['afxx','status','--workflow-id','repair','--type','deploy','--run','2'])
-    assert cli.main()=={'workflow_id':'repair','task_type':'deploy','run':2}
-    monkeypatch.setattr(sys,'argv',['afxx','status','--workflow-id','repair','--run','2'])
-    with pytest.raises(common.WorkflowError,match='--workflow-id requires --type'):
+    with pytest.raises(common.WorkflowError):
         cli.main()
 
 

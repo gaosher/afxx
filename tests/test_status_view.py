@@ -93,15 +93,16 @@ def test_submission_has_one_job_id_and_flat_status(report):
 
 @pytest.mark.parametrize('args', [[], ['--attempt','af-1']])
 def test_cli_detail_routing(monkeypatch, capsys, args):
-    monkeypatch.setattr(config, 'frozen_config', lambda c, *a: c)
-    monkeypatch.setattr(sys,'argv',['afxx','status','--job-id','a'*32,*args])
+    from afxx import replay_runs
+    monkeypatch.setattr(sys,'argv',['afxx','replay','status','--workflow-id','repair',*args])
     monkeypatch.setattr(config,'config',lambda *args: {})
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
-    monkeypatch.setattr(jobs,'cleanup_after_status',lambda *a:None)
-    monkeypatch.setattr(jobs,'query_status',lambda c,j,**kw:dict(state='success',job_id=j,**kw))
+    def status(c, workflow, run, **kwargs):
+        assert workflow == 'repair' and run is None
+        return dict(state='success', **kwargs)
+    monkeypatch.setattr(replay_runs,'status',status)
     assert cli.cli()==0
     data=json.loads(capsys.readouterr().out)['data']
-    assert data.get('full', False)==('--full' in args)
     assert data['attempt_id']==('af-1' if '--attempt' in args else None)
 
 
@@ -142,7 +143,7 @@ def test_wait_only_returns_changes_or_end(monkeypatch, scenario):
 
 @pytest.mark.parametrize('args', [['--fields','metadata'], ['--since','abc'], ['--timeout','3'], ['--full','--wait']])
 def test_invalid_status_modes(monkeypatch,capsys,args):
-    monkeypatch.setattr(sys,'argv',['afxx','status','--job-id','a'*32,*args])
+    monkeypatch.setattr(sys,'argv',['afxx','env','status','--job-id','ENV-INIT-test',*args])
     monkeypatch.setattr(config,'config',lambda *args: {})
     monkeypatch.setattr(jobs,'local_preflight',lambda *a:None)
     assert cli.cli()==2

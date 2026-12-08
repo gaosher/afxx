@@ -10,6 +10,9 @@ def context_from_arguments(arguments):
     out = {}
     for index, item in enumerate(arguments):
         option, separator, value = item.partition("=")
+        if item in ("--full", "--non-pass"):
+            out[item[2:].replace("-", "_")] = True
+            continue
         if option not in fields:
             continue
         if not separator:
@@ -108,25 +111,37 @@ def next_query(kind, data, summary, context=None):
     identity = dict(context or {})
     identity.update({k: v for k, v in data.items() if v is not None})
     config = {"config": identity["config"]} if identity.get("config") else {}
+    if summary["terminal"] and (summary["outcome"] == "passed" or summary["reason"] in
+                                 ("not_executed", "results_collected_without_pass_verdict")):
+        return None
+    if kind == "client":
+        return dict(command="client status", arguments=config)
     if summary["reason"] == "client_restore_failed":
         return dict(command="client status", arguments=config)
     if kind in ("deploy", "replay", "test") and identity.get("workflow_id"):
         args = dict(config, workflow_id=identity["workflow_id"])
         if identity.get("run") is not None:
             args["run"] = identity["run"]
+            if summary["terminal"] and summary["outcome"] in ("failed", "blocked"):
+                if identity.get("full"):
+                    return None
+                args["full"] = True
             return dict(command=kind + " status", arguments=args)
         return dict(command=kind + " list", arguments=args)
     if kind == "verify" and identity.get("issue_id"):
         args = dict(config, issue_id=identity["issue_id"])
         if identity.get("round_no") is not None:
             args["round_no"] = identity["round_no"]
-            if summary["outcome"] == "failed":
-                args["failed_only"] = True
+            if summary["outcome"] in ("failed", "blocked"):
+                if identity.get("non_pass") and summary["terminal"]:
+                    return None
+                args["non_pass"] = True
             return dict(command="verify status", arguments=args)
         return dict(command="issue detail", arguments=args)
     job = identity.get("job_id") or identity.get("job")
-    if job:
-        return dict(command="status", arguments=dict(config, job_id=job))
+    if job and kind in ("init", "update", "environment", "env"):
+        return dict(command="env status",
+                    arguments=dict(config, job_id=job))
     return None
 
 
@@ -149,15 +164,65 @@ def enrich(payload, context=None):
             summary = dict(phase="operation", outcome="pending" if state == "pending" else "unknown",
                            terminal=False, reason="business_result_unavailable")
             query = None
-        if query is None and data.get("operation_id"):
+        if state == "pending" and data.get("operation_id"):
             query = dict(tool="afxx_operation_status", arguments={"operation_id": data["operation_id"]})
+        elif state != "completed" or (query is None and summary["outcome"] == "unknown" and not summary["terminal"]):
+            kind = (data.get("command") or "").split(" ")[0]
+            query = next_query(kind, data, summary, context)
         return dict(payload, summary=summary, next_query=query)
     supported = {"test", "test status", "deploy", "deploy status", "deploy wait", "replay", "replay status",
-                 "verify submit", "verify status", "verify wait", "status", "env", "init", "update", "env init", "env update"}
+                 "verify submit", "verify status", "verify wait", "env status", "env", "init", "update", "env init", "env update"}
+    if command.startswith("client "):
+        # Client lifecycle is distinct from task execution: idle can be a completed start.
+        action = command.removeprefix("client ")
+        state = data.get("state")
+        confirmed = (action in ("start", "restart") and data.get("daemon_running") is True
+                     and state in ("idle", "running")) or (action == "shutdown" and data.get("daemon_running") is False)
+        confirmed = confirmed or (action == "stop" and state in ("idle", "stopped"))
+        error = payload.get("error")
+        confirmed = confirmed and payload.get("ok") is True
+        if action == "status":
+            # Observed process state is diagnostic information, not a task verdict.
+            summary = dict(phase="client", outcome="unknown", terminal=not bool(error),
+                           reason=error.get("code") if error else "client_state_observed")
+            return dict(payload, summary=summary, next_query=None)
+        summary = dict(phase="client", outcome="failed" if error else "passed" if confirmed else "unknown",
+                       terminal=bool(error or confirmed), reason=error.get("code") if error else None)
+        return dict(payload, summary=summary, next_query=next_query("client", data, summary, context))
     if command not in supported:
         return payload
     kind = command.split()[0]
-    if kind in ("status", "env", "init", "update"):
+    if kind in ("env", "init", "update"):
         kind = data.get("task_type", "environment")
     summary = summarize(kind, data, payload.get("error"))
     return dict(payload, summary=summary, next_query=next_query(kind, data, summary, context))
+
+
+def mcp_next_query(payload):
+    """Translate the top-level read-only handoff into callable MCP arguments."""
+    query = payload.get("next_query")
+    if not query or "command" not in query:
+        return payload
+    command = query["command"]
+    args = dict(query.get("arguments") or {})
+    group, _, action = command.partition(" ")
+    if group in ("deploy", "replay") and action in ("list", "status"):
+        target = dict(tool="afxx_" + group, arguments=dict(args, action=action))
+    elif command == "verify status":
+        target = dict(tool="afxx_verify", arguments=dict(args, action="status"))
+    elif command == "client status":
+        target = dict(tool="afxx_client", arguments=dict(args, action="status"))
+    else:
+        config = args.pop("config", None)
+        tokens = []
+        for key, value in args.items():
+            if value is None or value is False:
+                continue
+            tokens.append("--" + key.replace("_", "-"))
+            if value is not True:
+                tokens.append(str(value))
+        arguments = dict(command=command, arguments=tokens)
+        if config:
+            arguments["config"] = config
+        target = dict(tool="afxx_run", arguments=arguments)
+    return dict(payload, next_query=target)

@@ -78,7 +78,7 @@ def response(command, data=None, error=None, *, context=None):
     return enrich({
         "schema_version": 1,
         "ok": error is None,
-        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-")) else command,
+        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-", "env-")) else command,
         "data": data,
         "error": None if error is None else {"code": error.code, "message": str(error)},
     }, context)
@@ -136,7 +136,7 @@ def parse_arguments():
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
         "test": "同步源码并运行仓库 MLIR 测试；不安装、不上传测试结果",
         "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 workflow_id 归组",
-        "status": "远端工作流：查询 workflow 任务状态",
+        "env-status": "查询环境初始化或更新任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
         "issue-preview": "问题验证：查看复现用例和失败摘要",
         "verify-status": "问题验证：查询平台验证和回归结果",
@@ -150,12 +150,12 @@ def parse_arguments():
         "evidence-read": "定位证据：按字节分页读取日志、IR 和代码",
         "doctor": "本地检查：检查配置、连接工具及登录状态",
     }
-    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-read", "status", "doctor"):
+    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-read", "env-status", "doctor"):
         parent = commands
         leaf = name
-        if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-")):
+        if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "env-")):
             group = "env" if name in env_jobs else name.split("-", 1)[0]
-            leaf = name if group == "env" else name.split("-", 1)[1]
+            leaf = name if name in env_jobs else name.split("-", 1)[1]
             if group not in groups:
                 summary = {
                     "platform": "查询平台身份与运行概况",
@@ -258,7 +258,7 @@ def parse_arguments():
         if name in ("verify-status", "case-execution", "case-history", "issue-detail", "retest-list"):
             cmd.add_argument("--full", action="store_true", help="返回完整平台响应；可能包含大量任务、IR 和日志")
         if name == "verify-status":
-            cmd.add_argument("--failed-only", action="store_true", help="仅返回验证及关联回归中 result=fail 的任务；保留整轮状态和统计")
+            cmd.add_argument("--non-pass", action="store_true", help="仅返回验证及关联回归的非 pass 结果（含 skip/invalid）；不包含尚无结果的排队或运行任务，保留整轮统计")
             cmd.add_argument("--include-tasks", action="store_true", help="汇总验证及关联回归的全部任务；默认返回精简任务，追加 --full 展开完整字段")
         if name == "issue-submit-summary":
             cmd.add_argument("--summary-file", required=True, help="reviewed local YAML knowledge fields")
@@ -309,18 +309,11 @@ def parse_arguments():
             cmd.add_argument("--path", required=True, help="absolute remote artifact path")
             cmd.add_argument("--limit", type=int, default=8192, help="bytes, maximum 65536")
             cmd.add_argument("--sha256", help="hash from previous read; reject changed file")
-        if name == "status":
-            selector = cmd.add_mutually_exclusive_group(required=True)
-            selector.add_argument("--workflow-id", help="修复分组；需同时指定 --type")
-            selector.add_argument("--job-id", dest="job", help="底层执行 job ID")
-            cmd.add_argument("--type", choices=("deploy",), help="按修复分组查询部署；复跑使用 replay status")
-            cmd.add_argument("--run", type=int, help="分组轮次；省略为最新轮次")
-            detail = cmd.add_mutually_exclusive_group()
-            detail.add_argument("--attempt", help="read one AFX attempt (compact fields by default)")
-            detail.add_argument("--wait", action="store_true", help="return only changes or terminal state")
-            cmd.add_argument("--fields", help="comma-separated attempt fields; supports dotted paths")
-            cmd.add_argument("--since", help="cursor from previous status; requires --wait")
-            cmd.add_argument("--timeout", type=float, help="wait timeout in seconds, default 30, maximum 50")
+        if name == "env-status":
+            cmd.add_argument("--job-id", dest="job", required=True, help="已有远端任务 ID")
+            cmd.add_argument("--wait", action="store_true", help="等待状态变化或终态")
+            cmd.add_argument("--since", help="上次状态游标；需要 --wait")
+            cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
             cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
             cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 evidence list/read 读取")
@@ -337,6 +330,8 @@ def parse_arguments():
                 if action == "status":
                     query.add_argument("--run", type=int)
                     query.add_argument("--full", action="store_true")
+                    query.add_argument("--attempt", help="本轮 AFX attempt ID")
+                    query.add_argument("--fields", help="逗号分隔的 attempt 字段，支持点路径")
     config_parser = commands.add_parser(
         "config", help="本地配置：生成和管理配置", description="本地配置：生成和管理配置",
         usage="%(prog)s <操作> [参数]", allow_abbrev=False,
@@ -391,9 +386,6 @@ def parse_arguments():
     args = parser.parse_args()
     if args.command == "replay":
         workflow_common.require_code(args.seed or args.seeds_file, "INVALID_ARGUMENT", "replay requires --seed or --seeds-file")
-    if args.command == "status":
-        workflow_common.require_code((args.workflow_id is not None) == (args.type is not None),
-                                     "INVALID_ARGUMENT", "--workflow-id requires --type; --job-id cannot use --type")
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("test-"):
@@ -441,6 +433,9 @@ def main():
         return result
     if args.issue_id is not None:
         platform.validate_issue_id(args.issue_id)
+    if args.command == "env-status":
+        workflow_common.require_code(bool(args.job and args.job.startswith(("ENV-INIT-", "ENV-UPDATE-"))),
+                                     "INVALID_ARGUMENT", "env status requires an ENV-INIT/ENV-UPDATE job ID; use deploy/test/replay status for workflow runs")
     if args.job is not None:
         workflow_common.validate_job_id(args.job)
     workflow_common.require_code(
@@ -454,7 +449,7 @@ def main():
         if (args.command.startswith(("case-", "platform-")) or args.command == "retest-list"
                 or args.command.startswith(("issue-", "verify-")) and args.command != "verify-submit"):
             scope = "platform"
-        elif args.command.startswith(("deploy-", "test-", "replay-", "evidence-")) or args.command == "status":
+        elif args.command.startswith(("deploy-", "test-", "replay-", "evidence-")) or args.command == "env-status":
             scope = "history"
         if args.command == "platform-login" and args.sync:
             scope = "full"
@@ -496,7 +491,8 @@ def main():
         workflow_jobs.local_preflight("status")
         if args.command == "replay-list":
             return replay_runs.list_runs(c, args.workflow_id)
-        return replay_runs.status(c, args.workflow_id, args.run, full=args.full)
+        return replay_runs.status(c, args.workflow_id, args.run, full=args.full,
+                                  attempt_id=args.attempt, fields=args.fields.split(",") if args.fields is not None else None)
     if args.command.startswith("client-"):
         workflow_common.require_code(math.isfinite(args.timeout) and 0 < args.timeout <= 3600,
                                      "INVALID_ARGUMENT", "client timeout must be in (0, 3600]")
@@ -552,7 +548,7 @@ def main():
         if args.command == "issue-preview":
             return platform.preview(c, args.issue_id, full=args.full)
         if args.command == "verify-status":
-            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, failed_only=args.failed_only)
+            return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, non_pass=args.non_pass)
         workflow_jobs.local_preflight("status")
         if not args.job:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
@@ -572,7 +568,7 @@ def main():
         )
         return result["verification"]
     workflow_jobs.local_preflight(
-        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else args.command, args.dry_run
+        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else "status" if args.command == "env-status" else args.command, args.dry_run
     )
     if args.command == "doctor":
         return {
@@ -589,27 +585,15 @@ def main():
             path=getattr(args, "path", None), offset=args.offset,
             limit=getattr(args, "limit", 8192), sha256=getattr(args, "sha256", None))
         return query_views.evidence_list(value, full=args.full) if args.command == "evidence-list" else value
-    if args.command == "status":
-        workflow_common.require_code(not args.fields or args.attempt is not None,
-                                     "INVALID_ARGUMENT", "--fields requires --attempt")
+    if args.command == "env-status":
         workflow_common.require_code(args.wait or (args.since is None and args.timeout is None),
                                      "INVALID_ARGUMENT", "--since/--timeout require --wait")
-        fields = args.fields.split(",") if args.fields is not None else None
-        workflow_common.require_code(fields is None or all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", name) for name in fields),
-                                     "INVALID_ARGUMENT", "invalid attempt fields")
-        workflow_common.require_code(args.run is None or args.type is not None,
-                                     "INVALID_ARGUMENT", "--run requires --type")
-        if args.type is not None:
-            return run_groups.status(c, args.workflow_id, args.type, args.run, wait=args.wait,
-                                     since=args.since, timeout=args.timeout if args.timeout is not None else 30,
-                                     attempt_id=args.attempt, fields=fields)
         c = workflow_config.frozen_config(c, args.job)
         if args.wait:
             return workflow_jobs.wait_status(c, args.job, since=args.since,
                                              timeout=args.timeout if args.timeout is not None else 30)
-        data = workflow_jobs.query_status(c, args.job, attempt_id=args.attempt, fields=fields)
-        if args.attempt is None:
-            data["cursor"] = workflow_jobs.status_cursor(data)
+        data = workflow_jobs.query_status(c, args.job)
+        data["cursor"] = workflow_jobs.status_cursor(data)
         workflow_common.require_code(
             data["state"] != "not_found", "JOB_NOT_FOUND", "未找到任务：" + args.job
         )
@@ -619,10 +603,8 @@ def main():
             cleanup = {"state": "failed", "error": str(error)}
         if cleanup is not None:
             data["local_snapshot_cleanup"] = cleanup
-        if args.attempt is None:
-            data = credentials.complete_init(c, args.job, data)
-            data = workflow_jobs.complete_config_save(c, args.job, data)
-        return workflow_jobs.localize_replay(c, args.job, data) if args.attempt is None else data
+        data = credentials.complete_init(c, args.job, data)
+        return workflow_jobs.complete_config_save(c, args.job, data)
     values = []
     if args.command == "replay":
         if args.dump:
@@ -720,7 +702,7 @@ def main():
             workflow_common.WorkflowError,
         ) as error:
             data["follow_command"] = follow_command
-            query_hint = args.command + " status" if args.command in ("deploy", "test") else "status"
+            query_hint = args.command + " status" if args.command in ("deploy", "test") else "env status"
             raise workflow_common.WorkflowError(
                 "REMOTE_UNAVAILABLE", "日志连接中断，请用 " + query_hint + " 查询任务。继续跟随日志：\n" + follow_command + "\n此命令不会自动退出，按 Ctrl+C 停止查看。", data
             ) from error
@@ -753,6 +735,8 @@ def cli():
     command = sys.argv[1] if len(sys.argv) > 1 else None
     if command in ("issue", "verify", "config", "evidence", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
+    if command == "env" and sys.argv[2:3] == ["status"]:
+        command = "env-status"
     if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
         command += "-" + sys.argv[3]
     if command == "_python_check":
