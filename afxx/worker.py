@@ -151,6 +151,8 @@ def phase_error(phase):
         "python_bootstrap": "PYTHON_BOOTSTRAP_FAILED",
         "sync": "SOURCE_SYNC_FAILED",
         "build": "BUILD_FAILED",
+        "package_download": "PACKAGE_DOWNLOAD_FAILED",
+        "package_check": "PACKAGE_CHECK_FAILED",
         "install": "INSTALL_FAILED",
         "verify_install": "INSTALL_VERIFY_FAILED",
         "replay": "REPLAY_FAILED",

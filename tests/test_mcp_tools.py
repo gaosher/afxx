@@ -784,3 +784,13 @@ def test_mcp_call_success_does_not_claim_task_success(state):
     assert not result.isError
     assert f"state={state}" in result.content[0].text
     assert "调用成功不代表任务完成或用例通过" in result.content[0].text
+
+
+def test_deploy_ci_arguments_and_read_rejection(monkeypatch):
+    seen = []
+    monkeypatch.setattr(op, 'submit', lambda *a, **kw: seen.append((a, kw)) or {'ok': True, 'data': {'state': 'pending'}, 'error': None})
+    result = call(m.create_server(), 'afxx_deploy', dict(workflow_id='pr3175', ci_package=True, confirm_package='confirmed'))
+    assert not result.isError
+    assert '--ci-package' in seen[0][0][1]
+    assert '--confirm-package' in seen[0][0][1]
+    assert call(m.create_server(), 'afxx_deploy', dict(workflow_id='pr3175', action='status', ci_package=True)).isError

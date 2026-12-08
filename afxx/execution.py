@@ -32,6 +32,8 @@ def reuse_installed(c, job, manifest, env):
         if not path:
             return False
         previous = workflow_runtime.current_deployment(c, path, allow_restore_failed=True)
+        if previous.get('ci_package'):
+            return False
         if (previous.get('build_identity') != build_identity(c)
                 or previous['source']['snapshot_sha256'] != manifest['sha256']):
             return False
@@ -71,6 +73,8 @@ def reuse_installed(c, job, manifest, env):
 
 def deploy(c, job):
     request = workflow_common.read(job / "request.json") if (job / "request.json").is_file() else {}
+    if request.get("ci_package"):
+        return deploy_ci(c, job, request["ci_package"])
     workflow_common.phase(job, "deploy_lock_wait")
     with (
         workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
@@ -119,89 +123,114 @@ def deploy(c, job):
             len(packages) == 1, "expected exactly one fresh AF run package"
         )
         package = packages[0]
-        workflow_common.run(["bash", package, "--check"], env=env, cwd=job)
-        package_hash = workflow_common.sha(package)
-        from afxx.deploy_client import coordinate
-        coordination = None
-        try:
-            with coordinate(c, job) as coordination:
-                workflow_runtime.check_idle(
-                    c["runtime"]["install_root"],
-                    library_names=workflow_runtime.packaged_libraries(source / "build"),
+        install_package(c, job, package, env, source / "build",
+                        workflow_runtime.packaged_libraries(source / "build"), {
+                            "source": {"path": str((job / "source.json").resolve()),
+                                       "sha256": workflow_common.sha(job / "source.json"),
+                                       "snapshot_sha256": manifest["sha256"], "base_commit": manifest["base_commit"]},
+                            "build_identity": build_identity(c),
+                            "source_sync": workflow_common.read(job / "result.json").get("source_sync"),
+                            "build_resources": resources,
+                        })
+
+
+def install_package(c, job, package, env, verification_root, library_names, provenance):
+    """Install and verify either a locally built or a confirmed CI package."""
+    workflow_common.run(["bash", package, "--check"], env=env, cwd=job)
+    package_hash = workflow_common.sha(package)
+    from afxx.deploy_client import coordinate
+    coordination = None
+    try:
+        with coordinate(c, job) as coordination:
+            workflow_runtime.check_idle(
+                c["runtime"]["install_root"],
+                library_names=library_names,
+            )
+            workflow_common.phase(job, "install")
+            if coordination is not None:
+                coordination.install_started = True
+            current = workflow_runtime.registry(c).with_suffix(".json")
+            workflow_common.write(current, {"state": "installing", "job": workflow_common.execution_id(job)})
+            try:
+                workflow_common.run(
+                    [
+                        "bash",
+                        package,
+                        "--upgrade",
+                        "--install-path=" + c["runtime"]["install_root"],
+                        "--pylocal",
+                        "--quiet",
+                    ],
+                    env=env,
+                    cwd=job,
                 )
-                workflow_common.phase(job, "install")
+                installed_env = workflow_runtime.environment(c)
+                workflow_runtime.venv_preflight(c, installed_env, job, "deploy-installed")
+                workflow_common.phase(job, "verify_install")
+                evidence = workflow_runtime.probe(c, installed_env, job)
+                for key in ("pyautofuse", "adapter", "codegen"):
+                    candidates = [
+                        p
+                        for p in verification_root.rglob(Path(evidence[key]["path"]).name)
+                        if p.is_file()
+                    ]
+                    workflow_common.require(
+                        any(
+                            workflow_common.sha(p) == evidence[key]["sha256"]
+                            for p in candidates
+                        ),
+                        "installed file does not match package/build: " + key,
+                    )
+                record = {
+                    "state": "success",
+                    "job": workflow_common.execution_id(job),
+                    "environment": c["connection"]["environment"],
+                    "install_root": str(Path(c["runtime"]["install_root"]).resolve()),
+                    **provenance,
+                    "package": str(package),
+                    "package_sha256": package_hash,
+                    "runtime": evidence,
+                    "config_sha256": workflow_common.digest(c),
+                    "installed_at": datetime.datetime.now(
+                        datetime.timezone.utc
+                    ).isoformat(),
+                }
                 if coordination is not None:
-                    coordination.install_started = True
-                current = workflow_runtime.registry(c).with_suffix(".json")
-                workflow_common.write(current, {"state": "installing", "job": workflow_common.execution_id(job)})
-                try:
-                    workflow_common.run(
-                        [
-                            "bash",
-                            package,
-                            "--upgrade",
-                            "--install-path=" + c["runtime"]["install_root"],
-                            "--pylocal",
-                            "--quiet",
-                        ],
-                        env=env,
-                        cwd=job,
-                    )
-                    installed_env = workflow_runtime.environment(c)
-                    workflow_runtime.venv_preflight(c, installed_env, job, "deploy-installed")
-                    workflow_common.phase(job, "verify_install")
-                    evidence = workflow_runtime.probe(c, installed_env, job)
-                    for key in ("pyautofuse", "adapter", "codegen"):
-                        candidates = [
-                            p
-                            for p in (source / "build").rglob(Path(evidence[key]["path"]).name)
-                            if p.is_file()
-                        ]
-                        workflow_common.require(
-                            any(
-                                workflow_common.sha(p) == evidence[key]["sha256"]
-                                for p in candidates
-                            ),
-                            "installed file does not match build: " + key,
-                        )
-                    record = {
-                        "state": "success",
-                        "job": workflow_common.execution_id(job),
-                        "environment": c["connection"]["environment"],
-                        "install_root": str(Path(c["runtime"]["install_root"]).resolve()),
-                        "source": {
-                            "path": str((job / "source.json").resolve()),
-                            "sha256": workflow_common.sha(job / "source.json"),
-                            "snapshot_sha256": manifest["sha256"],
-                            "base_commit": manifest["base_commit"],
-                        },
-                        "build_identity": build_identity(c),
-                        "source_sync": workflow_common.read(job / "result.json").get("source_sync"),
-                        "build_resources": resources,
-                        "package": str(package),
-                        "package_sha256": package_hash,
-                        "runtime": evidence,
-                        "config_sha256": workflow_common.digest(c),
-                        "installed_at": datetime.datetime.now(
-                            datetime.timezone.utc
-                        ).isoformat(),
-                    }
-                    if coordination is not None:
-                        record["client_coordination"] = coordination.record
-                    workflow_common.write(job / "result.json", record)
-                    workflow_common.write(
-                        current, workflow_runtime.deployment_reference(job / "result.json")
-                    )
-                    if coordination is not None:
-                        coordination.installed = True
-                except BaseException:
-                    workflow_common.write(current, {"state": "invalid", "job": workflow_common.execution_id(job)})
-                    raise
-        finally:
-            if coordination is not None and coordination.installed:
-                # Coordination adds its receipt after installation; refresh the report hash.
-                workflow_common.write(workflow_runtime.registry(c).with_suffix(".json"),
-                    workflow_runtime.deployment_reference(job / "result.json"))
+                    record["client_coordination"] = coordination.record
+                workflow_common.write(job / "result.json", record)
+                workflow_common.write(
+                    current, workflow_runtime.deployment_reference(job / "result.json")
+                )
+                if coordination is not None:
+                    coordination.installed = True
+            except BaseException:
+                workflow_common.write(current, {"state": "invalid", "job": workflow_common.execution_id(job)})
+                raise
+    finally:
+        if coordination is not None and coordination.installed:
+            # Coordination adds its receipt after installation; refresh the report hash.
+            workflow_common.write(workflow_runtime.registry(c).with_suffix(".json"),
+                workflow_runtime.deployment_reference(job / "result.json"))
+
+
+def deploy_ci(c, job, artifact):
+    from afxx.ci_package import download
+    # Download/inspect before stopping a client or modifying the installation.
+    package = download(artifact, job)
+    env = workflow_runtime.environment(c)
+    workflow_common.phase(job, "package_check")
+    workflow_common.run(["bash", package, "--check"], env=env, cwd=job)
+    extracted = job / "package-content"
+    workflow_common.run(["bash", package, "--noexec", "--quiet", "--nox11", "--extract=" + str(extracted)], env=env, cwd=job)
+    library_names = {p.name for p in extracted.rglob("*") if p.is_file() and ".so" in p.name}
+    workflow_common.require(library_names, "CI package contains no shared libraries")
+    workflow_common.phase(job, "deploy_lock_wait")
+    with (workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
+          workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock"))):
+        record_environment(c, job)
+        env = workflow_runtime.environment(c)
+        install_package(c, job, package, env, extracted, library_names,
+                        {"ci_package": artifact, "source_sync": {"state": "not_applicable"}})
 
 
 def record_environment(c, job):

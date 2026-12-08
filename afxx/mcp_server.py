@@ -297,6 +297,7 @@ def create_server(default_config=None):
     async def afxx_deploy(workflow_id: WorkflowId, source: str | None = None,
                           config: str | None = None, dry_run: bool = False, ignore_client: bool = False,
                           force: bool = False, clean: bool = False,
+                          ci_package: bool = False, confirm_package: str | None = None,
                           action: Literal["submit", "list", "status"] = "submit",
                           run: Annotated[int, Field(ge=1)] | None = None, full: bool = False) -> CallToolResult:
         """submit (default) creates a new deploy run; list/status read existing runs.
@@ -306,15 +307,23 @@ def create_server(default_config=None):
         Deployment records do not select the package used by replay or verify.
         By default stop and restore the unique compatible client around installation.
         force resyncs source and rebuilds; clean deletes remote source/build and rebuilds.
+        ci_package selects the fixed PR 3175 package without building source. First use ci_package=True
+        with dry_run=True to inspect
+        ci_package (OBS update time, URL, ETag); obtain user confirmation before repeating with
+        confirm_package=<returned ci_package.confirmation> and dry_run=False. Never auto-confirm a preview.
         ignore_client skips lifecycle coordination, but never bypasses library occupancy checks.
         """
         if action != "submit":
-            if source is not None or dry_run or ignore_client or force or clean:
+            if source is not None or dry_run or ignore_client or force or clean or ci_package or confirm_package is not None:
                 return tool_result(envelope("deploy", "INVALID_ARGUMENT", "source/dry_run/ignore_client/force/clean require submit"))
             return await group_query("deploy", action, workflow_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("deploy", "INVALID_ARGUMENT", "run/full require status"))
         args = ["--dry-run"] if dry_run else []
+        if ci_package:
+            args += ["--ci-package"]
+        if confirm_package is not None:
+            args += ["--confirm-package", confirm_package]
         if source is not None:
             args += ["--source", source]
         if force:

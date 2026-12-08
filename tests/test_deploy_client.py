@@ -120,6 +120,7 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     root=Path(cfg['runtime']['install_root']);root.mkdir(parents=True)
     common.write(job/'request.json',{})
     common.write(job/'source.json',{})
+    common.write(job/'result.json', {'source_sync': {'state': 'synced'}})
     events=[]
     evidence={}
     monkeypatch.setattr(execution,'record_environment',lambda *a:None)
@@ -283,7 +284,9 @@ def test_ignore_client_still_blocks_install_when_libraries_are_busy(cfg, tmp_pat
     monkeypatch.setattr(d.runtime, 'environment', lambda *a: {})
     monkeypatch.setattr(d.runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(d.runtime, 'registry', lambda *a: tmp_path / 'registry')
-    monkeypatch.setattr(execution.workflow_source, 'sync_source', lambda *a: (source, {}))
+    common.write(job / 'source.json', {})
+    common.write(job / 'result.json', {'source_sync': {'state': 'synced'}})
+    monkeypatch.setattr(execution.workflow_source, 'sync_source', lambda *a: (source, {'sha256': 'snapshot', 'base_commit': 'base'}))
     monkeypatch.setattr(d.runtime, 'packaged_libraries', lambda *a: {'libaihac_codegen.so'})
     monkeypatch.setattr(d.launcher, 'control', lambda *a, **k: pytest.fail('client must not be touched'))
     def busy(*args, **kwargs):

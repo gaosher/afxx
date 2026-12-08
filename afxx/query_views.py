@@ -209,7 +209,7 @@ def operation_result(value):
     keys = ("workflow_id", "operation_id", "job_id", "request_key", "run", "task_type", "state", "phase", "passed", "event", "terminal",
             "issue_id", "round_no", "status", "outcome", "reason", "next_action", "error_code", "error",
             "log", "config", "artifact", "installation_state", "client_coordination", "daemon_running",
-            "home", "pid", "reused", "dry_run", "failure_count", "failures", "failures_truncated", "timed_out", "verification", "regression")
+            "home", "pid", "reused", "ci_package", "dry_run", "failure_count", "failures", "failures_truncated", "timed_out", "verification", "regression")
     if isinstance(data, dict):
         summary = {k: bounded(data[k]) for k in keys if k in data}
         for name in ("verification", "regression"):

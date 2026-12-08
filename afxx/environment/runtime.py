@@ -351,21 +351,26 @@ def current_deployment(c, path, *, allow_restore_failed=False):
             current == deployment_reference(path),
             "deployment is no longer current or changed",
         )
-        source = deployment["source"]
-        manifest_path = Path(source["path"])
-        workflow_common.require(
-            manifest_path.is_file()
-            and workflow_common.sha(manifest_path) == source["sha256"],
-            "source manifest missing or changed",
-        )
-        manifest = workflow_common.read(manifest_path)
-        workflow_common.require(
-            manifest["sha256"]
-            == source["snapshot_sha256"]
-            == workflow_common.digest(manifest["files"])
-            and manifest["base_commit"] == source["base_commit"],
-            "source manifest identity mismatch",
-        )
+        if deployment.get("ci_package"):
+            package = Path(deployment["package"])
+            workflow_common.require(package.is_file() and workflow_common.sha(package) == deployment["package_sha256"],
+                                    "CI package missing or changed")
+        else:
+            source = deployment["source"]
+            manifest_path = Path(source["path"])
+            workflow_common.require(
+                manifest_path.is_file()
+                and workflow_common.sha(manifest_path) == source["sha256"],
+                "source manifest missing or changed",
+            )
+            manifest = workflow_common.read(manifest_path)
+            workflow_common.require(
+                manifest["sha256"]
+                == source["snapshot_sha256"]
+                == workflow_common.digest(manifest["files"])
+                and manifest["base_commit"] == source["base_commit"],
+                "source manifest identity mismatch",
+            )
     else:
         # Existing installed deployments keep their historical self-contained records.
         workflow_common.require(

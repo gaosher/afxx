@@ -28,7 +28,7 @@ def view(c, entry, full=False):
                             "message": str(item.get("error", ""))[:512]} for item in warnings[:20]]
         out["warning_count"] = len(warnings)
     report = raw.get("result.json", {})
-    for key in ("package", "package_sha256"):
+    for key in ("package", "package_sha256", "ci_package"):
         if key in report:
             out[key] = report[key]
     if full:

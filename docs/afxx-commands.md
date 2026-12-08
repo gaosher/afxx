@@ -848,3 +848,37 @@ deploy、test、replay 和 env 任务共用 `<afxx_root>/runtimes/<sha256>/`。�
 worker 直接从本轮记录的 runtime 启动，env/replay 子进程也显式使用该路径。升级 AFXX 或修改 editable 源码会生成新 hash；已提交任务和同 job-id 重试仍引用原代码。这里只管理执行代码，与 graph-autofusion 的源码复用和增量同步互相独立。
 
 runtime 暂不自动清理；清理前须确认没有任务引用它。本次不提供旧任务目录内 `afxx/` 的执行兼容入口。dry-run 只生成本地任务材料和 runtime 缓存，不上传或连接远端。
+
+### 部署固定流水线包
+
+`afxx deploy --ci-package` 固定取 graph-autofusion PR 3175 的流水线产物，不接收 PR 编号。
+根据远端设备选择 `cann-graph-autofusion_linux-aarch64_ubuntu24.run`（Ubuntu 24.04 aarch64）或
+`cann-graph-autofusion_linux-x86_64.run`，其他 ARM 系统拒绝自动选择。
+
+```bash
+# 展示包地址、OBS 更新时间、大小及 ETag，交互确认后才下载和安装
+afxx deploy --ci-package
+
+# 仅查询待确认的信息，不创建部署任务、不下载包
+# 此模式需要连接远端识别架构，并向包仓库发送 HEAD 请求
+afxx deploy --ci-package --dry-run
+
+# 用户已核对上一次展示的信息后，用返回的 confirmation 确认同一份包
+afxx deploy --ci-package --confirm-package <confirmation> --workflow-id ci-deploy
+```
+
+OBS 的 Last-Modified 是包对象更新时间，**不是经过核验的源码提交时间或流水线完成时间**。
+同一个 PR 地址可能保留较旧产物；请核对时间是否符合预期。AFXX 不会因 URL 有效就视为最新包。
+确认绑定 URL、ETag、更新时间、大小和目标平台；提交时再次检查，下载使用 If-Match。
+对象变化、时间/ETag 缺失或下载不完整时停止，要求重新查询确认，不停止 client 或安装。
+
+此模式沿用已有环境配置，只替换 AF 包；不初始化 CANN/Python，不冻结或上传源码、不编译，
+不接受 `--source`、`--force`、`--clean`。下载在 NPU 上执行，包保存在本轮 `packages/`，
+校验并解包到 `package-content/` 后复用既有 client 停止/恢复、库占用检测和安装流程。
+安装后将实际加载的 AF 库哈希与解包产物比较，报告保存下载来源、更新时间、ETag 和包 SHA-256；
+不会把本地源码 SHA 冒充为流水线包源码身份。状态和等待仍用 `deploy status/wait`。
+
+MCP：先调用 `afxx_deploy(action="submit", ci_package=True, dry_run=True, workflow_id="ci-deploy")`。
+读取 operation 结果中的 `ci_package`，向用户展示时间与包地址，取得确认后再次调用，设置
+`ci_package=True, confirm_package="<confirmation>", dry_run=False`。
+没有确认时返回 `PACKAGE_CONFIRMATION_REQUIRED`，不得自动填写确认标识绕过用户确认。

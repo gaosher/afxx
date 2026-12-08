@@ -185,6 +185,8 @@ def parse_arguments():
         cmd = parent.add_parser(leaf, help=descriptions[name], description=descriptions[name], allow_abbrev=False)
         cmd.set_defaults(command=name)
         if name == "deploy":
+            cmd.add_argument("--ci-package", action="store_true", help="安装固定 PR 3175 的流水线包；下载前确认包更新时间")
+            cmd.add_argument("--confirm-package", help="确认已展示的包身份；包变化时必须重新确认")
             cmd.add_argument("--force", action="store_true", help="强制同步源码并重新构建安装")
             cmd.add_argument("--clean", action="store_true", help="删除远端源码 build 目录并重新构建安装")
             cmd.add_argument("--source", help="本次部署的源码目录，默认 local.source_dir；不回写配置")
@@ -565,7 +567,7 @@ def main():
         )
         return result["verification"]
     workflow_jobs.local_preflight(
-        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else args.command, args.dry_run
+        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else args.command, args.dry_run
     )
     if args.command == "doctor":
         return {
@@ -638,6 +640,16 @@ def main():
         workflow_common.require_code(c["build"]["enable_mlir"], "INVALID_ARGUMENT", "MLIR tests require build.enable_mlir=true")
         request.update(module=args.module or "mlir", suite=args.suite or "all")
     if args.command == "deploy":
+        workflow_common.require_code(not args.confirm_package or args.ci_package,
+                                     "INVALID_ARGUMENT", "--confirm-package requires --ci-package")
+        if args.ci_package:
+            workflow_common.require_code(not (args.source or args.force or args.clean),
+                                         "INVALID_ARGUMENT", "--ci-package cannot combine with --source/--force/--clean")
+            from afxx.ci_package import confirm
+            artifact = confirm(c, args.confirm_package, dry_run=args.dry_run)
+            if args.dry_run:
+                return {"state": "confirmation_required", "ci_package": artifact, "dry_run": True}
+            request["ci_package"] = artifact
         request["ignore_client"] = args.ignore_client
         if args.force:
             request["force"] = True

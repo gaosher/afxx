@@ -237,3 +237,7 @@ python3 -m build
 发布前必须通过真实 AFX 契约测试，不能将跳过当作兼容通过；真实 NPU 执行需单独验证。[发布工作流](.github/workflows/publish.yml) 在推送 `v*` tag 时测试、构建并发布 PyPI。
 
 架构见[设计说明](docs/DESIGN.md)，接口映射见[CLI/MCP/API 对照](docs/PLATFORM_API_MAPPING.md)。本项目采用 [Apache License 2.0](LICENSE)。
+
+流水线包部署：`afxx deploy --ci-package` 固定下载 PR 3175 的对应架构 run 包，展示 OBS 包更新时间后交互确认。
+跳过源码同步和编译，沿用客户端协调和安装校验。`--ci-package --dry-run` 只查询待确认信息；
+非交互调用需用户确认后传 `--confirm-package <confirmation>`。详见[流水线包部署](docs/afxx-commands.md#部署固定流水线包)。

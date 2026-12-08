@@ -306,7 +306,7 @@ def ensure_runtime(c, local):
 def upload_task(c, request, local, remote_job):
     """Prepare source reuse and upload task metadata before any source delta."""
     ensure_runtime(c, local)
-    has_source = request["command"] in ("deploy", "test")
+    has_source = request["command"] in ("deploy", "test") and not request.get("ci_package")
     if has_source:
         workflow_common.require_code(
             (local / "snapshot").is_dir(),
@@ -407,7 +407,7 @@ def submit(c, request, job_id, dry_run):
                     dict(request, execution_id=job_id, submission={"request_key": identity},
                          runtime=workflow_bundle.prepare(c)),
                 )
-                if request["command"] in ("deploy", "test"):
+                if request["command"] in ("deploy", "test") and not request.get("ci_package"):
                     workflow_source.freeze(c, local)
                 saved["prepared"] = True
                 workflow_common.write(record, saved)
