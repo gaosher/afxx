@@ -174,7 +174,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 | `env update` | 更新显式指定的组件；未指定组件时报错 | `--afx VERSION/latest`、`--triton-ascend VERSION/latest`、`--torch-npu YYYYMMDD/latest`、`--torch VERSION`、`--cann YYYYMMDD/latest`、`--ops`、`--save-config`；afx、triton-ascend、torch-npu、cann 省略值默认 latest；torch 必须带确切版本，变更时必须配 torch-npu；ops 必须配 cann |
 | `env check` | 检查远端环境及 Python 依赖 | 同步返回检查结果，不创建任务/ID，不支持 --dry-run 或 --detach |
 
-`env init` / `env update` 默认跟随日志，可用 `--detach` 提交即返回。update 读取实际环境和已有清单，版本漂移只记录；Python 更新先建立实际环境的回滚基线，不能恢复时在安装前报错。发现进程占用时退出并返回进程信息，不自动启停 client。必须指定至少一个组件，默认不改写配置。`--save-config` 在成功后回写实际版本，保留注释；异步任务在后续 status 查询终态时回写，配置被编辑则拒绝覆盖。CANN 默认仅 Toolkit，带 --ops 时使用同批次 OPS。Python 失败尝试回滚；CANN 安装开始后失败需检查现场恢复。详见 [更新规则](CONFIGURATION.md#初始化和更新环境)。
+`env init` / `env update` 默认跟随日志，可用 `--detach` 提交即返回。update 读取实际环境和已有清单，版本漂移只记录；Python 更新先建立实际环境的回滚基线，不能恢复时在安装前报错。占用全部属于同一 AFX client 时交互确认关闭，非交互使用 --stop-client 授权；成功或回滚至 ready 后恢复 daemon，其他进程占用仍拒绝。必须指定至少一个组件，默认不改写配置。`--save-config` 在成功后回写实际版本，保留注释；异步任务在后续 status 查询终态时回写，配置被编辑则拒绝覆盖。CANN 默认仅 Toolkit，带 --ops 时使用同批次 OPS。Python 失败尝试回滚；CANN 安装开始后失败需检查现场恢复。详见 [更新规则](CONFIGURATION.md#初始化和更新环境)。
 
 ## 7. 部署与复跑
 
@@ -889,3 +889,5 @@ MCP：先调用 `afxx_deploy(action="submit", ci_package=True, dry_run=True, wor
 没有确认时返回 `PACKAGE_CONFIRMATION_REQUIRED`，不得自动填写确认标识绕过用户确认。
 
 `--failed-only` / MCP `failed_only` 已移除，统一使用 `--non-pass` / `non_pass=true`；此筛选不把 skip/no_autofuse_coverage 改写成 fail，不改变平台状态或等待器的停止规则。
+
+`env update` 提交前检查 venv/CANN 占用，交互确认关闭 AFX 客户端。非交互/MCP 使用 `--stop-client` 显式授权；非 AFX 占用仍拒绝更新。更新成功或回滚至 ready 后恢复 daemon，不主动启动 fuzz；详情见 [环境更新](CONFIGURATION.md)。

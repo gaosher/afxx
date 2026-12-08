@@ -12,6 +12,7 @@ FILES = (
     "afxx/environment/__init__.py",
     "afxx/afx/__init__.py",
     "afxx/environment/python.py",
+    "afxx/environment/update_client.py",
     "afxx/environment/bootstrap.py",
     "afxx/environment/cann.py",
     "afxx/common.py",

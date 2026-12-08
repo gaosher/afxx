@@ -244,6 +244,7 @@ def parse_arguments():
             cmd.add_argument("--full", action="store_true", help="展开环境与全部包版本；公共安装路径合并，来源用 --package 查询")
             cmd.add_argument("--package", help="查询单个 Python 包的安装位置、来源和归档哈希；支持名称大小写及 -/_ 别名")
         if name == "update":
+            cmd.add_argument("--stop-client", action="store_true", help="允许关闭占用环境的 AFX 客户端；更新后恢复 daemon")
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
             cmd.add_argument("--torch-npu", nargs="?", const="latest", help="Daily 日期 YYYYMMDD 或 latest；省略值默认 latest，匹配当前/目标 torch")
@@ -653,6 +654,10 @@ def main():
             request["clean"] = True
     if args.command == "update":
         request["updates"] = updates
+        if not args.dry_run:
+            from afxx.environment.update_client import confirm
+            report = workflow_jobs.environment_update_check(c, updates)
+            request["client_shutdown"] = confirm(report, args.stop_client)
         if args.save_config:
             from afxx.config_save import prepare
             request["save_config"] = prepare(args.config, request["updates"])

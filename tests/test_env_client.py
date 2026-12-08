@@ -1,4 +1,4 @@
-"""Environment updates reject occupied targets without stopping clients."""
+"""Environment updates reject unauthorized or unrelated occupancy."""
 import pytest
 from afxx import common, deploy_client
 from afxx.environment import python as env

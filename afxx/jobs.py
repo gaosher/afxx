@@ -633,6 +633,28 @@ with tempfile.TemporaryDirectory(prefix='afxx-env-check-') as directory:
                         "environment check connection interrupted; run env check again")
 
 
+def environment_update_check(c, selection):
+    """Read-only occupancy check before asking permission to stop a client."""
+    from afxx.bundle import FILES
+    modules = tuple(name.removeprefix('afxx/') for name in FILES)
+    bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib
+with tempfile.TemporaryDirectory(prefix='afxx-update-check-') as directory:
+    zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.argv[1]))).extractall(directory)
+    sys.path.insert(0,directory)
+    from afxx.environment.update_client import inspect
+    from afxx.common import WorkflowError
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            data=inspect(json.loads(sys.argv[2]),json.loads(sys.argv[3]))
+        result={'data':data}
+    except WorkflowError as error:
+        result={'error':{'code':error.code,'message':str(error)},'data':error.data}
+    print(json.dumps(result))
+"""
+    return adapter_call(c, modules, bootstrap, [json.dumps(c), json.dumps(selection)], 60,
+                        "环境占用检查连接中断；尚未关闭客户端或提交更新")
+
+
 def submit_environment(c, request, dry_run):
     """Allocate short IDs under a local lock; never reuse existing task records."""
     prefix = 'ENV-' + request['command'].upper() + '-'

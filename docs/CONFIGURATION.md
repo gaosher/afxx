@@ -110,7 +110,15 @@ Python 更新失败时尝试用本次更新前的实际环境基线回滚；一�
 
 依赖解析优先保留已装版本，允许所选组件的依赖按需变化，但保护未选择的 torch、torch-npu、AFX；安装后核对解析计划并执行加载检查。CANN-only 更新不要求 Python 锁或 wheel 缓存有效，也不刷新 Python 环境锁；任务配置仅冻结 CANN 选择，后续 Python 更新再核对实际清单。不会同步 token。
 
-组件更新在获取执行锁之前检查目标 venv 占用，并在锁内再次检查；更新 CANN 还检查其目录。发现占用即退出，返回 `ENVIRONMENT_IN_USE` 和 `error_details.processes`（PID、启动程序、占用路径），不会自动停止或恢复 client，包括含 `--afx` 的更新。需要通过 `afxx client stop` 或其他适用方式停止占用进程后重试；更新完成后按需重新启动 client。
+组件更新提交前检查目标 venv 占用；更新 CANN 时也检查 CANN 目录。仅当占用全部属于同一个已识别的 AFX daemon、其 supervisor 或子进程时，终端询问是否完整关闭客户端（默认否）。脚本/MCP 必须显式传 `--stop-client` 表示授权；未授权返回 `CLIENT_SHUTDOWN_CONFIRMATION_REQUIRED` 和进程信息，不提交更新。其他进程占用返回 `ENVIRONMENT_IN_USE`，不自动杀进程。
+
+远端在执行前重新核对获授权客户端的 home、PID 和进程启动时间，持有生命周期锁完成 shutdown，对关闭前已确认身份的占用进程最多等待 60 秒退出，再确认占用已清空后更新。新进程、PID 身份变化或等待超时均拒绝更新，并保持客户端停止，不立即尝试恢复。成功或失败但环境已回滚到 ready 时，自动恢复同一 home 的 daemon，不主动开启 fuzz；原平台工作负载配置保留。原先无客户端占用时不额外启动客户端。回滚失败或 CANN 升级中断导致环境非 ready 时保持停止，结果中的 `client_coordination` 说明原因；恢复失败单独报错，不把环境更新成功当作客户端恢复成功。
+
+```bash
+afxx env update --afx latest --stop-client
+# MCP：afxx_run(command="env update", arguments=["--afx", "latest", "--stop-client"])
+```
+
 
 包源默认值及 OPS 映射集中在 [package_sources.json](../afxx/environment/package_sources.json)。
 

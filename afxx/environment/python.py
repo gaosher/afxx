@@ -1167,18 +1167,17 @@ def main():
 
 def execute(c, job, mode, component):
     try:
-        # Fail before waiting for worker-held locks; never stop a client implicitly.
         if mode == "update":
             component = validate_selection(component or {})
-            workflow_runtime.check_idle(c["runtime"]["venv_dir"])
-            if component.get("cann"):
-                workflow_runtime.check_idle(c["runtime"]["install_root"])
-        if mode == "update":
-            p = c["python_env"]
-            if p.get("uv_bin") is None:
-                managed = Path(c["runtime"]["venv_dir"]) / "bin/uv"
-                p["uv_bin"] = str(managed) if managed.is_file() else shutil.which("uv")
-            workflow_common.require_code(bool(p["uv_bin"]), "DEPENDENCY_MISSING", "uv not found; set python_env.uv_bin")
+            from afxx.environment.update_client import coordinate
+            # Stop before waiting for locks held by execution workers; restore after release.
+            with coordinate(c, job, component):
+                p = c["python_env"]
+                if p.get("uv_bin") is None:
+                    managed = Path(c["runtime"]["venv_dir"]) / "bin/uv"
+                    p["uv_bin"] = str(managed) if managed.is_file() else shutil.which("uv")
+                workflow_common.require_code(bool(p["uv_bin"]), "DEPENDENCY_MISSING", "uv not found; set python_env.uv_bin")
+                return execute_environment(c, job, mode, component)
         return execute_environment(c, job, mode, component)
     except workflow_common.WorkflowError as error:
         workflow_common.update_record(job / "result.json", state="failed", error=str(error),

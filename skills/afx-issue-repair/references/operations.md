@@ -75,7 +75,7 @@ MCP 可选，CLI 与 MCP 共用实现。优先使用专用工具，没有时用 
 - **成功条件**：init/update 读取 `summary.outcome=passed` 且 `summary.terminal=true`，并检查环境清单；check 依赖检查通过，同时检查采集错误，不能将部分采集失败理解为全部探测成功。
 - **异常恢复**：check 断线可重跑；init/update 查询原任务。Python 更新失败同时查看原始错误和 rollback，CANN 不保证自动回滚。`CONFIG_SAVE_CONFLICT` 单独处理配置回写，不为回写重复更新环境。
 
-更新 venv 包前先完整关闭客户端，更新仍会检查其他进程占用。组件组合、版本和 `--save-config` 参数通过 `afxx env update --help` 查询。
+env update 会检查占用并请求关闭 AFX 客户端的授权；MCP/脚本在用户已授权关闭时传 --stop-client，不要预先手动 shutdown，以便更新器记录并恢复 daemon。其他进程占用仍拒绝更新；回滚失败保持停止。组件组合、版本和 `--save-config` 参数通过 `afxx env update --help` 查询。
 
 ## 客户端管理
 
