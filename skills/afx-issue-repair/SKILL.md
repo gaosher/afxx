@@ -223,7 +223,7 @@ afxx replay status --workflow-id <workflow-id> --run <本批run>
 1. 确认验证当前安装的 AF 包，不选择历史部署。已提交时先查原轮次：`afxx_verify(action="status", issue_id=<issue-id>, round_no=<轮次>)`，或 `afxx verify status --issue-id <issue-id> --round-no <轮次>`。
 2. 优先调用 `afxx_verify(action="submit", issue_id=<issue-id>)`；无对应工具时执行 `afxx verify submit --issue-id <issue-id>`。
 3. MCP 用返回的 `operation_id` 查询 `afxx_operation_status`；CLI 等待命令结束。检查实际结果并保存 `round_no`；`submitted` 仅表示提交成功。
-4. 响应丢失时先查原操作回执；仍需重试则沿用原 `workflow_id` 提交，租约和包未变时自动复用原请求及回执。不重启客户端、不重复提交绕过派发问题。
+4. 响应丢失时先查原操作回执；仍需重试则使用同一 `issue_id` 提交，租约和包未变时自动复用原请求及回执。不重启客户端、不重复提交绕过派发问题。
 
 ### 7.3 等待验证结果
 
