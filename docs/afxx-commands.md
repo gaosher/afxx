@@ -401,7 +401,7 @@ afxx skills install --agent claude-code
 afxx skills install --agent opencode
 ```
 
-随 wheel 提供 afx-issue-repair 和 afx-issue-summary，省略 `--agent`（或指定 `codex`）时安装到 `~/.agents/skills/`，Claude Code 到 `~/.claude/skills/`，OpenCode 到 `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`。三者共用 Skill 正文，非 Codex 目标不安装 `agents/openai.yaml`。命令独立于工作流配置和远端连接，返回统一 JSON，包含每个 skill 的路径和 reused 状态。相同内容重复安装会跳过；已有内容不同或目标为符号链接时返回 SKILL_CONFLICT，并保留已有文件。更新默认位置时使用 `afxx skills upgrade`，其他目标使用 `afxx skills upgrade --agent <claude-code|opencode>`，默认不保留旧目录，追加 `--backup` 时保留备份；更新失败时恢复旧目录，不修改其他安装目标。
+随 wheel 提供 afx-issue-repair 和 afx-issue-summary；功能、精度和性能指导随 repair 的 references 安装，省略 `--agent`（或指定 `codex`）时安装到 `~/.agents/skills/`，Claude Code 到 `~/.claude/skills/`，OpenCode 到 `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/`。三者共用 Skill 正文，非 Codex 目标不安装 `agents/openai.yaml`。命令独立于工作流配置和远端连接，返回统一 JSON，包含每个 skill 的路径和 reused 状态。相同内容重复安装会跳过；已有内容不同或目标为符号链接时返回 SKILL_CONFLICT，并保留已有文件。更新默认位置时使用 `afxx skills upgrade`，其他目标使用 `afxx skills upgrade --agent <claude-code|opencode>`，默认不保留旧目录，追加 `--backup` 时保留备份；更新失败时恢复旧目录，不修改其他安装目标。
 
 ## Client 生命周期
 

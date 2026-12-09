@@ -11,7 +11,7 @@ from afxx import common, skills
 def test_install_and_repeat(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     first = skills.install()
-    assert [entry["name"] for entry in first["skills"]] == list(skills.SKILLS)
+    assert [entry["name"] for entry in first["skills"]] == ["afx-issue-repair", "afx-issue-summary"]
     for entry in first["skills"]:
         assert not entry["reused"]
         assert skills.contents(Path(entry["path"])) == skills.contents(skills.bundled_skills().joinpath(entry["name"]))
@@ -49,16 +49,17 @@ def test_cli_requires_no_workflow_config(tmp_path, monkeypatch, agent):
                           capture_output=True, text=True, check=True)
     result = json.loads(proc.stdout)
     assert result["ok"] and result["command"] == "skills install"
-    assert len(result["data"]["skills"]) == 2
+    assert {entry["name"] for entry in result["data"]["skills"]} == set(skills.SKILLS)
     assert result["data"]["agent"] == (agent or "codex")
     if agent is None:
         assert all(Path(entry["path"]).parent == tmp_path / ".agents" / "skills"
                    for entry in result["data"]["skills"])
 
 
-def test_bundled_repair_markdown_links_resolve():
+@pytest.mark.parametrize("skill_name", skills.SKILLS)
+def test_bundled_skill_markdown_links_resolve(skill_name):
     import re
-    root=skills.bundled_skills().joinpath('afx-issue-repair')
+    root=skills.bundled_skills().joinpath(skill_name)
     for document in Path(root).rglob('*.md'):
         for target in re.findall(r'\]\(([^)]+)\)',document.read_text()):
             if '://' in target:continue

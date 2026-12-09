@@ -146,7 +146,8 @@ def test_real_cli_result_retained(tmp_path,monkeypatch):
         time.sleep(.05)
     assert result['data']['result']['ok'] is True
     assert result['data']['result']['data']['agent']=='codex'
-    assert len(result['data']['result']['data']['skills'])==2
+    from afxx.skills import SKILLS
+    assert {item['name'] for item in result['data']['result']['data']['skills']} == set(SKILLS)
     assert op.status('absent')['error']['code']=='OPERATION_NOT_FOUND'
 
 

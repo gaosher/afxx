@@ -1,4 +1,4 @@
 interface:
   display_name: "AFX Issue 修复"
   short_description: "领取 AFX 问题、定位修复、部署验证和回归，提交代码等待检视"
-  default_prompt: "使用 $afx-issue-repair 领取一个 AFX issue，完成复现、修复、部署验证与回归，通过后整理总结并 commit，等待检视。"
+  default_prompt: "使用 $afx-issue-repair 编排当前 issue 的修复，按功能、精度或性能读取对应分析参考完成修复闭环，完成验证和适用的 PR 检视后调用 afx-issue-summary 定稿交付。"
