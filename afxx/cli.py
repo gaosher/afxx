@@ -327,7 +327,7 @@ def parse_arguments():
             cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
             cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
-            cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 replay evidence list/read 读取")
+            cmd.add_argument("--dump", action="store_true", help="本次复跑开启 AFX 逐任务 dump（默认关闭），产物通过 replay evidence list/read 读取")
             cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
@@ -621,8 +621,6 @@ def main():
         return workflow_jobs.complete_config_save(c, args.job, data)
     values = []
     if args.command == "replay":
-        if args.dump:
-            c["replay"]["dump"] = True
         values = replay_adapter.requested_seeds(args.seed, args.seeds_file)
     request = {
         "command": args.command,
@@ -632,6 +630,7 @@ def main():
     }
     if args.command == "replay":
         request.pop("deployment")
+        request["dump"] = args.dump
         if args.no_upload:
             request["no_upload"] = True
         if args.backends:

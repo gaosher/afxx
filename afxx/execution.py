@@ -321,7 +321,7 @@ def replay(c, job, request):
         raise
     finally:
         try:
-            evidence = replay_adapter.collect_evidence(job, results, c["replay"]["dump"])
+            evidence = replay_adapter.collect_evidence(job, results, request.get("dump", False))
             replay_adapter.associate_evidence(evidence, workflow_common.read(job / "result.json").get("attempts", []))
         except OSError as error:
             evidence = {"errors": [{"error": str(error)}], "files": []}

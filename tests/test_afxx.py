@@ -49,7 +49,6 @@ def cfg(tmp_path):
         "replay": {
             "results_dir": str(tmp_path / "results"),
             "batch_timeout_seconds": 300,
-            "dump": False,
         },
     }
     source = Path(c["local"]["source_dir"])
@@ -406,7 +405,8 @@ def test_toolchain_parent_directory_is_allowed(cfg, tmp_path):
 
 
 @pytest.mark.parametrize("failure", [None, "launch", "replay"])
-def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("dump", [False, True])
+def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure, dump):
     job = tmp_path / "managed-job"
     job.mkdir()
     monkeypatch.setattr(workflow_execution, "record_environment", lambda *a: {"af": {"sha": "submitter"}})
@@ -422,14 +422,14 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
     monkeypatch.setattr(workflow_common, "run", run)
     if failure:
         with pytest.raises((ValueError, OSError)):
-            workflow_execution.replay(cfg, job, {"seeds": ["123"]})
+            workflow_execution.replay(cfg, job, {"seeds": ["123"], "dump": dump})
     else:
-        workflow_execution.replay(cfg, job, {"seeds": ["123"]})
+        workflow_execution.replay(cfg, job, {"seeds": ["123"], "dump": dump})
     report = workflow_common.read(job / "result.json")
     assert report["state"] == ("failed" if failure else "success")
     assert report["execution_mode"] == "client_replay"
     assert "runtime" not in report  # submitting interpreter is not the execution identity
-    assert "evidence" in report
+    assert report["evidence"]["dump_enabled"] is dump
 
 
 def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
@@ -1022,10 +1022,9 @@ def test_missing_local_source_does_not_fall_back_to_script_location(cfg):
         workflow_config.validate_config(workflow_config.normalize_config(raw))
 
 
-@pytest.mark.parametrize("configured,flag,expected", [(False, False, False), (True, False, True), (False, True, True)])
-def test_replay_dump_override_is_frozen_without_editing_config(cfg, tmp_path, configured, flag, expected):
+@pytest.mark.parametrize("flag", [False, True])
+def test_replay_dump_is_saved_in_request_without_editing_config(cfg, tmp_path, flag):
     import yaml
-    cfg["replay"]["dump"] = configured
     path = tmp_path / "replay.yaml"
     original = yaml.safe_dump(cfg)
     path.write_text(original)
@@ -1037,7 +1036,9 @@ def test_replay_dump_override_is_frozen_without_editing_config(cfg, tmp_path, co
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(result.stdout)["data"]
     frozen = yaml.safe_load((Path(data["local"]) / "config.yaml").read_text())
-    assert frozen["replay"]["dump"] is expected
+    assert "dump" not in frozen["replay"]
+    request = json.loads((Path(data["local"]) / "request.json").read_text())
+    assert request["dump"] is flag
     assert path.read_text() == original
 
 
@@ -1120,5 +1121,13 @@ def test_sync_replaces_remote_symlink_parent(cfg, tmp_path):
 def test_config_rejects_replay_compile_threads(cfg):
     raw = minimal_config(cfg)
     raw["replay"] = {"compile_threads": 4}
+    with pytest.raises(ValueError, match="unknown configuration"):
+        workflow_config.normalize_config(raw)
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_replay_dump_configuration_is_rejected(cfg, value):
+    raw = minimal_config(cfg)
+    raw["replay"] = {"dump": value}
     with pytest.raises(ValueError, match="unknown configuration"):
         workflow_config.normalize_config(raw)

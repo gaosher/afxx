@@ -29,7 +29,6 @@ FIELDS = {
     "replay": {
         "results_dir",
         "batch_timeout_seconds",
-        "dump",
     },
 }
 
@@ -193,7 +192,6 @@ def normalize_config(raw):
         "replay": {
             "results_dir": under("workflow-results"),
             "batch_timeout_seconds": 300,
-            "dump": False,
         },
     }
     if "platform" in raw:
@@ -439,10 +437,6 @@ def validate_config(c):
     workflow_common.require(
         type(t) in (int, float) and math.isfinite(t) and t > 0, "invalid timeout"
     )
-    for section, key in [("replay", "dump")]:
-        workflow_common.require(
-            type(c[section][key]) is bool, "invalid boolean: " + key
-        )
     for key in FIELDS["sync"]:
         workflow_common.require(isinstance(c["sync"][key], list), "invalid sync paths")
         for value in c["sync"][key]:

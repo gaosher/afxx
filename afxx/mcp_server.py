@@ -399,7 +399,7 @@ def create_server(default_config=None):
         Submit one afx replay batch to the client shared retest queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in workflow_id, without a deployment reference.
         backends selects one or more targets; omitted defaults to AF-MLIR.
-        AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics; upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
+        AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics for this run only (default False); upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
         Query with afxx_replay(action="list|status"), optionally run.
         Returns workflow_id, run and submission state; not an MCP operation receipt.
         """

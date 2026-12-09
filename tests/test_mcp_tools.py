@@ -836,3 +836,14 @@ def test_blocking_wait_reuses_durable_worker_and_rejects_changed_run(tmp_path, m
     conflict = call(server, wait_tool, dict(**{**args, 'run': 2}, blocking=True))
     assert conflict.structuredContent['error']['code'] == 'REQUEST_CONFLICT'
     assert len(launches) == 1
+
+
+@pytest.mark.parametrize("options", [{}, {"dump": False}, {"dump": True}])
+def test_replay_dump_parameter_controls_cli_flag(monkeypatch, options):
+    seen = []
+    async def invoke(args):
+        seen.append(args)
+        return 0, json.dumps({'ok': True, 'data': {}, 'error': None})
+    monkeypatch.setattr(m, 'invoke', invoke)
+    call(m.create_server('/config'), 'afxx_replay', dict(workflow_id='r', seed='ABC', **options))
+    assert ('--dump' in seen[0]) is options.get('dump', False)

@@ -17,7 +17,6 @@ def batch(cfg, tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, paths.__name__, paths)
     from afxx.afx import managed_client
     monkeypatch.setattr(managed_client, 'selected_client', lambda: None)
-    cfg['replay']['dump'] = True
     common.write(job / 'config.yaml', cfg)
     common.write(job / 'request.json', {'seeds': ['123', '456'], 'backends': ['cpu', 'af-mlir']})
     monkeypatch.setattr(common, 'capture', lambda *a: '[["123",1],["456",1]]')
@@ -43,7 +42,7 @@ def test_default_batch_only_submits_and_collects_af_mlir(batch):
     for key in ('task_ids', 'attempt_ids', 'states', 'reasons'):
         receipt[key] = receipt[key][1::2]
     m.execute(job)
-    assert calls[0][6:] == ['--backend', 'af-mlir', '--dump']
+    assert calls[0][6:] == ['--backend', 'af-mlir']
     report = common.read(job / 'result.json')
     assert report['batch']['complete']
     assert report['batch']['total'] == 2
@@ -200,3 +199,21 @@ def test_private_policy_rejection(batch):
     common.write(job/'request.json',{'seeds':['123','456'],'backends':['cpu','af-mlir'],'no_upload':True})
     with pytest.raises(common.WorkflowError,match='did not honor no_upload'):m.execute(job)
     assert common.read(job/'result.json')['afx_request_id']=='batch-id'
+
+
+@pytest.mark.parametrize("dump", [None, False, True])
+def test_dump_is_controlled_by_request(batch, dump):
+    job, receipt, attempts, calls = batch
+    request = common.read(job / 'request.json')
+    if dump is not None:
+        request['dump'] = dump
+    common.write(job / 'request.json', request)
+    m.execute(job)
+    assert ('--dump' in calls[0]) is (dump is True)
+    assert common.read(job / 'result.json')['dump_enabled'] is (dump is True)
+
+
+@pytest.mark.parametrize("dump", [None, 1, "true"])
+def test_dump_request_requires_boolean(cfg, dump):
+    with pytest.raises(common.WorkflowError, match='dump must be boolean'):
+        m.validate_options(cfg, {'seeds': ['123'], 'dump': dump})

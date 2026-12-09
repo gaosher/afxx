@@ -178,7 +178,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 
 ## 7. 部署与复跑
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(no_upload=true)`；平台 verify 不受影响。
+复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(dump=true, no_upload=true)`；dump 仅由本次 CLI/MCP 参数控制，默认关闭；平台 verify 不受影响。
 
 ### `deploy`
 

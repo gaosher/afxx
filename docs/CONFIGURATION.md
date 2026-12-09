@@ -48,7 +48,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | `python_env.state_dir` | `<afxx_root>/workflow-env-state` |
 | `replay.results_dir` | `<afxx_root>/workflow-results` |
 | 编译并行度 | `build.jobs` 配置正整数时直接使用；留空或省略时按远端有效 CPU 核数自动计算，最多 32，失败回退到 8 |
-| `replay.batch_timeout_seconds` / `dump` | 300 / false |
+| `replay.batch_timeout_seconds` | 300 |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
 Python 3.11 由工具自动准备；LLVM 和 LLD 仍由远端提供。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
@@ -180,7 +180,7 @@ AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 
 
 AFXX workflow_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `replay evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+dump 默认关闭，仅由 CLI `--dump` 或 MCP `dump=true` 为本次复跑开启。配置不再接受 `replay.dump`，旧配置需删除该项。使用 `replay evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
 seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay.devices` 或 `replay.workers` 配置。编译线程由 AFX 管理，AFXX 不接受 `replay.compile_threads` 配置；batch_timeout_seconds 限制单 seed 提交及等待时间，超时保留回执，不自动重提。
 
@@ -275,7 +275,7 @@ python_env:
 | 安装或状态目录不可写 | `afxx_root`、`local.state_dir`、`python_env.python_dir`、`python_env.state_dir`；迁移历史任务目录前先核对已有记录 |
 | CANN 路径或驱动动态库缺失 | `cann.install_root`、`cann.driver_library_dirs`；仅在自动探测失败且确认实际路径后覆盖 |
 | 源码同步范围不符 | `sync.include_ignored_paths`、`sync.exclude_paths` |
-| 复跑超时或需要默认采集 dump | `replay.batch_timeout_seconds`、`replay.dump` |
+| 复跑超时 | `replay.batch_timeout_seconds` |
 
 修改配置只影响后续新任务；历史任务查询仍使用冻结配置。不要为绕过校验随意指向另一套 Python/CANN；失败 init 的恢复先确认原任务已结束。
 

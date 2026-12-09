@@ -14,6 +14,7 @@ TERMINAL = {'completed', 'cancelled', 'interrupted'}
 
 
 def validate_options(c, request):
+    common.require_code(isinstance(request.get('dump', False), bool), 'INVALID_ARGUMENT', 'dump must be boolean')
     backends = request.get('backends')
     common.require_code(backends is None or (isinstance(backends, list) and bool(backends)
                         and all(isinstance(b, str) and b in replay.BACKENDS for b in backends)
@@ -135,7 +136,7 @@ def execute(job):
     references = []
     deadline = time.monotonic() + c['replay']['batch_timeout_seconds']
     common.update_record(job / 'result.json', execution_mode='client_replay', client_home=str(home),
-                         results_dir=str(job), dump_enabled=c['replay']['dump'])
+                         results_dir=str(job), dump_enabled=request.get('dump', False))
 
     def collect(value):
         nonlocal references
@@ -184,7 +185,7 @@ def execute(job):
     if receipt is None:
         common.require_code(previous.get('submission_state') not in ('submitting', 'unknown'),
                             'REPLAY_SUBMISSION_UNKNOWN', 'submission response missing; inspect replay-submit.log; do not resubmit')
-        argv = command(sys.executable, list(seeds), dump=c['replay']['dump'], backends=backends,
+        argv = command(sys.executable, list(seeds), dump=request.get('dump', False), backends=backends,
                        database=local_database, no_upload=no_upload)
         common.phase(job, 'replay_submit')
         common.update_record(job / 'result.json', submission_state='submitting', submission_command=argv,
