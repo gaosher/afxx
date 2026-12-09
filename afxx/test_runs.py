@@ -23,3 +23,8 @@ def status(c, workflow_id, run=None, full=False):
 def list_runs(c, workflow_id):
     c = run_groups.history_config(c, workflow_id, 'test')
     return {'workflow_id': workflow_id, 'runs': [view(c, entry) for entry in run_groups.load(c, workflow_id, 'test')['runs']]}
+
+
+def wait(c, workflow_id, run=None, *, timeout=None):
+    from afxx.run_wait import wait_for_run
+    return wait_for_run(c, workflow_id, run, kind="test", timeout=timeout)

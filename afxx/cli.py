@@ -232,14 +232,17 @@ def parse_arguments():
             cmd.add_argument("--module", choices=["mlir"], default=None)
             cmd.add_argument("--suite", choices=["all", "ut", "st"], default=None)
             history = cmd.add_subparsers(dest="test_action")
-            for action in ("list", "status"):
+            for action in ("list", "status", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="test-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
                 query.add_argument("--workflow-id", required=True)
-                if action == "status":
+                if action in ("status", "wait"):
                     query.add_argument("--run", type=int)
+                if action == "status":
                     query.add_argument("--full", action="store_true")
+                if action == "wait":
+                    query.add_argument("--timeout", type=float, help="等待总秒数；省略则持续等待，超时不取消测试")
         if name == "check":
             cmd.add_argument("--full", action="store_true", help="展开环境与全部包版本；公共安装路径合并，来源用 --package 查询")
             cmd.add_argument("--package", help="查询单个 Python 包的安装位置、来源和归档哈希；支持名称大小写及 -/_ 别名")
@@ -489,6 +492,8 @@ def main():
         return query_views.environment_check(report, full=args.full, package=args.package)
     if args.command.startswith("test-"):
         workflow_jobs.local_preflight("status")
+        if args.command == "test-wait":
+            return test_runs.wait(c, args.workflow_id, args.run, timeout=args.timeout)
         return test_runs.list_runs(c, args.workflow_id) if args.command == "test-list" else test_runs.status(c, args.workflow_id, args.run, full=args.full)
     if args.command.startswith("deploy-"):
         workflow_jobs.local_preflight("status")

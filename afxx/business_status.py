@@ -170,7 +170,7 @@ def enrich(payload, context=None):
             kind = (data.get("command") or "").split(" ")[0]
             query = next_query(kind, data, summary, context)
         return dict(payload, summary=summary, next_query=query)
-    supported = {"test", "test status", "deploy", "deploy status", "deploy wait", "replay", "replay status",
+    supported = {"test", "test status", "test wait", "deploy", "deploy status", "deploy wait", "replay", "replay status",
                  "verify submit", "verify status", "verify wait", "env status", "env", "init", "update", "env init", "env update"}
     if command.startswith("client "):
         # Client lifecycle is distinct from task execution: idle can be a completed start.

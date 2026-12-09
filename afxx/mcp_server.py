@@ -26,6 +26,7 @@ Command = Literal[
     "test",
     "test list",
     "test status",
+    "test wait",
     "deploy",
     "deploy list",
     "deploy status",
@@ -96,7 +97,7 @@ async def invoke(arguments):
     return process.returncode, stdout.decode("utf-8", errors="replace")
 
 
-LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy", "test",
+LONG_COMMANDS = {"test wait", "deploy wait", "verify wait", "env init", "env update", "deploy", "test",
                  "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
@@ -165,7 +166,7 @@ def create_server(default_config=None):
         "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_run(command='env status', arguments=['--job-id', ID]) for environment tasks; use business status tools such as "
         "afxx_verify(action=status) next. Replay returns workflow_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
-        "Restart and verify remain separate explicit actions."))
+        "Deploy wait supports blocking=True with wait_timeout up to 300 seconds; resume the same operation_id and request after call timeout. Restart and verify remain separate explicit actions."))
 
     async def dispatch(command, arguments=None, config=None, workflow_id=None, request_key=None, operation_id=None):
         arguments = list(arguments or [])
@@ -185,7 +186,7 @@ def create_server(default_config=None):
         environment_command = command in ("env init", "env update", "env check")
         current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
-        grouped = command in {"test", "test list", "test status", "deploy", "deploy list", "deploy status", "deploy wait",
+        grouped = command in {"test", "test list", "test status", "test wait", "deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status",
                               "replay evidence list", "replay evidence read"}
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
@@ -274,7 +275,7 @@ def create_server(default_config=None):
                         run: int | None = None, full: bool = False, config: str | None = None) -> CallToolResult:
         """Run run_autofuse_test.sh in the configured NPU environment, without installation or result upload.
         submit snapshots source and returns an operation_id; query operation_status for workflow_id/run,
-        then action=status for the test outcome. Configured toolchain and adaptive/configured jobs are reused.
+        then afxx_test_wait for the test outcome (blocking=True avoids repeated status polling). Configured toolchain and adaptive/configured jobs are reused.
         module defaults to mlir; suite defaults to all (UT, lit, ST, E2E). ut selects UT/lit; st selects ST/E2E.
         source overrides local.source_dir only for this run. Each submission allocates a new test run.
         Script success is not an individual-test pass/skip count; inspect logs for detailed coverage.
@@ -333,23 +334,56 @@ def create_server(default_config=None):
             args += ["--ignore-client"]
         return await dispatch("deploy",args,config,workflow_id)
 
-    @server.tool()
-    async def afxx_deploy_wait(workflow_id: WorkflowId, operation_id: OperationId,
-                               run: Annotated[int, Field(ge=1)] | None = None,
-                               timeout: Annotated[float, Field(gt=0)] | None = None,
-                               config: str | None = None) -> CallToolResult:
-        """Wait for a fixed deploy run, polling compact status every 60s in a local worker.
-        workflow_id is the deploy group; operation_id is the idempotent waiter receipt key.
-        Omitted run selects latest once when the worker starts. Returns an operation receipt;
-        query afxx_operation_status sparingly. Inspect result.data.passed, not just completed.
-        Timeout or interruption never cancels deployment. No package installation is triggered.
-        """
+    async def wait_for_group(command, workflow_id, operation_id, run, timeout, config, blocking, wait_timeout):
         args = ["--workflow-id", workflow_id]
         if run is not None:
             args += ["--run", str(run)]
         if timeout is not None:
             args += ["--timeout", str(timeout)]
-        return await dispatch("deploy wait", args, config, operation_id=operation_id)
+        receipt = await dispatch(command, args, config, operation_id=operation_id)
+        if blocking and not receipt.isError:
+            try:
+                payload = await mcp_operations.wait(operation_id, wait_timeout, receipt.structuredContent)
+            except (OSError, ValueError) as error:
+                return tool_result(envelope(command, "OPERATION_STORAGE_ERROR", str(error)))
+            return tool_result(payload)
+        return receipt
+
+    @server.tool()
+    async def afxx_deploy_wait(workflow_id: WorkflowId, operation_id: OperationId,
+                               run: Annotated[int, Field(ge=1)] | None = None,
+                               timeout: Annotated[float, Field(gt=0)] | None = None,
+                               config: str | None = None,
+                               blocking: bool = False,
+                               wait_timeout: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 300) -> CallToolResult:
+        """Wait for a fixed deploy run in a durable local worker (background by default).
+        blocking=True waits for this receipt up to wait_timeout seconds (maximum 300).
+        Completion returns the receipt with its result; call timeout returns the same operation_id.
+        Resume with the same operation_id and identical workflow/run/config/timeout arguments;
+        blocking and wait_timeout may change without creating another worker.
+        timeout limits the CLI waiter lifetime, not this MCP call; omit it to keep the worker waiting.
+        Unknown state returns immediately for recovery. Disconnect never cancels deployment or worker.
+        Omitted run selects latest once when the worker starts. Check the business result, not only completed.
+        """
+        return await wait_for_group("deploy wait", workflow_id, operation_id, run, timeout, config, blocking, wait_timeout)
+
+    @server.tool()
+    async def afxx_test_wait(workflow_id: WorkflowId, operation_id: OperationId,
+                               run: Annotated[int, Field(ge=1)] | None = None,
+                               timeout: Annotated[float, Field(gt=0)] | None = None,
+                               config: str | None = None,
+                               blocking: bool = False,
+                               wait_timeout: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 300) -> CallToolResult:
+        """Wait for a fixed test run in a durable local worker (background by default).
+        blocking=True waits for this receipt up to wait_timeout seconds (maximum 300).
+        Completion returns the receipt with its result; call timeout returns the same operation_id.
+        Resume with the same operation_id and identical workflow/run/config/timeout arguments;
+        blocking and wait_timeout may change without creating another worker.
+        timeout limits the CLI waiter lifetime, not this MCP call; omit it to keep the worker waiting.
+        Unknown state returns immediately for recovery. Disconnect never cancels test or worker.
+        Omitted run selects latest once when the worker starts. Check the business result, not only completed.
+        """
+        return await wait_for_group("test wait", workflow_id, operation_id, run, timeout, config, blocking, wait_timeout)
 
     @server.tool()
     async def afxx_replay(workflow_id: WorkflowId, seed: str | None = None,

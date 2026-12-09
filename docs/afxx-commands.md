@@ -333,7 +333,8 @@ MCP 与 CLI 共用命令实现。优先使用结构化工具，不需要拼命�
 | 工具 | 主要参数 |
 | --- | --- |
 | afxx_deploy | workflow_id、dry_run |
-| afxx_deploy_wait | workflow_id、operation_id，选填 run、timeout |
+| afxx_test_wait | workflow_id、operation_id，选填 run、timeout、blocking、wait_timeout |
+| afxx_deploy_wait | workflow_id、operation_id，选填 run、timeout、blocking、wait_timeout |
 | afxx_replay | workflow_id、seed / seeds_file（二选一）、backends、dump |
 | afxx_client | action=status/start/stop/restart、operation_id（变更操作必填）、timeout |
 | afxx_issue | action=claim/preview/release、issue_id（必填）；其余参数按 action 校验 |
@@ -776,7 +777,7 @@ MCP 使用 afxx_client(action="fuzz-start|fuzz-stop|retest-start|retest-stop", o
 
 afxx_deploy、afxx_replay 均支持 action="submit|list|status"，默认 submit，保留原提交行为。list 传 workflow_id；status 传 workflow_id，可选 run（默认最新）和 full。查询不接受 source/seed/dump 等提交参数；list 不接受 run/full。查询与 CLI 共用实现，不提交新任务，不产生异步操作回执。
 
-deploy 等待仍用 afxx_deploy_wait；修复组查询使用上述工具，环境任务使用 afxx_run 调用 env status。
+deploy 等待使用 afxx_deploy_wait，默认后台返回回执。`blocking=true` 时最多等待 `wait_timeout` 秒（默认 300，范围 0 < 值 ≤ 300），完成即返回含结果的回执，否则返回原 operation_id；unknown 立即返回供恢复。继续等待须保持 operation_id、workflow_id、run、config 和 timeout 不变，blocking/wait_timeout 可调整，不新增等待器。`timeout` 是 CLI 等待器总时限，与单次调用等待时长不同；省略则持续等到部署终态。调用断开不取消后台等待器或部署。修复组查询使用上述工具，环境任务使用 afxx_run 调用 env status。
 
 环境更新的任务 ID 包含所选组件，例如 `ENV-UPDATE-AFX-<UTC时间戳>`、`ENV-UPDATE-TORCH-NPU-<后缀>`、`ENV-UPDATE-CANN-OPS-<后缀>`。多组件按 TORCH、TORCH-NPU、AFX、TRITON-ASCEND、CANN、OPS 固定顺序组合；初始化仍使用 `ENV-INIT-<后缀>`。历史 ID 查询不变。
 
@@ -812,9 +813,16 @@ AFXX 冻结并同步本次源码，复用运行环境注入和配置并行度（
 执行 `bash scripts/test/run_autofuse_test.sh -m mlir -j <jobs>`。要求 build.enable_mlir=true。
 不安装包、不操作 client、不上传测试结果；同步和测试持有与 deploy 相同的源码锁。
 CLI 默认跟随至结束；断线通过 workflow_id/run 查询，不能为等待结果重复提交。
-MCP `afxx_test` 返回操作回执，先查 operation_status，再查 action=status 的固定 run。
+MCP `afxx_test` 返回操作回执，先查 operation_status 取得 run，再用 afxx_test_wait 等待固定轮次；日志及详情按需使用 action=status。
 状态中的 passed 表示脚本成功退出，单例通过/跳过详情见 job.log，不从退出码推算用例数量。
 --source 仅覆盖本次运行，不修改默认配置；未提交源码也包含在快照内。
+
+### 测试等待
+
+`afxx test wait --workflow-id <ID> --run <N>` 固定测试轮次，每 60 秒查询摘要，不跟随 job.log；`--timeout` 限制等待器总时长，省略则持续等待。超时或中断不取消测试。
+
+MCP 使用 `afxx_test_wait(workflow_id=..., run=..., operation_id=..., blocking=true, wait_timeout=300)`。默认后台模式立即返回回执；阻塞模式最多等待 300 秒，完成即返回，超时返回原 operation_id。继续等待时沿用同一 ID、run、配置及 timeout，不新建等待器；blocking 和 wait_timeout 可调整。日志按需通过 test status 查询。
+
 
 ### test / deploy 共用源码工作区
 

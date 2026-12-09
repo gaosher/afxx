@@ -373,7 +373,8 @@ def test_consolidated_tool_inventory():
     assert 'afxx_deploy_wait' in names
     assert 'afxx_test' in names
     assert 'afxx_job_status' not in names
-    assert len(names)==14
+    assert 'afxx_test_wait' in names
+    assert len(names)==15
 
 
 def test_verify_check_mcp_is_direct_readonly(monkeypatch):
@@ -745,3 +746,93 @@ def test_deploy_ci_arguments_and_read_rejection(monkeypatch):
     assert '--ci-package' in seen[0][0][1]
     assert '--confirm-package' in seen[0][0][1]
     assert call(m.create_server(), 'afxx_deploy', dict(workflow_id='pr3175', action='status', ci_package=True)).isError
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_blocking_timeout_and_resume(monkeypatch, wait_tool):
+    submissions = []
+    payload = {'ok': True, 'command': 'mcp operation',
+               'data': {'operation_id': 'wait-1', 'state': 'pending'}, 'error': None}
+    def submit(*args):
+        submissions.append(args)
+        return payload
+    monkeypatch.setattr(op, 'submit', submit)
+    monkeypatch.setattr(op, 'status', lambda identity: payload)
+    server = m.create_server('/config')
+    args = dict(workflow_id='repair', operation_id='wait-1', run=1)
+    first = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=0.01))
+    assert first.structuredContent['data'] == {'operation_id': 'wait-1', 'state': 'pending'}
+    payload = {**payload, 'data': {'operation_id': 'wait-1', 'state': 'completed',
+                                 'result': {'ok': False, 'error': {'code': 'BUILD_FAILED'}}}}
+    second = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=300))
+    assert second.structuredContent['data']['result']['ok'] is False
+    assert submissions[0] == submissions[1]  # Same durable request, irrespective of call wait budget.
+    assert '--timeout' not in submissions[0][1]
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_background_does_not_wait(monkeypatch, wait_tool):
+    monkeypatch.setattr(op, 'submit', lambda *args: {'ok': True, 'data': {'state': 'pending'}, 'error': None})
+    async def forbidden(*args):
+        pytest.fail('background mode must return immediately')
+    monkeypatch.setattr(op, 'wait', forbidden)
+    call(m.create_server('/config'), wait_tool, dict(workflow_id='repair', operation_id='wait-1'))
+
+
+@pytest.mark.parametrize('seconds', [0, -1, 301, float('inf'), float('nan')])
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_rejects_invalid_call_budget(monkeypatch, seconds, wait_tool):
+    monkeypatch.setattr(op, 'submit', lambda *args: pytest.fail('invalid budget must not submit'))
+    with pytest.raises(Exception, match='wait_timeout'):
+        call(m.create_server(), wait_tool, dict(workflow_id='repair', operation_id='wait-1',
+                                                      blocking=True, wait_timeout=seconds))
+
+
+def test_receipt_wait_completes_and_preserves_result(monkeypatch):
+    pending = {'ok': True, 'data': {'state': 'pending', 'operation_id': 'wait-1'}}
+    completed = {'ok': True, 'data': {'state': 'completed', 'operation_id': 'wait-1', 'result': {'ok': True}}}
+    monkeypatch.setattr(op, 'status', lambda identity: completed)
+    assert asyncio.run(op.wait('wait-1', 0.01, pending)) == completed
+
+
+@pytest.mark.parametrize('state', ['unknown', 'completed'])
+def test_receipt_wait_returns_nonpending_immediately(monkeypatch, state):
+    payload = {'ok': True, 'data': {'state': state, 'operation_id': 'wait-1'}}
+    monkeypatch.setattr(op, 'status', lambda *args: pytest.fail('must not poll'))
+    assert asyncio.run(op.wait('wait-1', 300, payload)) == payload
+
+
+def test_receipt_wait_cancellation_leaves_operation_available(monkeypatch):
+    payload = {'ok': True, 'data': {'state': 'pending', 'operation_id': 'wait-1'}}
+    monkeypatch.setattr(op, 'status', lambda identity: payload)
+    async def scenario():
+        task = asyncio.create_task(op.wait('wait-1', 300, payload))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert op.status('wait-1') == payload
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_blocking_wait_reuses_durable_worker_and_rejects_changed_run(tmp_path, monkeypatch, wait_tool):
+    monkeypatch.setattr(op, 'root', lambda: tmp_path/'receipts')
+    launches = []
+    class Child:
+        pid = 123
+        def poll(self):
+            return None
+    monkeypatch.setattr(op.subprocess, 'Popen', lambda *a, **k: launches.append(a) or Child())
+    monkeypatch.setattr(op, 'status', lambda identity: {'ok': True, 'command': 'mcp operation',
+                        'data': {'operation_id': identity, 'state': 'pending'}, 'error': None})
+    monkeypatch.setattr(op, '_CHILDREN', [])
+    server = m.create_server(str(tmp_path/'config'))
+    args = dict(workflow_id='repair', operation_id='wait-durable', run=1)
+    call(server, wait_tool, args)
+    resumed = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=0.01))
+    assert resumed.structuredContent['data']['operation_id'] == 'wait-durable'
+    assert len(launches) == 1
+    conflict = call(server, wait_tool, dict(**{**args, 'run': 2}, blocking=True))
+    assert conflict.structuredContent['error']['code'] == 'REQUEST_CONFLICT'
+    assert len(launches) == 1
