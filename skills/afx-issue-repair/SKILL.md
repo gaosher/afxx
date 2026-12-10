@@ -12,7 +12,7 @@ description: 编排 AFX issue 的领取、定位、修复、测试部署、全�
 - 公共步骤在本流程执行，类型差异按需读取对应 reference；沿用同一任务记录。总结调用 [afx-issue-summary](../afx-issue-summary/SKILL.md)。
 - 帮助查询优先用 `afxx_help(command=<命令>)`，无对应 MCP 工具时用 `afxx <命令> --help`；操作默认优先 MCP；参数以当前帮助及工具 schema 为准。
 - 使用用户指定配置，默认 `~/.config/afxx/config.yaml`；记录绝对路径，后续 CLI 传 `--config`、MCP 传 `config`。展示环境、源码目录及平台地址，不输出 token；缺少配置时请求配置路径或引导 `afxx config init`，不擅自替换环境或凭据。
-- 已有任务从当前阶段继续，不重新领取或切回基线；沿用原工作区、固定基线、worktree 和任务记录。同一修复沿用 workflow_id，默认取 issue ID；保存各阶段源码、包身份、轮次和证据。
+- 已有任务从当前阶段继续，不重新领取或切回基线；沿用原工作区、首次复现基线、worktree 和任务记录。同一修复沿用 workflow_id，默认取 issue ID；保存各阶段源码、包身份、轮次和证据。
 - 完整修复请求包含领取、部署、验证、本地 commit，以及用户选择创建 PR 时的推送、PR 和评论触发流水线。不自动合并或关闭 issue；仅讨论流程时不执行写操作。
 - 开始时说明平台与数据范围：定位及本地验证不上传，PR 上传修复代码及必要说明，verify 提交平台验证。已有授权不重复询问，范围扩大时核对授权。
 
@@ -58,17 +58,23 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 
 根据用户说明、失败阶段和实际证据确定问题类型，按类型读取复现条件与取证要求：[功能](references/functional.md#复现条件与取证要求)、[精度](references/accuracy.md#复现条件与取证要求)、[性能](references/performance.md#复现条件与取证要求)；未实现时记录缺口并暂停。类型不明确时先询问。
 
-1. 首次基线复现选择最多 15 个不同 seed（不足则全选），最好能覆盖不同算子组合、dtype 和 shape。本地或平台验证失败时，使用失败用例记录的 seed 和后端复跑，使用原候选包。不修改用例及通过标准。
+平台失败反馈按[平台取证](references/platform-evidence.md#获取证据)读取执行摘要和 diagnostics；已有失败 exec_uuid 时直接复用。
+
+1. 首次基线复现选择最多 15 个不同 seed（不足则全选），最好能覆盖不同算子组合、dtype 和 shape。使用用例记录的输入和后端，固定本轮选定的代码包，不修改用例及通过标准。本地或平台验证失败时，只复跑指定失败用例，使用原候选包。
 2. 优先调用 `afxx_replay(action="submit", workflow_id=..., seeds_file=<用例列表绝对路径>, backends=[<指定后端>], dump=true, no_upload=true)`；无对应工具时执行`afxx replay --workflow-id <workflow-id> --seeds-file <用例列表绝对路径> --backend <指定后端> --dump --no-upload`
 
 非 nnsmith 用例按上述复现要求执行；缺少复现方式时先补齐。
 
-3. 固定返回的 run，用 `afxx_replay(action="status", workflow_id=..., run=...)` 读取结果；无对应工具时用 `afxx replay status --workflow-id <workflow-id> --run <run>`。保存源码/包身份和逐例结果；复现判定见 [功能](references/functional.md#复现判定)、[精度](references/accuracy.md#复现判定)、[性能](references/performance.md#复现判定)；判定依据未补齐时记录缺口，不自行推断；`state=success` 不代表用例全部通过。超时或断线先查原 run，不重复提交。
+3. 固定返回的 run，用 `afxx_replay(action="status", workflow_id=..., run=...)` 读取结果；无对应工具时用 `afxx replay status --workflow-id <workflow-id> --run <run>`。保存设备、源码/包身份、逐例结果及 seed/task/attempt/backend 关联；复现判定见 [功能](references/functional.md#复现判定)、[精度](references/accuracy.md#复现判定)、[性能](references/performance.md#复现判定)；判定依据未补齐时记录缺口，不自行推断；`state=success` 不代表用例全部通过。超时或断线先查原 run，不重复提交。
 4. 判定依据不足时暂停结果流转；已有明确判定时：复现原问题则按[定位与测试步骤](#24-定位修改与测试)取证定位；全部通过则记录“本批用例全部通过，未复现原问题”，按类型验收要求进入[本地验收执行](#25-本地验收执行)，不以抽样通过认定解决。无覆盖或其他错误先核实差异；无执行阻塞且仍未复现时进入本地验收，无法消除阻塞则暂停。
 
 ### 2.4 定位、修改与测试
 
-先按[复跑证据清单](references/replay-evidence.md#dump-与分页)读取固定 run 的实际 IR 和日志，根因分析方法见 [功能](references/functional.md#根因分析)、[精度](references/accuracy.md#根因分析)、[性能](references/performance.md#根因分析)；证据不足继续取证，受阻则暂停。根因确认后按仓库规范完成最小完整修复并补充必要测试用例，记录依据及预期行为；仅修改 graph-autofusion，不按 seed 硬编码或改变验收标准，仓外问题记录遗留项。没有新证据时先补定位，不重复部署或复跑。检视意见先核实：不成立记录依据并回到原检视步骤，成立后修改。
+先按[复跑证据清单](references/replay-evidence.md#dump-与分页)读取固定 run 的实际 IR 和日志，根因分析方法见 [功能](references/functional.md#根因分析)、[精度](references/accuracy.md#根因分析)、[性能](references/performance.md#根因分析)；证据不足继续取证，受阻则暂停。
+
+每轮修改前，在修复 worktree 执行 `git fetch upstream master` 和 `git rebase upstream/master`，记录本次上游 SHA；先保存本次未提交改动，rebase 后恢复，不覆盖用户修改。发生冲突时结合上游变更与修复意图解决冲突，执行 `git rebase --continue`；获取失败或无法确定冲突解决方式时报告并暂停。保留已有复现证据和根因结论；rebase 后检查上游变更及冲突处理是否影响相关代码，仅对受影响的结论补充验证。最终测试、部署和全量验收使用 rebase 后的源码。
+
+根因确认后，按仓库规范完成最小完整修复并补充必要测试用例，记录依据及预期行为；仅修改 graph-autofusion，不按 seed 硬编码或改变验收标准，仓外问题记录遗留项。没有新证据时先补定位，不重复部署或复跑。检视意见先核实：不成立记录依据并回到原检视步骤，成立后修改。
 
 回归测试覆盖原失败路径；MLIR 默认运行全部测试套件。
 
@@ -76,7 +82,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 2. 用 `afxx_test_wait(workflow_id=..., run=..., operation_id=<固定等待ID>, blocking=true, wait_timeout=<等待秒数>)` 等待；单次取环境允许的最大时长，上限 300 秒，不设置 `timeout`。pending 时沿用同一等待 ID 和 run 继续，不另查状态；无对应工具时执行 `afxx test wait --workflow-id <workflow-id> --run <run>`，等待同一会话。断线先核实原任务，不重复提交。
 3. 等待结束后检查实际测试结果，日志按需读取。
 
-根据执行结果及 job.log 判断通过、skip 和覆盖；失败继续定位，测试通过且覆盖满足要求后，有源码修改则按[第 2.2 步：部署](#22-部署)部署候选；无修改则沿用当前包及有效验收结果，不重复部署。尚未完成全量验收时进入[第 2.5 步：本地验收执行](#25-本地验收执行)，已完成则进入[第 3 步：生成总结草稿](#3-生成总结草稿)。
+根据执行结果及 job.log 判断通过、skip 和覆盖；失败继续定位，测试通过且覆盖满足要求后，源码相对当前部署有变化（含 rebase 带入的变更）则按[第 2.2 步：部署](#22-部署)部署候选；源码一致时沿用当前包及有效验收结果。尚未完成全量验收时进入[第 2.5 步：本地验收执行](#25-本地验收执行)，已完成则进入[第 3 步：生成总结草稿](#3-生成总结草稿)。
 
 ### 2.5 本地验收执行
 
@@ -87,7 +93,8 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 固定返回的 run，用 `afxx_replay(action="status", workflow_id=..., run=...)` 查询；无对应工具时用 `afxx replay status --workflow-id <workflow-id> --run <run>`。核对逐例结果、源码/包身份和完整覆盖，不以流程成功代替用例验收。当前包已有完整清单的有效通过证据时可复用。
 
 按问题类型验收标准（[功能](references/functional.md#验收标准)、[精度](references/accuracy.md#验收标准)、[性能](references/performance.md#验收标准)）判断结果：
-- 不满足验收标准需要继续修复时中断本地验收，返回第 2.3 步：开dump复跑当前失败用例，修复并部署后重新全量验收；
+
+- 不满足验收标准需要继续修复时中断本地验收，返回[第 2.3 步：复跑](#23-复跑)，开启 dump 复跑当前失败用例，修复并部署后重新全量验收；
 - 用例未执行、结果缺失或失败原因无法确定时，先查询执行结果进行定位；仍无法判断则暂停。
 - 全量验收及必要测试完成，且结果满足对应类型验收标准后，进入[第 3 步：生成总结草稿](#3-生成总结草稿)；
 
@@ -104,7 +111,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 ### 4.1 确认源码修改
 
 - 无修改：记录提交、PR、流水线和平台检视不适用，直接进入[第 4.3 步：用户检视与意见处理](#43-用户检视与意见处理)，仅处理已有意见，不主动要求代码检视。
-- 有修改：仅暂存并 commit 本次修复及必要测试，不包含总结或无关修改；核对提交内容与部署源码清单一致，保存提交 SHA。获取最新 upstream/develop 并记录 SHA，用 `git merge-tree --write-tree upstream/develop HEAD` 检查冲突；用 `git diff --name-only --no-renames <本轮基线SHA> HEAD` 检查全部修改路径（含删除及重命名前后路径），须位于 `autofuse/mlir/`。跳过 PR 也须完成这两项检查；检查失败则暂停后续流程并报告，不实际 merge/rebase 或丢弃改动。
+- 有修改：仅暂存并 commit 本次修复及必要测试，不包含总结或无关修改；核对提交内容与部署源码清单一致，保存提交 SHA。获取最新 upstream/develop 并记录 SHA，用 `git merge-tree --write-tree upstream/develop HEAD` 检查冲突；用 `git diff --name-only --no-renames <最近一次rebase的上游SHA> HEAD`（尚未 rebase 时使用首次基线 SHA）检查全部修改路径（含删除及重命名前后路径），须位于 `autofuse/mlir/`。跳过 PR 也须完成这两项检查；检查失败则暂停后续流程并报告，不为该检查实际 merge/rebase 到 develop 或丢弃改动。
 
 ### 4.2 可选 PR 与平台检视
 
@@ -144,7 +151,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 
 ### 6.1 确认结论
 
-区分“错误原因改变、修复可接受”与“平台验证及回归通过”。交付内容须与验证部署一致；有 PR 时交付 SHA 等于 PR head，无源码修改时使用已验证基线 SHA。复用已有提交；代码再次变化则返回[第 2 步：选择类型并执行技术闭环](#2-选择类型并执行技术闭环)，沿用用户是否创建 PR 的决定。
+区分“错误原因改变、修复可接受”与“平台验证及回归通过”。交付内容须与验证部署一致；有 PR 时交付 SHA 等于 PR head，无修复改动时使用最终已验证源码 SHA。复用已有提交；代码再次变化则返回[第 2 步：选择类型并执行技术闭环](#2-选择类型并执行技术闭环)，沿用用户是否创建 PR 的决定。
 
 
 ### 6.2 补齐总结并定稿

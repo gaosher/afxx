@@ -2,7 +2,7 @@
 
 ## 复现条件与取证要求
 
-开启 dump，采集实际 IR、日志和 seed/task/attempt/backend 关联；按[复跑证据清单](replay-evidence.md#dump-与分页)读取固定 run 的证据。
+记录失败阶段、关键错误日志及对应的实际 IR，用于核对违反的语义约束。
 
 ## 复现判定
 
