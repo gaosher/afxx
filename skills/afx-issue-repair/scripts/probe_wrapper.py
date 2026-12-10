@@ -10,6 +10,8 @@ from pathlib import Path
 import runpy
 import sys
 
+from tensor_compare import compare, json_value
+
 
 def instrument(source, probes):
     lines = source.splitlines(keepends=True)
@@ -48,50 +50,6 @@ def instrument(source, probes):
     )
 
 
-def logical_chunk(torch, tensor, start, end):
-    if tensor.ndim == 0:
-        return tensor.unsqueeze(0)
-    indices = torch.arange(start, end, device=tensor.device)
-    return tensor[torch.unravel_index(indices, tensor.shape)]
-
-
-def compare(torch, actual, expected, *, atol, rtol):
-    if actual.shape != expected.shape or actual.dtype != expected.dtype:
-        return {
-            "passed": False,
-            "actual_shape": list(actual.shape), "expected_shape": list(expected.shape),
-            "actual_dtype": str(actual.dtype), "expected_dtype": str(expected.dtype),
-        }
-
-    mismatches, max_finite_abs = 0, None
-    for start in range(0, actual.numel(), 65536):
-        end = min(start + 65536, actual.numel())
-        left = logical_chunk(torch, actual, start, end).cpu()
-        right = logical_chunk(torch, expected, start, end).cpu()
-        if left.is_floating_point() or left.is_complex():
-            equal = torch.isclose(left, right, atol=atol, rtol=rtol, equal_nan=True)
-            finite = torch.isfinite(left) & torch.isfinite(right)
-            if finite.any():
-                dtype = torch.complex128 if left.is_complex() else torch.float64
-                error = (left[finite].to(dtype) - right[finite].to(dtype)).abs().max().item()
-                max_finite_abs = max(max_finite_abs or 0, error)
-        else:
-            equal = left == right
-        mismatches += int((~equal).sum())
-    return {
-        "passed": mismatches == 0, "elements": actual.numel(),
-        "mismatches": mismatches, "max_finite_abs": json_value(max_finite_abs),
-    }
-
-
-def json_value(value):
-    if isinstance(value, complex):
-        return [json_value(value.real), json_value(value.imag)]
-    if isinstance(value, float) and not math.isfinite(value):
-        return str(value)
-    return value
-
-
 def sample(torch, tensor, coords):
     if not coords:
         return []
@@ -115,7 +73,7 @@ def sample(torch, tensor, coords):
     ]
 
 
-def run(wrapper, source, setup, probes, atol, rtol):
+def run(wrapper, source, setup, probes, atol, rtol, equal_nan=False, max_examples=32):
     import torch
 
     by_name = {probe["name"]: probe for probe in probes}
@@ -131,6 +89,8 @@ def run(wrapper, source, setup, probes, atol, rtol):
             tensor = value.detach()
             probe = by_name[name]
             record = {
+                "location": {key: probe[key] for key in ("tensor", "anchor", "position")},
+                "reference": probe.get("reference"),
                 "shape": list(tensor.shape), "stride": list(tensor.stride()),
                 "dtype": str(tensor.dtype), "device": str(tensor.device),
                 "storage_offset": tensor.storage_offset(),
@@ -138,7 +98,9 @@ def run(wrapper, source, setup, probes, atol, rtol):
             }
             if "reference" in probe:
                 record["comparison"] = compare(
-                    torch, tensor, references[probe["reference"]], atol=atol, rtol=rtol
+                    torch, tensor, references[probe["reference"]], atol=atol, rtol=rtol, equal_nan=equal_nan,
+                    max_examples=max_examples, error_pattern=probe.get("error_pattern"),
+                    error_ratio=probe.get("error_ratio")
                 )
             captures[name] = record
 
@@ -151,13 +113,18 @@ def run(wrapper, source, setup, probes, atol, rtol):
         if len(outputs) != len(baseline):
             raise ValueError(f"wrapper returned {len(outputs)} outputs, expected {len(baseline)}")
         verification = [
-            compare(torch, actual.detach(), expected, atol=atol, rtol=rtol)
+            compare(torch, actual.detach(), expected, atol=0.0, rtol=0.0, equal_nan=True, max_examples=max_examples)
             for actual, expected in zip(outputs, baseline)
         ]
 
     missing = sorted(by_name.keys() - captures.keys())
-    return {"passed": not missing and all(item["passed"] for item in verification),
-            "probes": captures, "missing_probes": missing, "outputs": verification}
+    comparisons = [record["comparison"] for record in captures.values() if "comparison" in record]
+    return {"observation_complete": not missing,
+            "output_reproduction": {"matched": all(item["matched"] for item in verification),
+                                    "comparisons": verification},
+            "reference_comparisons": {"count": len(comparisons),
+                                      "matched": all(item["matched"] for item in comparisons) if comparisons else None},
+            "probes": captures, "missing_probes": missing}
 
 
 def main():
@@ -167,6 +134,8 @@ def main():
     parser.add_argument("--probes", type=Path, required=True, help="JSON array of probe locations")
     parser.add_argument("--atol", type=float, default=0.0)
     parser.add_argument("--rtol", type=float, default=0.0)
+    parser.add_argument("--equal-nan", action="store_true", help="treat paired NaNs as equal in reference comparisons")
+    parser.add_argument("--max-examples", type=int, choices=range(1, 1025), default=32, metavar="1..1024")
     args = parser.parse_args()
     if any(not math.isfinite(tol) or tol < 0 for tol in (args.atol, args.rtol)):
         parser.error("atol and rtol must be finite and nonnegative")
@@ -176,9 +145,9 @@ def main():
     wrapper = args.wrapper.resolve()
     source = compile(instrument(wrapper.read_text(), probes), str(wrapper), "exec")
     with redirect_stdout(sys.stderr):
-        report = run(wrapper, source, args.setup, probes, args.atol, args.rtol)
+        report = run(wrapper, source, args.setup, probes, args.atol, args.rtol, args.equal_nan, args.max_examples)
     print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
-    return 0 if report["passed"] else 1
+    return 0 if report["observation_complete"] and report["output_reproduction"]["matched"] else 1
 
 
 if __name__ == "__main__":

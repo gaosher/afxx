@@ -12,6 +12,17 @@
 
 ## 根因分析
 
+1. 核对同一输入、shape、dtype、原容差和实际参考后端；平台记录为 CPU 参考失败时补查 eager NPU 结果，记录参考差异，不直接认定解决。
+2. 记录失败输出、超差比例、误差大小、分布及 NaN/Inf，选择观测点，不凭误差表现或算子标签判断根因。
+3. 沿失败输出向上游比较算子、融合子图或内核边界的中间张量，缩小到“输入一致、输出首次不一致”的位置。
+4. 对照该位置的语义、实际 IR 和生成代码，按证据检查索引与布局、类型转换与计算精度、运算顺序、边界处理及数据覆盖。
+5. 每次用最小对照实验验证一个假设。拆图、关闭优化或插桩后确认原误差仍存在，否则仅作线索；无法定位时记录已确认边界和缺失证据。
+6. 说明修改如何消除偏差，补充覆盖该原因的测试。观测点选择、张量对应关系和因果判断由 agent 完成，脚本负责采集与统计。
+
+张量文件可用 [tensor_compare.py](../scripts/tensor_compare.py) 生成诊断报告：`python tensor_compare.py --actual actual.pt --expected expected.pt --atol <绝对容差> --rtol <相对容差>`。输入为 `torch.save` 保存的单个 Tensor；输出比较条件、超差数量及比例、最大有限值绝对误差、NaN/Inf 数量及默认最多 32 个代表超差坐标。浮点/复数使用 `torch.isclose`，整数精确比较；NaN 默认不相等，仅按原比较规则需要时加 `--equal-nan`。这些统计不替代平台验收。
+
+可传 `--error-pattern all|scattered` 和 `--error-ratio '100%'`（也支持 `'<=0.1%'`、`'<100%'` 或 0–1 数值）提供同一输出的平台描述。脚本核对实际分布，差异写入 `sampling.hint_discrepancies`；以实际结果采样：少量超差全部保留，其余分散取点，优先保留最大有限误差和各类非有限值的代表点；离散样本补充逻辑展平顺序中的前后邻点。`--max-examples` 设置上限（1–1024），每个离散样本最多附带两个邻点，`truncated` 表示是否省略超差点。代表点不保证覆盖全部错误模式。
+
 ### 用输出误差定位布局边界
 
 当误差大面积出现、连续或有周期，或者多个失败输出共享张量时，可用索引映射排查布局问题。
@@ -25,16 +36,18 @@ A7448 中，两个失败输出共享 `mul`。生成 wrapper 在 `mul` 启动前�
 
 ### 在已生成的 wrapper 上补采张量
 
-当复跑 dump 缺少交接前后的数值时，在原执行环境用 [probe_wrapper.py](../scripts/probe_wrapper.py) 运行已确认来源的 `output_code.py`。脚本只修改内存副本，保留原调用顺序和 buffer 复用。准备两个小文件：
+当复跑 dump 缺少交接前后的数值时，在原执行环境用 [probe_wrapper.py](../scripts/probe_wrapper.py) 运行已确认来源的 `output_code.py`。脚本只修改内存副本，保留原调用顺序和 buffer 复用。适用于提供 `call(list(args))` 的 wrapper，每个观测点须为唯一的单行语句且只执行一次；不能观察内核内部，采样同步可能改变时序。准备两个小文件：
 
 - `setup.py` 提供 `prepare()`，返回 `(call_args, original_outputs, references)`。参数来自同一次复跑保存的输入，`original_outputs` 是对应 attempt 的原融合输出张量列表，`references` 是可选的中间参考张量字典（无参考时传 `{}`）。设备放置和输入布局应与原执行一致。
-- `probes.json` 是观测点数组。每项写 `name`、`tensor`、`anchor`（wrapper 中单行原语句）、`position`（`before` 或 `after`）和 `coords`（逻辑坐标列表）。需要全量误差统计时再加 `reference` 指向参考字典中的键。脚本在每个点立即取指定坐标，按逻辑坐标分块比较参考，不保留整份快照。原地写入前的值用内核调用前的探针采集。
+- `probes.json` 是观测点数组。每项写 `name`、`tensor`、`anchor`（wrapper 中单行原语句）、`position`（`before` 或 `after`）和 `coords`（逻辑坐标列表）。需要全量误差统计时再加 `reference` 指向参考字典中的键；可选 `error_pattern`、`error_ratio` 只填写该张量对应的描述，不将最终输出的形态套到所有中间张量。脚本在每个点立即取指定坐标，按逻辑坐标分块比较参考，不保留整份快照。原地写入前的值用内核调用前的探针采集。
 
 ```bash
 python probe_wrapper.py --wrapper output_code.py --setup setup.py --probes probes.json
 ```
 
-输出 JSON 含布局、元素偏移、采样值、可选参考比较和原输出复现检查。默认按精确值比较，可用 `--atol` 和 `--rtol` 指定原比较容差。锚点有歧义时在运行前停止，未抓到全部观测点或最终输出与原 dump 发生差异时以非零状态退出。用原输出复现结果判断探针证据能否归因到原失败。
+输出 JSON 分开记录 `observation_complete`（观测点是否齐全）、`output_reproduction.matched`（是否复现原输出）和 `reference_comparisons.matched`（中间参考是否一致，无参考时为 null）。各观测点包含位置、布局、采样值及可选比较报告，共用上述张量比较模块。
+
+`--atol`、`--rtol` 和 `--equal-nan` 仅用于参考比较；原输出复现始终按精确值比较，并将对应位置的 NaN 视为一致。缺少观测点或原输出变化时非零退出；参考不一致仍可正常退出，因为它可能正是定位证据。退出成功不代表精度通过。
 
 ## 验收标准
 
