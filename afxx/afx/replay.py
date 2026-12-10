@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from afxx.evidence_files import evidence_type, file_digest
 
 
 BACKENDS = ("cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir")
@@ -289,40 +290,68 @@ def associate_evidence(evidence, attempts):
     return evidence
 
 
-def read_evidence(job, path, offset, limit, expected_sha256=None):
-    """Read one text artifact, confined to diagnostic roots of this job."""
-    import hashlib
-    report = json.loads((job / "result.json").read_text())
-    results = Path(report["results_dir"])
-    path = Path(path)
-    if offset < 0 or not 1 <= limit <= 65536 or not path.is_absolute() or ".." in path.parts:
-        raise ValueError("invalid path, byte offset or limit (1..65536)")
-    roots = [job / "torch_compile_debug", results / "dump", results / "cache", *shared_dump_roots(job)]
-    allowed = (path == job / "job.log" or (path.parent == job and path.name.startswith("replay-") and path.suffix == ".log")
-               or any(root in path.parents for root in roots))
-    # Other result files are restricted to worker logs, not arbitrary JSON/config.
-    allowed = allowed or (results in path.parents and path.suffix == ".log")
-    if not allowed or path.name == "sync.json" or path.suffix not in {".log", ".txt", ".mlir", ".py", ".cpp", ".cc", ".h", ".json"}:
-        raise ValueError("not a readable diagnostic text artifact of this job")
-    if any(parent.is_symlink() for parent in (path, *path.parents)):
-        raise ValueError("symlink artifacts are not readable")
-    with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else None
-        if digest is None:
-            stream.seek(0)
-            h = hashlib.sha256()
-            for chunk in iter(lambda: stream.read(1048576), b""):
-                h.update(chunk)
-            digest = h.hexdigest()
-        if expected_sha256 is not None and expected_sha256 != digest:
-            raise ValueError("artifact changed; restart reading from offset 0")
-        stream.seek(0, 2)
-        size = stream.tell()
-        stream.seek(offset)
-        data = stream.read(limit)
-    if b"\x00" in data:
-        raise ValueError("binary artifact cannot be read as text")
-    return {"path": str(path), "sha256": digest, "size_bytes": size,
-            "offset": offset, "bytes_read": len(data), "content": data.decode("utf-8", errors="replace"),
-            "next_offset": offset + len(data) if offset + len(data) < size else None,
-            "eof": offset + len(data) >= size}
+def fetch_manifest(job, path, max_bytes=536870912, max_files=10000):
+    import stat
+    job, path = Path(job), Path(path)
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError('path must be absolute without parent traversal')
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError('symlink artifacts are not fetchable')
+    report = json.loads((job / 'result.json').read_text())
+    results = Path(report['results_dir'])
+    roots = [job / 'torch_compile_debug', results / 'dump', results / 'cache', *shared_dump_roots(job)]
+    allowed = any(root == path or root in path.parents for root in roots)
+    allowed = allowed or path == job / 'job.log' or (path.parent == job and path.name.startswith('replay-') and path.suffix == '.log')
+    allowed = allowed or (results in path.parents and path.suffix == '.log' and path.is_file())
+    if not allowed:
+        raise ValueError('not a diagnostic artifact of this replay run')
+    if not path.exists() or not (path.is_file() or path.is_dir()):
+        raise ValueError('artifact is not a regular file or directory')
+    root = path if path.is_dir() else path.parent
+    rows, skipped = [], []
+    batches = diagnostic_manifests(job)
+
+    def add(item):
+        mode = item.lstat().st_mode
+        if not stat.S_ISREG(mode):
+            skipped.append({'path': str(item), 'reason': 'symlink_or_special_file'})
+            return
+        size = item.stat().st_size
+        info = evidence_type(item, size)
+        if not info['fetchable']:
+            skipped.append({'path': str(item), 'reason': info['reason']})
+            return
+        associations = [dict(attempt_id=t['attempt_id'], task_id=t['task_id'], seed=t['seed'],
+                             backend=t['backend'], basis='afx_manifest', reference_path=t['directory'], shape_indices=[])
+                        for batch in batches for t in batch['tasks']
+                        if Path(t['directory']) in item.parents or Path(t['inputs']) in item.parents]
+        rows.append(dict(path=str(item), remote_path=str(item), relative_path=str(item.relative_to(root)),
+                         group='files', size_bytes=size, manifest_associations=associations, **info))
+
+    if path.is_dir():
+        def failed(error):
+            raise error
+        for directory, dirs, names in os.walk(path, followlinks=False, onerror=failed):
+            for name in list(dirs):
+                child = Path(directory) / name
+                if child.is_symlink():
+                    skipped.append({'path': str(child), 'reason': 'symlink'})
+                    dirs.remove(name)
+            dirs.sort()
+            for name in sorted(names):
+                add(Path(directory) / name)
+    else:
+        add(path)
+    total = sum(row['size_bytes'] for row in rows)
+    value = {'remote_path': str(path), 'remote_root': str(root), 'is_directory': path.is_dir(),
+             'file_count': len(rows), 'total_bytes': total, 'files': rows, 'skipped': skipped}
+    if len(rows) > max_files or total > max_bytes:
+        return dict(value, state='limit_exceeded', max_bytes=max_bytes, max_files=max_files, files=[], skipped=[])
+    for row in rows:
+        item = Path(row['path'])
+        if any(p.is_symlink() for p in (item, *item.parents)):
+            raise ValueError('artifact changed to symlink')
+        row['sha256'] = file_digest(item, row['kind'])
+    associated = associate_evidence({'files': rows}, report.get('attempts', []))
+    value['files'] = associated['files']
+    return dict(value, state='complete')

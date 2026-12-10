@@ -7,6 +7,8 @@ import sys
 import pytest
 from afxx.afx import replay
 from afxx import jobs, cli, config, replay_runs
+from afxx.afx.replay import fetch_manifest
+from afxx.evidence_files import file_digest
 
 
 @pytest.fixture
@@ -19,21 +21,18 @@ def scene(tmp_path):
     return job, results
 
 
-def test_read_pages_and_changed_file(scene):
+def test_fetch_manifest_hash_tracks_changed_file(scene):
     job, results = scene
-    path = results / "dump" / "a.mlir"
-    path.write_text("0123456789")
-    first = replay.read_evidence(job, str(path), 0, 4)
-    second = replay.read_evidence(job, str(path), first['next_offset'], 6, first['sha256'])
-    assert first['content'] + second['content'] == path.read_text()
-    assert second['eof'] and second['next_offset'] is None
-    path.write_text("changed")
-    with pytest.raises(ValueError, match="changed"):
-        replay.read_evidence(job, str(path), 4, 6, first['sha256'])
+    path = results / 'dump' / 'a.mlir'
+    path.write_text('0123456789')
+    first = fetch_manifest(job, str(path))
+    assert first['files'][0]['sha256'] == file_digest(path, 'text')
+    path.write_text('changed')
+    assert fetch_manifest(job, str(path))['files'][0]['sha256'] != first['files'][0]['sha256']
 
 
 @pytest.mark.parametrize('location', ['outside', 'config', 'link', 'binary'])
-def test_read_rejects_non_artifact(scene, location):
+def test_fetch_rejects_non_artifact(scene, location):
     job, results = scene
     if location == 'outside':
         path = job.parent / 'secret.log'; path.write_text('secret')
@@ -45,7 +44,7 @@ def test_read_rejects_non_artifact(scene, location):
     else:
         path = results / 'dump' / 'binary.txt'; path.write_bytes(b'abc\x00')
     with pytest.raises(ValueError):
-        replay.read_evidence(job, str(path), 0, 100)
+        fetch_manifest(job, str(path))
 
 
 def test_list_pagination(scene):
@@ -83,17 +82,17 @@ def test_remote_evidence_protocol_runs_without_installed_forge(scene, monkeypatc
         return json.loads(subprocess.check_output([sys.executable, *argv[1:]], text=True, cwd='/tmp'))
     monkeypatch.setattr(jobs, 'remote', remote)
     cfg = {'remote': {'state_dir': str(job.parent)}, 'local': {'state_dir': str(job.parent / 'local')}}
-    assert jobs.query_evidence(cfg, job.name, 'read', path=str(path))['content'] == 'test ir'
+    assert jobs.query_evidence(cfg, job.name, 'fetch', path=str(path))['files'][0]['sha256'] == file_digest(path, 'text')
     listing = jobs.query_evidence(cfg, job.name, 'list')
     assert listing['files'][0]['path'] == str(path)
     assert not any(key.startswith('excerpt') for row in listing['files'] for key in row)
 
 
-@pytest.mark.parametrize('action', ['list', 'read'])
+@pytest.mark.parametrize('action', ['list', 'fetch'])
 def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, action):
     job, results = scene
     args = ['afxx', 'replay', 'evidence', action, '--workflow-id', 'repair', '--run', '2']
-    if action == 'read': args += ['--path', str(results/'dump/a.mlir'), '--offset', '4']
+    if action == 'fetch': args += ['--path', str(results/'dump/a.mlir')]
     monkeypatch.setattr(sys, 'argv', args)
     monkeypatch.setattr(config, 'config', lambda *args: {})
     monkeypatch.setattr(jobs, 'local_preflight', lambda command, *_: None)
@@ -101,7 +100,7 @@ def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, 
     assert cli.cli() == 0
     value = json.loads(capsys.readouterr().out)
     assert value['command'] == 'replay evidence ' + action
-    if action == 'read':
+    if action == 'fetch':
         assert value['data']['action'] == action
     else:
         assert value['data']['files'] == [] and value['data']['full_available']
@@ -126,7 +125,7 @@ def test_explicit_directory_reference_does_not_infer_shape(scene):
     assert rows[str(other / 'pass.mlir')]['association_state'] == 'unassociated'
 
 
-def test_shared_dump_is_readable_without_copy_and_symlinks_rejected(scene):
+def test_shared_dump_fetch_manifest_and_symlinks_rejected(scene):
     from afxx.afx import replay
     job, results = scene
     home = job.parent/'client'
@@ -138,10 +137,10 @@ def test_shared_dump_is_readable_without_copy_and_symlinks_rejected(scene):
     (job/'result.json').write_text(json.dumps(record))
     evidence=replay.collect_evidence(job,results,True)
     assert any(row['path']==str(artifact) for row in evidence['files'])
-    assert replay.read_evidence(job,str(artifact),0,128)['content']=='kernel evidence'
+    assert fetch_manifest(job,str(artifact))['files'][0]['sha256']==file_digest(artifact, 'text')
     link=worker/'other.cpp';link.symlink_to(artifact)
     with pytest.raises(ValueError,match='symlink'):
-        replay.read_evidence(job,str(link),0,128)
+        fetch_manifest(job,str(link))
 
 
 @pytest.mark.parametrize('args', [[],['--job-id','old'],['--workflow-id','repair','--job-id','old']])
@@ -209,7 +208,7 @@ def test_manifest_links_backends_and_shared_inputs(scene, seed_short):
         assert row['association_state'] == 'referenced'
         assert [a['attempt_id'] for a in row['associations']] == [task['attempt_id']]
         assert row['associations'][0]['basis'] == 'afx_manifest'
-        assert replay.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
+        assert fetch_manifest(job, str(path))['files'][0]['sha256'] == file_digest(path, 'text')
     assert {a['backend'] for a in rows[str(shared)]['associations']} == {'cpu', 'af-mlir'}
     assert {a['seed'] for a in rows[str(shared)]['associations']} == {seed}
     if seed_short is not None:
@@ -230,7 +229,7 @@ def test_manifest_rejects_outside_batch_and_symlink(scene):
     (job / 'result.json').write_text(json.dumps(dict(results_dir=str(results), client_home=str(home), debug_directories=[str(outside), str(link)])))
     assert replay.diagnostic_manifests(job) == []
     with pytest.raises(ValueError):
-        replay.read_evidence(job, str(outside / 'secret.log'), 0, 100)
+        fetch_manifest(job, str(outside / 'secret.log'))
 
 
 def test_compact_inventory_deduplicates_without_losing_provenance():
@@ -257,8 +256,8 @@ def test_compact_inventory_deduplicates_without_losing_provenance():
     before=copy.deepcopy(raw)
     view=query_views.evidence_list(raw)
     assert view['next_offset']==32 and view['truncated']
-    assert view['hidden_file_counts']=={'lock_files':2,'empty_logs':2}
-    assert view['returned_file_count']==5
+    assert view['hidden_file_counts']=={'lock_files':2,'empty_logs':1,'unsupported_files':0}
+    assert view['returned_file_count']==6
     assert view['files'][0]['association_refs']==['association_1','association_2']
     assert view['files'][1]['association_refs']==['association_1']
     assert view['associations']['association_1']=={k:v for k,v in association.items() if k!='shape_indices'}
@@ -267,7 +266,8 @@ def test_compact_inventory_deduplicates_without_losing_provenance():
     assert 'association_refs' not in view['files'][2]
     assert view['files'][2]['association_state']=='unassociated'
     assert all(k not in view for k in ('directories','manifests','errors','failures'))
-    assert query_views.evidence_list(raw,full=True)==before and raw==before
+    assert query_views.evidence_list(raw,full=True)['files'][3]['fetchable'] is False
+    assert raw==before
 
 
 def test_filtered_empty_page_keeps_cursor_and_errors():
@@ -293,16 +293,24 @@ def test_cli_evidence_full(platform_cfg, monkeypatch, capsys, full):
     assert cli.cli()==0
     result=json.loads(capsys.readouterr().out)['data']
     if full:
-        assert result==raw
+        assert result['files'][0]['reason']=='lock_file'
+        assert result['workflow_id']==raw['workflow_id']
     else:
         assert result['files']==[] and result['hidden_file_counts']['lock_files']==1
         assert result['workflow_id']=='repair' and result['run']==2
 
 
-@pytest.mark.parametrize('action', ['list', 'read'])
+@pytest.mark.parametrize('action', ['list', 'fetch'])
 def test_top_level_evidence_removed(monkeypatch, capsys, action):
     monkeypatch.setattr(sys, 'argv', ['afxx', 'evidence', action])
     monkeypatch.setattr(config, 'config', lambda *args: pytest.fail('must reject before loading config'))
     assert cli.cli() != 0
     result = json.loads(capsys.readouterr().out)
     assert result["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_old_evidence_read_command_rejected(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'replay', 'evidence', 'read', '--workflow-id', 'repair', '--path', '/remote/a'])
+    monkeypatch.setattr(config, 'config', lambda *args: pytest.fail('must reject before loading config'))
+    assert cli.cli() == 2
+    assert json.loads(capsys.readouterr().out)['error']['code'] == 'INVALID_ARGUMENT'

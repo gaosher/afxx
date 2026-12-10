@@ -108,7 +108,7 @@ afxx env init --config /path/config.yaml
 | --- | --- | --- |
 | `-h` / `--help` | 所有命令及命令分组 | 显示帮助；不读取配置，不连接远端 |
 | `--config PATH` | 除 `help`、`config init` 外的业务命令 | 默认 `~/.config/afxx/config.yaml`。仅使用显式指定或默认路径，**不会**查找工作目录或配置环境变量 |
-| `--workflow-id ID` | `deploy`、`replay`、`deploy status`、`replay evidence list/read` | 见下方规则 |
+| `--workflow-id ID` | `deploy`、`replay`、`deploy status`、`replay evidence list/fetch` | 见下方规则 |
 | `--request-key KEY` | `issue claim/release/submit-summary` | 可选；claim 默认生成随机键，其他操作按上下文生成稳定键，重试沿用原键 |
 | `--dry-run` | `env init/update`、`deploy`、`replay`、`doctor` | 默认关闭；跳过远端连接，见 [第 10 节](#10-dry-run-说明) |
 | `--detach` | `env init`、`env update`、`deploy` | 默认关闭（CLI 跟随日志直到结束）。开启后提交即返回，用对应的 `env status` / `deploy status` 查询。MCP 下自动开启 |
@@ -141,7 +141,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 | `replay` | 不引用 job，使用流程 workflow_id |
 | `verify submit` | `--issue-id ID` | 采集当前安装的包；同 issue/租约/包复用回执，包变化生成新验证，不选择历史部署 |
 | `replay status --attempt` | **replay** job |
-| `replay evidence list/read` | replay 的 workflow_id/run |
+| `replay evidence list/fetch` | replay 的 workflow_id/run |
 
 ---
 
@@ -212,7 +212,7 @@ AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 
 | `--workflow-id ID` | 否 | 流程分组，省略生成新分组；同一 ID 多次提交自动递增 run，不去重 |
 | `--seed SEED` | 与 `--seeds-file` 二选一 | 单个 nnsmith seed |
 | `--seeds-file PATH` | 与 `--seed` 二选一 | 本地 seed 文件，每行一个；启用批量复跑 |
-| `--dump` | 否 | 传入 AFX 逐任务 dump；通过 replay evidence list/read 读取产物 |
+| `--dump` | 否 | 传入 AFX 逐任务 dump；通过 replay evidence list/fetch 读取产物 |
 
 历史查询：
 
@@ -249,25 +249,28 @@ replay status 默认还返回去重排序的 failed_seeds 和 skipped_seeds：�
 | `--offset N` | 否 | 默认 0；非负的文件序号，翻页用返回的 `next_offset` |
 
 默认返回 workflow_id、run、dump_enabled、files、associations、returned_file_count、hidden_file_counts、truncated、next_offset 和 full_available；非空 errors/failures 始终保留，不返回内容摘录。
-文件保留绝对 path、category、size_bytes、association_state；association_refs 引用本页顶层 associations 映射。公共关联保留 task/attempt、seed、backend、basis、reference_path 和非空 shape_indices，不能仅凭目录猜测归属。关联 ID 仅在本页内有效。
-默认隐藏 `.lock` 文件及已知大小为 0 的日志（`.log` 或 job_log/replay_log 类别），保留空 IR、空数据文件以及大小未知的日志；hidden_file_counts 分别报告本页隐藏的 lock_files/empty_logs 数量。
-新增 `--full` 返回完整原始清单，包括锁文件、空日志、逐文件 associations、directories 扫描详情和 manifests。摘要不删除远端文件，不改变 replay evidence read 的路径和权限规则。
+文件保留绝对 path、category、size_bytes、association_state、kind、reader 和 fetchable；association_refs 引用本页顶层 associations 映射。公共关联保留 task/attempt、seed、backend、basis、reference_path 和非空 shape_indices，不能仅凭目录猜测归属。关联 ID 仅在本页内有效。
+默认隐藏 `.lock`、空 `.log` 及不支持的文件类型；hidden_file_counts 报告 lock_files、empty_logs、unsupported_files 数量。文本和张量类型使用与 fetch 相同的分类规则。
+新增 `--full` 返回完整原始清单，包括锁文件、空日志、逐文件 associations、directories 扫描详情和 manifests。摘要不删除远端文件，不改变 replay evidence fetch 的路径和权限规则。
 分页沿用原始清单游标，每页扫描最多 32 个文件；过滤后可能不足 32 项甚至为空，必须按 next_offset 翻页直到 null，不能用 files 为空判断结束。翻页和续读固定返回的 run，避免最新轮次改变。CLI/MCP 不再接收 evidence 的 job_id；不存在的分组/轮次、配置冲突和 dry-run 均不会发起证据读取。
 
-### `replay evidence read`
+### `replay evidence fetch`
 
-读取单个远端证据文件。
+下载所选远端证据文件或目录，目录递归保留相对结构；替代原 `read` 命令。
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
 | `--workflow-id ID` | 是 | replay 流程 ID |
 | `--run N` | 否 | 轮次，省略为最新一次；返回解析后的 run |
-| `--path PATH` | 是 | 远端证据文件的绝对路径 |
-| `--offset N` | 否 | 默认 0，必须非负，单位为字节 |
-| `--limit N` | 否 | 默认 8192，范围 1–65536 |
-| `--sha256 HASH` | 否 | 校验续读期间文件未发生变化 |
+| `--path PATH` | 是 | 证据范围内的远端文件或目录绝对路径 |
+| `--max-bytes N` | 否 | 下载前检查总大小，默认 536870912（512 MiB） |
+| `--max-files N` | 否 | 下载前检查文件数，默认 10000 |
 
-返回：有界文本、哈希和续读位置。不读取任意文件，不读取二进制。
+默认缓存为 `/tmp/afxx-evidence/<workflow_id>/run-<N>/<来源标识>/`。返回 local_path、manifest_path、file_count、total_bytes、skipped_count 和 reused；详细来源、SHA256、用例关联及跳过原因存入本地 evidence.json。远端来源独立隔离，校验一致时复用缓存，被系统清理后重新下载。
+
+list 默认只展示文本和张量证据；fetch 使用相同规则，支持 `.pbtxt`、`.npz/.npy/.pt/.pth`，不下载凭据、符号链接、锁文件、空日志和不支持的二进制。`list --full` 保留排除项并标注 fetchable/reason。文本按 UTF-8 校验，张量按原始字节下载。超限返回 EVIDENCE_LIMIT_EXCEEDED 及数量/大小；缩小选择范围或显式提高上限，不自动截断下载。传输后校验 SHA256，变化或不完整时不发布缓存。
+
+下载后使用本地工具搜索、按行读取或加载张量；不默认下载整个共享 dump。
 
 ## 9. 平台问题与执行查询
 
@@ -492,11 +495,11 @@ MCP 仅通过 `afxx_run(command="case list", arguments=[...])` 调用，不新�
 | `afxx_case_execution` | `exec_uuid` 或 `exec_uuids`，二选一 | `config/full/section/offset/limit` | `case execution` |
 | `afxx_verify` | `action`、`issue_id` | submit: 无额外参数；status: round_no/full；wait: round_no/operation_id/timeout | `verify submit/status/wait` |
 | `afxx_evidence_list` | `workflow_id` | `run`、`offset=0`、`full=false`、`config` | `replay evidence list` |
-| `afxx_evidence_read` | `workflow_id`、`path` | `run`、`offset=0`、`limit=8192`、`sha256`、`config` | `replay evidence read` |
+| `afxx_evidence_fetch` | `workflow_id`、`path` | `run`、`max_bytes=536870912`、`max_files=10000`、`config` | `replay evidence fetch` |
 
 以上工具共用 CLI 实现并直接返回统一 JSON 结果，不创建长操作回执。前两个只查询平台，不要求领取租约或连接 NPU；后两个通过配置连接远端读取已有 replay 产物，不触发新的执行或 dump。
 
-`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`workflow_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标，read 的 offset/limit 是字节偏移和长度，limit 为 1–65536。path 使用 replay evidence list 返回的远端绝对路径，不展开成本机路径；已有 CLI 继续执行证据目录与符号链接限制。连续读取可携带上次返回的 64 位小写 sha256，文件发生变化则报错。
+`exec_uuid` 为 8–64 位字母、数字、下划线或连字符，不是数值 exec_id；`round_no` 为 1–999999。`workflow_id` 为 1–128 位字母、数字、下划线、点或连字符（排除 .、..、requests）。list 的 offset 是文件列表游标；fetch 的 path 是远端证据文件或目录绝对路径。fetch 返回本地路径供直接分析，仍执行证据目录和符号链接限制。
 
 平台错误、EVIDENCE_UNAVAILABLE、日志缺失/截断和分页信息沿用 CLI 返回，不改写为成功或完整证据。调用示例：
 
@@ -600,7 +603,7 @@ MCP 命令不会终止现有服务进程；更新后需重连 AFXX MCP 或重新
 
 `deploy status` 默认返回精简状态、日志路径、包路径/哈希、客户端协调状态及环境告警摘要，不展开依赖明细和完整环境快照。需要完整记录时使用 `afxx deploy status --workflow-id <ID> --run <N> --full`；MCP 的 `afxx_run(command="deploy status", arguments=[...])` 使用相同参数与返回规则。原始任务记录不裁剪。
 
-`replay evidence list` 仅返回文件元数据和去重关联信息，不返回内容摘录；默认隐藏锁文件和空日志，--full 保留原始清单。每页最多扫描 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR 或 kernel 内容时使用 `replay evidence read --path <返回路径>`。
+`replay evidence list` 仅返回文件元数据和去重关联信息，不返回内容摘录；默认展示文本和张量证据，隐藏锁文件、空日志和不支持的类型，--full 保留原始清单。每页最多扫描 32 个文件，使用返回的 `next_offset` 作为下一次的 `--offset`，并固定 `--run`。需要日志、IR、kernel 或张量时使用 `replay evidence fetch --workflow-id ID --run N --path <返回路径>` 下载后本地分析。
 
 修复组进度按命令组查询：
 

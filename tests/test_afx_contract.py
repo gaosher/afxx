@@ -437,13 +437,14 @@ def test_real_afx_dump_manifest_is_readable(afx, tmp_path):
         row = next(row for row in data['files'] if row['path'] == str(path))
         assert row['associations'][0]['task_id'] == 'task'
         assert row['associations'][0]['attempt_id'] == 'attempt'
-        assert d.read_evidence(job, str(path), 0, 100)['content'] == 'module {}'
+        from afxx.afx.replay import fetch_manifest
+        assert fetch_manifest(job, str(path))['files'][0]['size_bytes'] == len('module {}')
         shared_row = next(row for row in data['files'] if row['path'] == str(shared))
         assert shared_row['association_state'] == 'referenced'
         assert shared_row['associations'][0]['task_id'] == 'task'
         assert shared_row['associations'][0]['attempt_id'] == 'attempt'
         assert shared_row['associations'][0]['seed'] == str(seed)
-        assert d.read_evidence(job, str(shared), 0, 100)['content'] == '{}'
+        assert fetch_manifest(job, str(shared))['files'][0]['size_bytes'] == 2
     finally:
         lease.close()
 

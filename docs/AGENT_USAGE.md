@@ -26,7 +26,7 @@
 
 ### 证据分页与续读
 
-远端文件清单与字节分页见[复跑参考](../skills/afx-issue-repair/references/replay-evidence.md#dump-与分页)；平台执行详情与字符分页见[平台参考](../skills/afx-issue-repair/references/platform-evidence.md#获取证据)。
+远端文件清单与本地下载见[复跑参考](../skills/afx-issue-repair/references/replay-evidence.md#dump-与分页)；平台执行详情与字符分页见[平台参考](../skills/afx-issue-repair/references/platform-evidence.md#获取证据)。
 
 ## 文档分工与维护
 

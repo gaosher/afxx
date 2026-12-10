@@ -99,8 +99,9 @@ def test_replay_view_distinguishes_submission_and_execution(cfg, monkeypatch):
     assert result['submission_environment'] == {'af': 'submitter'}
 
 
-@pytest.mark.parametrize('action', ['list', 'read'])
+@pytest.mark.parametrize('action', ['list', 'fetch'])
 def test_evidence_selects_run_and_pins_latest(cfg,monkeypatch,action):
+    from afxx import evidence_fetch
     monkeypatch.setattr(jobs,'submit',lambda *a:{'state':'queued'})
     runs.submit(cfg,{'seeds':['A']},'repair')
     runs.submit(cfg,{'seeds':['B']},'repair')
@@ -110,14 +111,14 @@ def test_evidence_selects_run_and_pins_latest(cfg,monkeypatch,action):
         calls.append((execution,act,options))
         return {'files':[], 'next_offset':3}
     monkeypatch.setattr(jobs,'query_evidence',query)
-    monkeypatch.setattr(jobs,'localize_replay',lambda *a:pytest.fail('must not download'))
-    latest=runs.evidence(cfg,'repair',None,action,offset=0)
+    monkeypatch.setattr(evidence_fetch, 'fetch', lambda c, execution, workflow_id, run, **kw: query(c, execution, 'fetch', **kw))
+    options = {'offset': 0} if action == 'list' else {'path': '/remote/kernel.cpp'}
+    latest=runs.evidence(cfg,'repair',None,action,**options)
     assert latest['workflow_id']=='repair' and latest['run']==2
     runs.submit(cfg,{'seeds':['C']},'repair')
-    runs.evidence(cfg,'repair',latest['run'],action,offset=3)
-    runs.evidence(cfg,'repair',1,action,path='/remote/kernel.cpp',sha256='a'*64)
+    runs.evidence(cfg,'repair',latest['run'],action,**options)
+    runs.evidence(cfg,'repair',1,action,**options)
     assert [row[0] for row in calls]==[entries[1]['execution'],entries[1]['execution'],entries[0]['execution']]
-    assert calls[-1][2]['sha256']=='a'*64
 
 
 @pytest.mark.parametrize('problem', ['missing','run','dry'])

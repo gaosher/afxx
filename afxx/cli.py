@@ -75,7 +75,7 @@ def response(command, data=None, error=None, *, context=None):
             data.update({key: value for key, value in status.items() if key not in data})
     if command in ("deploy", "test") and isinstance(data, dict):
         data.pop("job_id", None)
-    if command in ("evidence-list", "evidence-read"):
+    if command in ("evidence-list", "evidence-fetch"):
         command = "replay evidence " + command.split("-", 1)[1]
     return enrich({
         "schema_version": 1,
@@ -149,10 +149,10 @@ def parse_arguments():
         "issue-submit-summary": "问题归档：提交已检视的本地修复总结",
         "case-execution": "执行查询：查看执行详情、Shape 和日志",
         "evidence-list": "定位证据：分页列出远端复测产物与失败关联",
-        "evidence-read": "定位证据：按字节分页读取日志、IR 和代码",
+        "evidence-fetch": "定位证据：下载文件或目录到 /tmp 后本地分析",
         "doctor": "本地检查：检查配置、连接工具及登录状态",
     }
-    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-read", "env-status", "doctor"):
+    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-fetch", "env-status", "doctor"):
         parent = commands
         leaf = name
         if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "env-")):
@@ -310,16 +310,16 @@ def parse_arguments():
             selector.add_argument("--exec-uuids", nargs="+", help="批量查询 1..20 个执行 UUID，最多 4 个并发")
         if name == "verify-submit":
             cmd.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口；默认按 issue 验证当前安装包")
-        if name in ("evidence-list", "evidence-read"):
+        if name in ("evidence-list", "evidence-fetch"):
             cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
-            cmd.add_argument("--offset", type=int, default=0)
         if name == "evidence-list":
+            cmd.add_argument("--offset", type=int, default=0)
             cmd.add_argument("--full", action="store_true", help="返回完整原始清单，包括锁文件、空日志和逐文件关联信息")
-        if name == "evidence-read":
-            cmd.add_argument("--path", required=True, help="absolute remote artifact path")
-            cmd.add_argument("--limit", type=int, default=8192, help="bytes, maximum 65536")
-            cmd.add_argument("--sha256", help="hash from previous read; reject changed file")
+        if name == "evidence-fetch":
+            cmd.add_argument("--path", required=True, help="absolute remote artifact file or directory")
+            cmd.add_argument("--max-bytes", type=int, default=536870912, help="maximum selected bytes (default 512 MiB)")
+            cmd.add_argument("--max-files", type=int, default=10000, help="maximum selected files")
         if name == "env-status":
             cmd.add_argument("--job-id", dest="job", required=True, help="已有远端任务 ID")
             cmd.add_argument("--wait", action="store_true", help="等待状态变化或终态")
@@ -327,7 +327,7 @@ def parse_arguments():
             cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
             cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
-            cmd.add_argument("--dump", action="store_true", help="本次复跑开启 AFX 逐任务 dump（默认关闭），产物通过 replay evidence list/read 读取")
+            cmd.add_argument("--dump", action="store_true", help="本次复跑开启 AFX 逐任务 dump（默认关闭），产物通过 replay evidence list/fetch 读取")
             cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
@@ -594,10 +594,10 @@ def main():
                 key: c[key] for key in ("local", "remote", "runtime", "build", "replay")
             },
         }
-    if args.command in ("evidence-list", "evidence-read"):
-        value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1],
-            path=getattr(args, "path", None), offset=args.offset,
-            limit=getattr(args, "limit", 8192), sha256=getattr(args, "sha256", None))
+    if args.command in ("evidence-list", "evidence-fetch"):
+        options = dict(offset=args.offset) if args.command == "evidence-list" else dict(
+            path=args.path, max_bytes=args.max_bytes, max_files=args.max_files)
+        value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1], **options)
         return query_views.evidence_list(value, full=args.full) if args.command == "evidence-list" else value
     if args.command == "env-status":
         workflow_common.require_code(args.wait or (args.since is None and args.timeout is None),

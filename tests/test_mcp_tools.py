@@ -185,7 +185,7 @@ def test_detached_worker_outlives_submitter(tmp_path):
     # A disposable CLI delays its response so the submitting process exits first.
     package=tmp_path/'afxx';package.mkdir()
     (package/'__init__.py').write_text('')
-    for name in ('query_views.py', 'business_status.py'):
+    for name in ('query_views.py', 'business_status.py', 'evidence_files.py'):
         (package/name).write_text((Path(op.__file__).parent/name).read_text())
     (package/'cli.py').write_text("import time,json; time.sleep(0.5); print(json.dumps({'ok':True,'data':{'job_id':'recorded-job'},'error':None}))")
     import os
@@ -215,7 +215,7 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
-    ('afxx_evidence_read', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','read','--config','/config','--workflow-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
+    ('afxx_evidence_fetch', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','fetch','--config','/config','--workflow-id','repair','--path','/remote/a','--max-bytes','536870912','--max-files','10000','--run','2']),
 ])
 def test_platform_tools_share_cli(monkeypatch, tool, arguments, tokens):
     async def invoke(args):
@@ -240,8 +240,8 @@ def test_case_list_generic_mcp(monkeypatch):
     ('afxx_case_execution', {'exec_uuid':'exec-0001'}, ['case','execution','--exec-uuid','exec-0001']),
     ('afxx_verify', {'action':'status','issue_id':'F152','round_no':2}, ['verify','status','--issue-id','F152','--round-no','2']),
     ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':10}, ['replay','evidence','list','--workflow-id','a'*32,'--offset','10']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--offset','0','--limit','8192']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','offset':8192,'limit':1024,'sha256':'b'*64}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/a','--offset','8192','--limit','1024','--sha256','b'*64]),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['replay','evidence','fetch','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--max-bytes','536870912','--max-files','10000']),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_bytes':1024,'max_files':2}, ['replay','evidence','fetch','--workflow-id','a'*32,'--path','/remote/a','--max-bytes','1024','--max-files','2']),
 ])
 def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
     payload={'ok':False,'data':None,'error':{'code':'EVIDENCE_UNAVAILABLE','message':'missing'}}
@@ -260,10 +260,10 @@ def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
     ('afxx_verify', {'action':'status','issue_id':'../F152','round_no':1}),
     ('afxx_evidence_list', {'workflow_id':'../bad'}),
     ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':-1}),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','limit':65537}),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','sha256':'bad'}),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_bytes':0}),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_files':0}),
     ('afxx_evidence_list', {'workflow_id':'repair','run':0}),
-    ('afxx_evidence_read', {'workflow_id':'repair','run':-1,'path':'/remote/a'}),
+    ('afxx_evidence_fetch', {'workflow_id':'repair','run':-1,'path':'/remote/a'}),
     ('afxx_evidence_list', {'job_id':'a'*32}),
 ])
 def test_diagnostic_tool_schema_rejects_invalid_args(monkeypatch, tool, args):
@@ -275,10 +275,10 @@ def test_diagnostic_tool_schema_rejects_invalid_args(monkeypatch, tool, args):
 
 
 @pytest.mark.parametrize('path', ['relative/file', '/remote/../secret'])
-def test_evidence_read_rejects_invalid_remote_path(monkeypatch,path):
+def test_evidence_fetch_rejects_invalid_remote_path(monkeypatch,path):
     async def forbidden(*a): pytest.fail('must not execute CLI')
     monkeypatch.setattr(m,'invoke',forbidden)
-    result=call(m.create_server(),'afxx_evidence_read',{'workflow_id':'a'*32,'path':path})
+    result=call(m.create_server(),'afxx_evidence_fetch',{'workflow_id':'a'*32,'path':path})
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
@@ -374,6 +374,8 @@ def test_consolidated_tool_inventory():
     assert 'afxx_deploy_wait' in names
     assert 'afxx_test' in names
     assert 'afxx_job_status' not in names
+    assert 'afxx_evidence_read' not in names
+    assert 'afxx_evidence_fetch' in names
     assert 'afxx_test_wait' in names
     assert len(names)==15
 

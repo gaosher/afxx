@@ -89,7 +89,7 @@ def _view(c, entry, full=False, *, overview=False):
         "file_count": len(files), "referenced_file_count": referenced,
         "truncated": evidence.get("truncated", False),
         "error_count": len(evidence.get("errors", [])),
-        "query": "evidence list/read",
+        "query": "evidence list/fetch",
     }
     out["full_available"] = True
     if full:
@@ -122,5 +122,9 @@ def evidence(c, workflow_id, run, action, **options):
     entry = _select(c, workflow_id, run)
     common.require_code(not entry["dry_run"], "EVIDENCE_UNAVAILABLE",
                         "dry-run replay has no remote evidence")
-    value = jobs.query_evidence(c, entry["execution"], action, **options)
+    if action == "fetch":
+        from afxx.evidence_fetch import fetch
+        value = fetch(c, entry["execution"], workflow_id, entry["run"], **options)
+    else:
+        value = jobs.query_evidence(c, entry["execution"], action, **options)
     return {**value, "workflow_id": workflow_id, "run": entry["run"]}

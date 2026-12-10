@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import re
+from afxx.evidence_files import evidence_type
 
 
 def bounded(value, depth=0):
@@ -102,6 +103,8 @@ def execution(value, full=False, section=None, offset=None, limit=None):
 
 def evidence_list(value, *, full=False):
     """Compact one raw inventory page without changing its pagination cursor."""
+    value = {**value, "files": [{**row, **evidence_type(row.get("path", ""), row.get("size_bytes"))}
+                               for row in value.get("files", [])]}
     if full:
         return value
     out = {key: value[key] for key in ("workflow_id", "run", "dump_enabled", "truncated", "next_offset")
@@ -110,16 +113,13 @@ def evidence_list(value, *, full=False):
         if value.get(key):
             out[key] = value[key]
     files, associations, identities = [], {}, {}
-    hidden = {"lock_files": 0, "empty_logs": 0}
+    hidden = {"lock_files": 0, "empty_logs": 0, "unsupported_files": 0}
     for source in value.get("files", []):
-        path = source.get("path", "")
-        if path.endswith(".lock"):
-            hidden["lock_files"] += 1
+        if not source["fetchable"]:
+            count = {"lock_file": "lock_files", "empty_log": "empty_logs"}.get(source["reason"], "unsupported_files")
+            hidden[count] += 1
             continue
-        if source.get("size_bytes") == 0 and (path.endswith(".log") or source.get("category") in ("job_log", "replay_log")):
-            hidden["empty_logs"] += 1
-            continue
-        row = {key: source[key] for key in ("path", "category", "size_bytes", "association_state") if key in source}
+        row = {key: source[key] for key in ("path", "category", "size_bytes", "association_state", "kind", "reader", "fetchable") if key in source}
         references = []
         for association in source.get("associations", []):
             item = {key: val for key, val in association.items() if key != "shape_indices" or val}
