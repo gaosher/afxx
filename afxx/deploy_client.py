@@ -78,7 +78,8 @@ class Coordination:
         if self.installed:
             # Probe the registered execution interpreter and env, not the submitting CLI.
             env = self.execution_env(manifest)
-            evidence = runtime.probe(self.c, env, self.job, interpreter=manifest['python'])
+            evidence = runtime.probe(self.c, env, self.job, interpreter=manifest['python'],
+                                     require_mlir=self.c['build']['enable_mlir'])
             deployed = common.read(self.job/'result.json')['runtime']
             common.require_code(all(evidence[k] == deployed[k] for k in ('pyautofuse','adapter','codegen')),
                                 'DEPLOY_CLIENT_ENVIRONMENT_MISMATCH', 'restored execution AF differs from deployment')

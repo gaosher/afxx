@@ -4,6 +4,16 @@ import pytest
 from afxx import cli, common, jobs, deploy_runs, replay_runs, run_groups
 
 
+def test_only_mlir_source_build_requires_toolchain(cfg, monkeypatch):
+    cfg["build"].update(enable_mlir=True, llvm_build_dir=None, lld_bin=None)
+    monkeypatch.setattr(run_groups, "submit", lambda *args, **kwargs: {"state": "prepared"})
+    with pytest.raises(common.WorkflowError, match="build.llvm_build_dir and build.lld_bin"):
+        deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
+    assert deploy_runs.submit(cfg, {"command": "deploy", "ci_package": {"pr": 3175}}, "repair", True)["state"] == "prepared"
+    cfg["build"]["enable_mlir"] = False
+    assert deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)["state"] == "prepared"
+
+
 def test_deploy_rounds_are_isolated_from_replay(cfg, monkeypatch):
     submissions = []
     def submit(c, request, execution, dry):

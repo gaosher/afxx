@@ -39,7 +39,7 @@ afxx config init
 afxx doctor
 ```
 
-`afxx config init` 会引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。启用 MLIR 时需提供远端 LLVM/LLD 路径，Python 3.11 由工具自动准备。
+`afxx config init` 会引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受。LLVM/LLD 路径可稍后填写，MLIR 源码构建和专项测试在提交时检查。Python 3.11 由工具自动准备。
 
 平台地址使用默认值，初始化最后会询问是否提供 AFX 平台 token，并隐藏输入、校验身份后同步到 NPU。也可跳过，稍后运行 `afxx platform login --sync` 登录并同步凭据。
 纯平台查询及 issue 领取不必先初始化 NPU。配置调整、历史任务使用的配置及非交互创建方式见[配置说明](docs/CONFIGURATION.md)，字段默认值见[YAML 模板](afxx/resources/config.example.yaml)。
@@ -137,7 +137,7 @@ afxx deploy status --workflow-id repair-F001
 
 同步本地源码、构建并安装到远端，默认显示实时日志；Ctrl+C 只停止查看。未变化的源码和已验证安装包可自动复用；源码变化时通过 rsync 复用远端已有文件，增量上传到本轮独立快照。`--detach` 后台提交，`--force` 强制重新同步与构建，`--clean` 清理 build 后重建，`--source` 指定另一源码目录。完整选项见[部署参考](docs/afxx-commands.md#deploy)。
 
-在 `config init` 时选择 `--no-mlir`，或将现有配置中的 `build.enable_mlir` 设为 `false`，即可部署非 MLIR 构建。AFXX 仍核对实际加载的 Autofuse 产物与安装包是否一致。
+在 `config init` 时选择 `--no-mlir`，或将现有配置中的 `build.enable_mlir` 设为 `false`，即可部署非 MLIR 构建。仍可通过 `--llvm-build-dir` 和 `--lld-bin` 保留专项测试所需的工具链路径。
 
 ### 仓库测试
 

@@ -408,9 +408,7 @@ def validate_config(c):
         for key in keys:
             if key.endswith(("_dir", "_root", "_bin", "_path")):
                 value = c[section][key]
-                if section == "build" and key == "gcc_bin_dir" and value is None:
-                    continue
-                if section == "build" and not c["build"]["enable_mlir"] and value is None:
+                if section == "build" and value is None:
                     continue
                 workflow_common.require(
                     isinstance(value, str)
@@ -462,14 +460,21 @@ def validate_config(c):
             and not workflow_common.inside(source, p),
             "remote paths overlap source: " + value,
         )
-    for key in ("llvm_build_dir", "lld_bin", "gcc_bin_dir"):
-        if c["build"][key] is None:
-            continue
+    if c["build"]["gcc_bin_dir"] is not None:
         workflow_common.require(
-            not workflow_common.inside(Path(c["build"][key]), source),
+            not workflow_common.inside(Path(c["build"]["gcc_bin_dir"]), source),
             "toolchain lies within synchronized source",
         )
     return c
+
+
+def require_mlir_toolchain(c):
+    paths = [c["build"][key] for key in ("llvm_build_dir", "lld_bin")]
+    workflow_common.require_code(all(paths), "INVALID_ARGUMENT",
+                                 "MLIR requires build.llvm_build_dir and build.lld_bin")
+    source = Path(c["remote"]["source_dir"])
+    workflow_common.require_code(not any(workflow_common.inside(Path(path), source) for path in paths),
+                                 "INVALID_ARGUMENT", "toolchain lies within synchronized source")
 
 
 def platform_settings(c, *, remote=True):
@@ -574,12 +579,14 @@ def write_template(source, output, *, environment=None, afxx_root=None,
         if afxx_root is None:
             afxx_root = _prompt("远端 afxx_root", "/mnt/workspace/afxx-workspace", _remote_path)
         if mlir is None:
-            mlir = _prompt("是否启用 MLIR 构建并添加 LLVM/LLD 配置？(y/n)", "y", _yes_no)
+            mlir = _prompt("是否启用 MLIR 部署构建？(y/n)", "y", _yes_no)
         if mlir:
             if llvm_build_dir is None:
-                llvm_build_dir = _prompt("远端 LLVM/MLIR 根目录", validate=_remote_path)
+                llvm_build_dir = _prompt("远端 LLVM/MLIR 根目录（可稍后配置）", "",
+                                         lambda value: _remote_path(value) if value else None)
             if lld_bin is None:
-                lld_bin = _prompt("远端 ld.lld 绝对路径", validate=_remote_path)
+                lld_bin = _prompt("远端 ld.lld 绝对路径（可稍后配置）", "",
+                                  lambda value: _remote_path(value) if value else None)
     mirrors = {}
     if interactive and _prompt("是否配置引导下载镜像？(y/n)", "n", _yes_no):
         from afxx.environment.bootstrap import validate_mirrors
@@ -623,8 +630,6 @@ def write_template(source, output, *, environment=None, afxx_root=None,
         overrides["platform.agent_id"] = _prompt("平台 agent_id", "af-repair-agent",
             matching(r"[A-Za-z0-9_.:-]{1,64}", "agent_id 需为 1–64 位字母、数字或 _ . : -"))
     mlir = True if mlir is None else mlir
-    if not mlir and (llvm_build_dir is not None or lld_bin is not None):
-        raise ValueError("--no-mlir 不能同时指定 LLVM/LLD 路径")
     if environment is not None:
         environment = _environment(environment)
     for value in (afxx_root, llvm_build_dir, lld_bin):
@@ -636,14 +641,14 @@ def write_template(source, output, *, environment=None, afxx_root=None,
         text = text.replace('environment: "DevEnv_**"', "environment: " + json.dumps(environment), 1)
     if afxx_root is not None:
         text = text.replace('afxx_root: "/path/to/afxx"', "afxx_root: " + json.dumps(afxx_root), 1)
-    if mlir:
-        for key, value in (("llvm_build_dir", llvm_build_dir), ("lld_bin", lld_bin)):
-            if value is not None:
-                text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
-    else:
+    if not mlir:
         text = text.replace("enable_mlir: true", "enable_mlir: false", 1)
-        text = "".join(line for line in text.splitlines(keepends=True)
-                       if not line.lstrip().startswith(("llvm_build_dir:", "lld_bin:")))
+    for key, value in (("llvm_build_dir", llvm_build_dir), ("lld_bin", lld_bin)):
+        if value is not None:
+            text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
+        elif not mlir:
+            text = "".join(line for line in text.splitlines(keepends=True)
+                           if not line.lstrip().startswith(key + ":"))
     for key, value in mirrors.items():
         if value is not None:
             text = text.replace(key + ": null", key + ": " + json.dumps(value), 1)
@@ -666,7 +671,7 @@ def write_template(source, output, *, environment=None, afxx_root=None,
                 parents.append((len(indent), key))
         lines.append(line)
     text = "".join(lines)
-    ready = environment is not None and afxx_root is not None and (not mlir or (llvm_build_dir is not None and lld_bin is not None))
+    ready = environment is not None and afxx_root is not None
     if ready:
         import yaml
         validate_config(normalize_config(yaml.safe_load(text)))

@@ -360,7 +360,7 @@ def parse_arguments():
     template.add_argument("--environment", help="npussh NPU 环境名或 ID")
     template.add_argument("--afxx-root", "--workflow-root", dest="afxx_root", help="远端工作目录")
     template.add_argument("--mlir", action=argparse.BooleanOptionalAction, default=None,
-                          help="启用 MLIR；--no-mlir 不要求 LLVM/LLD")
+                          help="控制源码部署是否启用 MLIR，LLVM/LLD 路径可单独保存")
     template.add_argument("--llvm-build-dir", help="远端 LLVM/MLIR 根目录")
     template.add_argument("--lld-bin", help="远端 ld.lld 路径")
     template.add_argument("--non-interactive", action="store_true", help="仅用参数生成配置，不询问缺失项")

@@ -1,9 +1,11 @@
 """Deployment history; runs describe past installations, never select a runtime."""
-from afxx import jobs, run_groups
+from afxx import config, jobs, run_groups
 from afxx.job_view import status_view
 
 
 def submit(c, request, workflow_id, dry_run=False):
+    if not request.get("ci_package") and c["build"]["enable_mlir"]:
+        config.require_mlir_toolchain(c)
     return run_groups.submit(c, request, workflow_id, dry_run, kind="deploy")
 
 

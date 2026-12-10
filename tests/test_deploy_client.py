@@ -22,8 +22,9 @@ def setup(cfg, tmp_path, monkeypatch):
         return dict(state)
     monkeypatch.setattr(d.launcher,'control',control)
     evidence={k:{'path':'/installed/'+k,'sha256':k} for k in ('pyautofuse','adapter','codegen')}
-    def probe(c, env, job, *, interpreter):
+    def probe(c, env, job, *, interpreter, require_mlir):
         assert interpreter == manifest['python']
+        assert require_mlir is c['build']['enable_mlir']
         assert env['ASCEND_HOME_PATH'] == manifest['env']['ASCEND_HOME_PATH']
         return evidence
     monkeypatch.setattr(d.runtime,'probe',probe)
@@ -124,7 +125,7 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
     events=[]
     evidence={}
     monkeypatch.setattr(execution,'record_environment',lambda *a:None)
-    monkeypatch.setattr(d.runtime,'environment',lambda c:{})
+    monkeypatch.setattr(d.runtime, 'environment', lambda c, **kw: kw)
     def preflight(c, env, job, scope):
         events.append(scope)
         if scope == 'deploy-installed' and installed_import_fails:
@@ -155,6 +156,7 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
         if 'build.sh' in argv:
             assert argv[argv.index('-j') + 1] == str(configured_jobs or 3)
             assert ('--enable-mlir' in argv) is mlir
+            assert kwargs['env'] == {'mlir_toolchain': mlir}
             events.append('build')
             (job/'packages/cann-graph-autofusion_test.run').write_text('package')
             for key in ('pyautofuse','adapter','codegen'):
@@ -164,7 +166,10 @@ def test_deploy_orders_build_stop_install_restore_and_keeps_reference_valid(cfg,
         elif '--check' in argv: events.append('package-check')
         elif '--upgrade' in argv: events.append('install')
     monkeypatch.setattr(common,'run',run)
-    monkeypatch.setattr(d.runtime,'probe',lambda *a,**k:evidence)
+    def probe(*args, require_mlir, **kwargs):
+        assert require_mlir is mlir
+        return evidence
+    monkeypatch.setattr(d.runtime, 'probe', probe)
     if installed_import_fails:
         with pytest.raises(ValueError, match='torch_npu import failed'):
             execution.deploy(cfg, job)
@@ -281,7 +286,7 @@ def test_ignore_client_still_blocks_install_when_libraries_are_busy(cfg, tmp_pat
     source.mkdir()
     common.write(job / 'request.json', {'ignore_client': True})
     monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
-    monkeypatch.setattr(d.runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(d.runtime, 'environment', lambda *a, **kw: {})
     monkeypatch.setattr(d.runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(d.runtime, 'registry', lambda *a: tmp_path / 'registry')
     common.write(job / 'source.json', {})
@@ -311,7 +316,7 @@ def test_idle_restore_probes_registered_environment_and_rejects_stale_af(cfg, se
     observed = {k: dict(v) for k, v in deployed.items()}
     observed[component][field] = 'old-value'
     probes = []
-    def probe(c, env, job, *, interpreter):
+    def probe(c, env, job, *, interpreter, require_mlir):
         assert interpreter == state['execution_environment']['python']
         assert env['PYTHONPATH'] == '/registered/python'
         probes.append(interpreter)

@@ -1,7 +1,7 @@
 """Run repository-owned tests using the same source and environment contract as deploy."""
 from typing import Literal, get_args
 
-from afxx import build_resources, common, execution, source
+from afxx import build_resources, common, config, execution, source
 from afxx.environment import runtime
 
 
@@ -20,8 +20,7 @@ def suite_flags(c, module, suite):
     common.require_code(module in TEST_MODULES and suite in TEST_SUITES,
                         'INVALID_ARGUMENT', 'test requires a supported module and suite=all|ut|st')
     if module == 'mlir':
-        common.require_code(c['build']['llvm_build_dir'] and c['build']['lld_bin'], 'INVALID_ARGUMENT',
-                            'MLIR tests require build.llvm_build_dir and build.lld_bin')
+        config.require_mlir_toolchain(c)
         if suite == 'all':
             # Older source snapshots use the MLIR script's default suite selection.
             return []

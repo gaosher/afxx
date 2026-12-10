@@ -85,7 +85,7 @@ def test_config_rejects_unknown_null_overlap_and_bad_budget(cfg, tmp_path):
         ("build", "jobs", True),
         ("build", "jobs", 1.5),
         ("build", "jobs", "32"),
-        ("build", "lld_bin", None),
+        ("build", "lld_bin", "relative"),
         ("local", "state_dir", cfg["local"]["source_dir"]),
         ("replay", "devices", ["npu:0", "npu:0"]),
         ("replay", "workers", True),
@@ -185,7 +185,7 @@ def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow_execution, "record_environment", lambda c, job: None)
     job = job_snapshot(cfg, tmp_path / "job")
     retry = job_snapshot(cfg, tmp_path / "retry")
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
     monkeypatch.setattr(workflow_runtime, "venv_preflight", lambda *a: {})
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: "Python fixture")
@@ -262,7 +262,7 @@ def test_deploy_publishes_only_verified_install(
         path = Path(cfg["build"]["llvm_build_dir"]) / "lib/cmake" / package
         path.mkdir(parents=True)
         (path / (package.upper() + "Config.cmake")).write_text(package)
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
     monkeypatch.setattr(workflow_runtime, "venv_preflight", lambda *a: {})
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: "Python fixture")
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
@@ -302,7 +302,7 @@ def test_deploy_publishes_only_verified_install(
         return original(argv, **kwargs)
 
     monkeypatch.setattr(workflow_common, "run", fake_run)
-    monkeypatch.setattr(workflow_runtime, "probe", lambda *a: evidence)
+    monkeypatch.setattr(workflow_runtime, "probe", lambda *a, **kw: evidence)
     if managed:
         cfg["platform"] = {}
         workflow_common.write(
@@ -507,7 +507,7 @@ def test_dependency_failure_report_saved(cfg, tmp_path, monkeypatch):
 def test_dependency_failure_blocks_sync(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow_execution, "record_environment", lambda c, job: None)
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
 
     def fail(*args):
         raise ValueError("dependency failure")

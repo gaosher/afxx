@@ -176,6 +176,8 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 
 `env init` / `env update` 默认跟随日志，可用 `--detach` 提交即返回。update 读取实际环境和已有清单，版本漂移只记录；Python 更新先建立实际环境的回滚基线，不能恢复时在安装前报错。占用全部属于同一 AFX client 时交互确认关闭，非交互使用 --stop-client 授权；成功或回滚至 ready 后恢复 daemon，其他进程占用仍拒绝。必须指定至少一个组件，默认不改写配置。`--save-config` 在成功后回写实际版本，保留注释；异步任务在后续 status 查询终态时回写，配置被编辑则拒绝覆盖。CANN 默认仅 Toolkit，带 --ops 时使用同批次 OPS。Python 失败尝试回滚；CANN 安装开始后失败需检查现场恢复。详见 [更新规则](CONFIGURATION.md#初始化和更新环境)。
 
+有 Autofuse 安装登记时，Python 更新及回滚校验检查实际加载的 pyautofuse、编译 adapter 和 codegen，核对加载目录并记录哈希。该校验与部署开关 `build.enable_mlir` 无关。
+
 ## 7. 部署与复跑
 
 复现时可使用 `afxx replay --seed <seed> --backend <backend> --dump --no-upload`，任务进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`。MCP 提交时同样通过 `backends` 指定后端，并设置 `dump=true, no_upload=true`。dump 由本次提交参数控制，默认关闭。
@@ -570,7 +572,7 @@ MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 
 afxx env check --full
 ```
 
-`backend_versions` 来自 `afx env versions`，按后端返回 `{version, sha256}`，任务快照 `environment.json` 也保存该字段。不可用后端按 AFX 返回省略，空对象不代表采集失败；命令失败记入采集错误，不回退到旧探测口径。Python 包清单、CANN 版本文件和 AF 加载路径/MLIR 能力检查仍独立保留。
+`backend_versions` 来自 `afx env versions`，按后端返回 `{version, sha256}`，任务快照 `environment.json` 也保存该字段。不可用后端按 AFX 返回省略，空对象不代表采集失败；命令失败记入采集错误。Python 包清单、CANN 版本文件和实际加载的 Autofuse 产物路径及哈希分别采集。MLIR bridge 由部署验收单独检查。
 
 `--full` 展开环境与全部依赖检查，Python 包清单使用精简结构：
 
@@ -691,7 +693,7 @@ section 与 full 互斥；offset/limit 必须与 section 一起使用。分页�
 
 ### config init 交互与参数
 
-终端运行 config init 自动询问缺失的必需项；非交互 CLI 不弹提示，MCP 不提供此命令。支持 --source、--environment、--afxx-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 强制禁用询问。关闭 MLIR 后工具链路径不再必填，实际 deploy 同步关闭 MLIR 构建。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。
+终端运行 config init 可交互填写配置。支持 --source、--environment、--afxx-root、--mlir/--no-mlir、--llvm-build-dir、--lld-bin、--output；--non-interactive 禁用询问。LLVM/LLD 路径是可选配置，可以与 --no-mlir 一起保存供 MLIR 专项测试使用。详见[交互式创建配置](CONFIGURATION.md#交互式创建配置)。
 
 ### Issue 编号
 

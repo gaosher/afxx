@@ -40,7 +40,8 @@ def reuse_installed(c, job, manifest, env):
         probe_log = job / 'reuse-probe.log'
         with probe_log.open('w') as diagnostics:
             try:
-                evidence = workflow_runtime.probe(c, env, job, stderr=diagnostics)
+                evidence = workflow_runtime.probe(c, env, job, stderr=diagnostics,
+                                                  require_mlir=c["build"]["enable_mlir"])
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 diagnostics.write('\n' + str(exc) + '\n')
                 print('[deploy] installed AF reuse check failed; continuing with build '
@@ -75,6 +76,9 @@ def deploy(c, job):
     request = workflow_common.read(job / "request.json") if (job / "request.json").is_file() else {}
     if request.get("ci_package"):
         return deploy_ci(c, job, request["ci_package"])
+    enable_mlir = c["build"]["enable_mlir"]
+    if enable_mlir:
+        workflow_config.require_mlir_toolchain(c)
     workflow_common.phase(job, "deploy_lock_wait")
     with (
         workflow_common.lock(workflow_runtime.venv_lock(c), shared=True),
@@ -82,7 +86,7 @@ def deploy(c, job):
         workflow_common.lock(workflow_runtime.registry(c).with_suffix(".lock")),
     ):
         record_environment(c, job)
-        env = workflow_runtime.environment(c)
+        env = workflow_runtime.environment(c, mlir_toolchain=enable_mlir)
         workflow_runtime.venv_preflight(c, env, job, "deploy")
         workflow_common.phase(job, "sync")
         source, manifest = workflow_source.sync_source(c, job)
@@ -110,7 +114,7 @@ def deploy(c, job):
                 "bash",
                 "build.sh",
                 "--pkg",
-                *(["--enable-mlir"] if c["build"]["enable_mlir"] else []),
+                *(["--enable-mlir"] if enable_mlir else []),
                 "-j",
                 str(resources["jobs"]),
                 "--output_path=" + str(output),
@@ -167,7 +171,8 @@ def install_package(c, job, package, env, verification_root, library_names, prov
                 installed_env = workflow_runtime.environment(c)
                 workflow_runtime.venv_preflight(c, installed_env, job, "deploy-installed")
                 workflow_common.phase(job, "verify_install")
-                evidence = workflow_runtime.probe(c, installed_env, job)
+                evidence = workflow_runtime.probe(c, installed_env, job,
+                                                  require_mlir=c["build"]["enable_mlir"])
                 for key in ("pyautofuse", "adapter", "codegen"):
                     candidates = [
                         p

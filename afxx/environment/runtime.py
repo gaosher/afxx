@@ -39,7 +39,7 @@ def managed_environment_key(key):
         'CMAKE_PREFIX_PATH', 'CPATH', 'CPLUS_INCLUDE_PATH'} or key.startswith(('ASCEND_', 'CANN_', 'TOOLCHAIN_'))
 
 
-def environment(c, *, clean=False, mlir_toolchain=None):
+def environment(c, *, clean=False, mlir_toolchain=False):
     root = Path(c["runtime"]["install_root"]) / "cann"
     venv = Path(c["runtime"]["venv_dir"])
     # Source vendor scripts without nounset; use the selected interpreter to serialize env.
@@ -73,8 +73,6 @@ def environment(c, *, clean=False, mlir_toolchain=None):
         ASCEND_HOME_PATH=str(root),
         ASCEND_INSTALL_PATH=str(root),
     )
-    if mlir_toolchain is None:
-        mlir_toolchain = c["build"]["enable_mlir"]
     for name, key in (("LLVM_BUILD_DIR", "llvm_build_dir"), ("LLD_BIN", "lld_bin")):
         env.pop(name, None)
         if mlir_toolchain:
@@ -240,8 +238,8 @@ def venv_preflight(c, env, job, scope):
     return report
 
 
-def probe(c, env, job, *, interpreter=None, stderr=None):
-    """Identify loaded Autofuse artifacts and verify MLIR capability when enabled."""
+def probe(c, env, job, *, interpreter=None, stderr=None, require_mlir=False):
+    """Identify loaded Autofuse artifacts and check the bridge when requested."""
     code = r"""
 import importlib
 import json
@@ -274,7 +272,7 @@ print(json.dumps({'pyautofuse': pyautofuse.__file__, 'adapter': adapter, 'codege
                   'debugger': importlib.import_module('autofusex').__file__}))
 """
     argv = [interpreter or python(c), "-c", code]
-    if c["build"]["enable_mlir"]:
+    if require_mlir:
         argv.append("--enable-mlir")
     paths = json.loads(
         workflow_common.capture(argv, env=env, cwd=job, stderr=stderr).splitlines()[-1]

@@ -8,7 +8,7 @@
 afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afxx/config.yaml
 ```
 
-`config init` 在终端中引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。Python 3.11 由工具自动准备；启用 MLIR 时需提供远端 LLVM/LLD 路径。完整问答流程见[交互式创建配置](#交互式创建配置)。生成的文件保留模板注释，已有文件不会被覆盖；后续需要调整时再编辑配置。私人配置不要纳入版本控制。
+`config init` 在终端中引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受。Python 3.11 由工具自动准备。LLVM/LLD 由远端提供，MLIR 源码构建和专项测试在提交时检查配置。完整问答流程见[交互式创建配置](#交互式创建配置)。生成的文件保留模板注释，已有文件不会被覆盖；私人配置不要纳入版本控制。
 
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
@@ -51,7 +51,7 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | `replay.batch_timeout_seconds` | 300 |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
-Python 3.11 由工具自动准备；LLVM 和 LLD 仍由远端提供。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
+Python 3.11 由工具自动准备。LLVM 和 LLD 由远端提供给 MLIR 源码构建和专项测试。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
 
 ## 初始化和更新环境
 
@@ -226,7 +226,7 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 ### 交互式创建配置
 
-终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。关闭后部署仍核验加载路径和哈希。仓库测试独立选择模块；如需在关闭 MLIR 部署的配置下运行 `test --module mlir`，在 YAML 中填写 `build.llvm_build_dir` 和 `build.lld_bin`。旧配置未填写 enable_mlir 时默认 true。
+终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR 源码部署构建。LLVM/LLD 路径可以留空。启用 MLIR 的源码部署及 `test --module mlir` 需要 `build.llvm_build_dir` 和 `build.lld_bin`。环境管理、客户端操作等通用命令可使用未配置这两个路径的配置。关闭 MLIR 部署时，也可在初始化命令中显式保存工具链路径供专项测试使用。旧配置未填写 enable_mlir 时默认 true。
 
 已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是）；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
 
@@ -236,10 +236,10 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 afxx config init --non-interactive --source /absolute/path/graph-autofusion \
   --environment DevEnv_example --afxx-root /mnt/workspace/afxx-workspace \
   --mlir --llvm-build-dir /mnt/workspace/llvm --lld-bin /usr/bin/ld.lld-14
-# 非 MLIR 构建使用 --no-mlir，省略两个工具链参数。
+# 关闭 MLIR 部署时改用 --no-mlir。仍可保存两个路径供 MLIR 专项测试使用。
 ```
 
-`--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；参数填齐并通过配置校验后返回 ready=true。ready 仅表示本地配置完整，不代表远端依赖或平台凭据已就绪。
+`--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；通用配置填齐并通过校验后返回 ready=true。LLVM/LLD、远端依赖和平台凭据按所选命令检查。
 
 ### 部署源码覆盖
 

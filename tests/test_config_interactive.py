@@ -56,27 +56,45 @@ def test_noninteractive_complete_config_does_not_prompt(tmp_path, monkeypatch, c
     assert config.config(output)['python_env']['triton_ascend'] == {'version': 'latest'}
 
 
-def test_existing_config_checked_before_prompt_and_no_mlir_conflict(tmp_path, monkeypatch):
+def test_existing_config_checked_before_prompt(tmp_path, monkeypatch):
     output = tmp_path / 'config.yaml'; output.write_text('keep')
     monkeypatch.setattr(sys, 'stdin', Terminal(''))
     with pytest.raises(FileExistsError):
         config.write_template(None, output, interactive=True)
     assert output.read_text() == 'keep'
-    with pytest.raises(ValueError, match='不能同时'):
-        config.write_template(tmp_path, tmp_path/'other.yaml', mlir=False, lld_bin='/usr/bin/lld')
-    assert not (tmp_path/'other.yaml').exists()
 
 
-def test_disabled_mlir_clears_inherited_toolchain(cfg, monkeypatch):
-    cfg['build'] = {'enable_mlir': False, 'llvm_build_dir': None, 'lld_bin': None, 'jobs': None, 'gcc_bin_dir': None}
+def test_no_mlir_config_init_keeps_toolchain_for_tests(tmp_path, monkeypatch, capsys):
+    output = tmp_path / 'config.yaml'
+    monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--source', str(tmp_path),
+        '--environment', 'DevEnv_ok', '--afxx-root', '/mnt/workflow', '--no-mlir',
+        '--llvm-build-dir', '/opt/llvm/build', '--lld-bin', '/usr/bin/ld.lld',
+        '--non-interactive', '--output', str(output)])
+    assert cli.cli() == 0
+    assert json.loads(capsys.readouterr().out)['data']['ready']
+    build = config.config(output)['build']
+    assert not build['enable_mlir']
+    assert (build['llvm_build_dir'], build['lld_bin']) == ('/opt/llvm/build', '/usr/bin/ld.lld')
+
+
+def test_general_environment_ignores_mlir_build_setting(cfg, monkeypatch):
+    cfg['build'].update(enable_mlir=True, llvm_build_dir=None, lld_bin=None)
     config.validate_config(cfg)
     monkeypatch.setattr(common, 'capture', lambda *a, **k: json.dumps({
         'LLVM_BUILD_DIR': '/old/llvm', 'LLD_BIN': '/old/lld'}))
     env = runtime.environment(cfg)
     assert 'LLVM_BUILD_DIR' not in env and 'LLD_BIN' not in env
-    cfg['build']['enable_mlir'] = True
-    with pytest.raises(ValueError):
-        config.validate_config(cfg)
+    with pytest.raises(common.WorkflowError, match='build.llvm_build_dir and build.lld_bin'):
+        config.require_mlir_toolchain(cfg)
+
+
+def test_no_toolchain_config_is_ready_for_general_commands(tmp_path):
+    output = tmp_path / 'config.yaml'
+    result = config.write_template(tmp_path, output, environment='DevEnv_ok', afxx_root='/mnt/workflow', mlir=True)
+    assert result['ready']
+    loaded = config.config(output)
+    assert loaded['build']['enable_mlir']
+    assert loaded['build']['llvm_build_dir'] is None and loaded['build']['lld_bin'] is None
 
 
 def test_mirror_prompt_accepts_custom_and_default(tmp_path, monkeypatch):

@@ -698,11 +698,12 @@ def cache_wheel(c, target, job, staging, cache):
 
 
 def verify(c, job, rollback=False, *, initial=False):
-    workflow_runtime.venv_preflight(c, workflow_runtime.environment(c), job, "full")
+    env = workflow_runtime.environment(c)
+    workflow_runtime.venv_preflight(c, env, job, "full")
     if initial or not workflow_runtime.registry(c).with_suffix(".json").exists():
         # deploy verifies AF libraries after installing its freshly built package.
         return
-    evidence = workflow_runtime.probe(c, workflow_runtime.environment(c), job)
+    evidence = workflow_runtime.probe(c, env, job)
     if rollback:
         previous = workflow_common.read(job / "result.json").get("rollback", {})
         workflow_common.update_record(
