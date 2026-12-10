@@ -213,6 +213,7 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
     ('afxx_case', {'action':'spec','case_key':'seed'}, ['case','spec','--config','/config','--case-key','seed']),
     ('afxx_case', {'action':'history','case_key':'seed','full':True}, ['case','history','--config','/config','--case-key','seed','--limit','10','--full']),
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
+    ('afxx_evidence_list', {'workflow_id':'repair','run':2,'path':'/dump'}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--path','/dump']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
     ('afxx_evidence_fetch', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','fetch','--config','/config','--workflow-id','repair','--path','/remote/a','--max-bytes','536870912','--max-files','10000','--run','2']),

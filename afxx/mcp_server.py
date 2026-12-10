@@ -546,17 +546,18 @@ def create_server(default_config=None):
     @server.tool()
     async def afxx_evidence_list(workflow_id: WorkflowId, offset: Annotated[int, Field(ge=0)] = 0,
                                  run: Annotated[int, Field(ge=1)] | None = None,
-                                 config: str | None = None, full: bool = False) -> CallToolResult:
-        """List remote replay evidence; file association_refs refer to this page's associations map.
-        Default shows text and tensor evidence; full also shows excluded files with reasons.
-        Absolute paths remain usable by replay evidence fetch. offset is a raw file-list cursor.
-        Even an empty filtered page may have next_offset; continue until it is null.
-        Select by workflow_id/run; omitted run means latest. Pin the returned run for pagination.
-        Requires the configured NPU connection; does not start replay or generate missing dumps.
+                                 config: str | None = None, full: bool = False, path: str | None = None) -> CallToolResult:
+        """Browse one level of evidence directories; path selects a child directory.
+        Directory nodes count supported files recursively; files show name and size.
+        Join root path and entry name for fetch or further browsing. Full returns file details, exclusion reasons and deduplicated associations.
+        Default returns all entries at the current level, with subdirectories collapsed.
+        Nonzero offset requires full; continue full pages when next_offset is present.
+        Pin workflow_id/run. Does not start replay or generate missing dumps.
         """
         args = ["--workflow-id", workflow_id, "--offset", str(offset)]
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
+        if path is not None: args += ["--path", path]
         return await dispatch("replay evidence list", args, config)
 
     @server.tool()

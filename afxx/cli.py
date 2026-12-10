@@ -314,8 +314,9 @@ def parse_arguments():
             cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
         if name == "evidence-list":
-            cmd.add_argument("--offset", type=int, default=0)
-            cmd.add_argument("--full", action="store_true", help="返回完整原始清单，包括锁文件、空日志和逐文件关联信息")
+            cmd.add_argument("--path", help="展开指定远端证据目录的一层；默认列出证据根目录")
+            cmd.add_argument("--offset", type=int, default=0, help="仅 --full 使用的文件分页游标")
+            cmd.add_argument("--full", action="store_true", help="返回详细文件清单，包括排除原因和去重后的关联信息")
         if name == "evidence-fetch":
             cmd.add_argument("--path", required=True, help="absolute remote artifact file or directory")
             cmd.add_argument("--max-bytes", type=int, default=536870912, help="maximum selected bytes (default 512 MiB)")
@@ -595,7 +596,7 @@ def main():
             },
         }
     if args.command in ("evidence-list", "evidence-fetch"):
-        options = dict(offset=args.offset) if args.command == "evidence-list" else dict(
+        options = dict(offset=args.offset, path=args.path, full=args.full) if args.command == "evidence-list" else dict(
             path=args.path, max_bytes=args.max_bytes, max_files=args.max_files)
         value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1], **options)
         return query_views.evidence_list(value, full=args.full) if args.command == "evidence-list" else value
@@ -765,6 +766,9 @@ def cli():
     indent = 2 if sys.stdout.isatty() else None
     try:
         data = main()
+        if command == "evidence-list" and sys.stdout.isatty() and isinstance(data.get("directories"), list):
+            print(query_views.evidence_tree(data), flush=True)
+            return 0
         print(
             json.dumps(response(command, data, context=context), ensure_ascii=False, indent=indent),
             flush=True,

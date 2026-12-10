@@ -15,6 +15,7 @@ def selection(tmp_path, monkeypatch):
     dump.mkdir(parents=True)
     common.write(job / 'result.json', {'results_dir': str(job)})
     (dump / 'nested').mkdir()
+    (dump / 'nested/graph.txt').write_text('node {}')
     (dump / 'nested/graph.pbtxt').write_text('node {}')
     (dump / 'outputs.npz').write_bytes(b'PK\x03\x04\0data')
     (dump / 'kernel.so').write_bytes(b'ELF')
@@ -45,19 +46,21 @@ def test_directory_fetch_filters_and_preserves_structure(selection):
     cfg, job, dump, calls = selection
     result = evidence_fetch.fetch(cfg, job.name, 'repair', 1, str(dump))
     local = Path(result['local_path'])
-    assert result['file_count'] == 2 and result['skipped_count'] == 3
-    assert (local / 'nested/graph.pbtxt').read_text() == 'node {}'
+    assert result['file_count'] == 2 and result['skipped_count'] == 4
+    assert (local / 'nested/graph.txt').read_text() == 'node {}'
     assert (local / 'outputs.npz').read_bytes() == (dump / 'outputs.npz').read_bytes()
     manifest = common.read(result['manifest_path'])
     assert all(Path(row['local_path']).is_file() for row in manifest['files'])
     assert {row['kind'] for row in manifest['files']} == {'text', 'tensor'}
+    assert not (local / 'nested/graph.pbtxt').exists()
+    assert next(r for r in manifest['skipped'] if r['path'].endswith('.pbtxt'))['reason'] == 'redundant_pbtxt'
     assert not (local / 'sync.json').exists()
     assert not (local / 'kernel.so').exists()
 
 
 def test_cache_reuses_and_refreshes_changed_remote_or_corrupt_local(selection):
     cfg, job, dump, calls = selection
-    path = dump / 'nested/graph.pbtxt'
+    path = dump / 'nested/graph.txt'
     fetch = lambda: evidence_fetch.fetch(cfg, job.name, 'repair', 1, str(path))
     first = fetch()
     assert fetch()['reused'] and len(calls) == 1
@@ -115,7 +118,7 @@ def test_default_and_full_list_classify_same_as_fetch(selection):
     assert {r['kind'] for r in compact['files']} == {'text', 'tensor'}
     assert len(compact['files']) == 2
     full = query_views.evidence_list(raw, full=True)
-    assert len(full['files']) == 5
+    assert len(full['files']) == 6
     assert next(r for r in full['files'] if r['path'].endswith('.so'))['reason'] == 'unsupported_type'
 
 
@@ -133,3 +136,18 @@ def test_cache_symlink_is_not_followed(selection):
     with pytest.raises(ValueError, match='unsafe'):
         evidence_fetch.fetch(cfg, job.name, 'repair', 1, str(dump))
     assert not calls
+
+
+def test_pbtxt_excluded_from_directory_counts_even_without_txt(selection):
+    from afxx.afx.replay import directory_evidence
+    from afxx.evidence_files import evidence_type
+    cfg, job, dump, calls = selection
+    (dump / 'only.pbtxt').write_text('node {}')
+    view = directory_evidence(job, job, True, str(dump))
+    entries = view['directories'][0]['entries']
+    assert [n['name'] for n in entries] == ['nested', 'outputs.npz']
+    assert entries[0]['file_count'] == 1
+    assert evidence_type('GRAPH.PBTXT')['reason'] == 'redundant_pbtxt'
+    manifest = fetch_manifest(job, str(dump / 'only.pbtxt'))
+    assert manifest['files'] == []
+    assert manifest['skipped'][0]['reason'] == 'redundant_pbtxt'

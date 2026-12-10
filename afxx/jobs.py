@@ -442,7 +442,7 @@ def submit(c, request, job_id, dry_run):
             ) from error
 
 
-def query_evidence(c, job_id, action, *, path=None, offset=0, max_bytes=536870912, max_files=10000):
+def query_evidence(c, job_id, action, *, path=None, offset=0, full=False, max_bytes=536870912, max_files=10000):
     if (workflow_common.local_job(c, job_id) / "config.yaml").exists():
         c = workflow_config.frozen_config(c, job_id)
     import inspect
@@ -450,8 +450,12 @@ def query_evidence(c, job_id, action, *, path=None, offset=0, max_bytes=53687091
     workflow_common.require_code(action in ("list", "fetch"), "INVALID_ARGUMENT", "unsupported evidence action")
     workflow_common.require_code(offset >= 0 and max_bytes > 0 and max_files > 0,
                                  "INVALID_ARGUMENT", "offset >= 0; limits must be positive")
+    workflow_common.require_code(action != "list" or full or offset == 0,
+                                 "INVALID_ARGUMENT", "offset requires --full; directory browsing is not paginated")
+    workflow_common.require_code(path is None or (Path(path).is_absolute() and '..' not in Path(path).parts),
+                                 "INVALID_ARGUMENT", "path must be absolute without parent traversal")
     code = "import json,os,re,sys\nfrom pathlib import Path\n"
-    for function in (replay.diagnostic_manifests, replay.shared_dump_roots, replay.collect_evidence, replay.failure_index, replay.associate_evidence, replay.fetch_manifest):
+    for function in (replay.diagnostic_manifests, replay.shared_dump_roots, replay.collect_evidence, replay.directory_evidence, replay.failure_index, replay.associate_evidence, replay.fetch_manifest):
         code += inspect.getsource(function) + "\n"
     from afxx import evidence_files
     code += inspect.getsource(evidence_files) + "\n"
@@ -463,14 +467,17 @@ try:
   value = fetch_manifest(job, options['path'], options['max_bytes'], options['max_files'])
  else:
   report = json.loads((job/'result.json').read_text())
-  value = collect_evidence(job, Path(report['results_dir']), report.get('dump_enabled', report.get('resources',{}).get('dump', False)), options['offset'], excerpts=False, page_size=32)
-  associate_evidence(value, report.get('attempts', []))
+  if not options['full']:
+   value = directory_evidence(job, Path(report['results_dir']), report.get('dump_enabled', report.get('resources',{}).get('dump', False)), options['path'])
+  else:
+   value = collect_evidence(job, Path(report['results_dir']), report.get('dump_enabled', report.get('resources',{}).get('dump', False)), options['offset'], excerpts=False, page_size=32, selected_path=options['path'])
+   associate_evidence(value, report.get('attempts', []))
  print(json.dumps({'state':'success','evidence':value}))
 except (OSError, ValueError, KeyError) as error:
  print(json.dumps({'state':'failed','error_code':'EVIDENCE_UNAVAILABLE','error':str(error)}))
 """
     value = remote(c, ["python3", "-c", code, str(workflow_common.remote_job(c, job_id)),
-                       json.dumps(dict(action=action, path=path, offset=offset, max_bytes=max_bytes, max_files=max_files))])
+                       json.dumps(dict(action=action, path=path, offset=offset, full=full, max_bytes=max_bytes, max_files=max_files))])
     workflow_common.require_code(value['state'] == 'success', value.get('error_code', 'EVIDENCE_UNAVAILABLE'), value.get('error', 'evidence unavailable'))
     return value['evidence']
 

@@ -100,7 +100,7 @@
 | `replay list/status` | `afxx_run` | 本地流程索引与远端执行记录查询；不调用平台 API |
 | `env status` | `afxx_run` | 查询环境初始化/更新任务或等待变化；部署、测试、复跑使用各自 status，不查询平台 model job |
 | `env init/update/check`、`doctor` | 仅通过 `afxx_run` | 环境初始化、更新和检查 |
-| `replay evidence list` | `afxx_evidence_list` + `afxx_run` | 按 workflow_id/run 选择复跑，按文件游标列出远端产物与失败关联 |
+| `replay evidence list` | `afxx_evidence_list` + `afxx_run` | 按 workflow_id/run 选择复跑，按目录浏览远端产物，--full 查看文件详情与失败关联 |
 | `replay evidence fetch` | `afxx_evidence_fetch` + `afxx_run` | 按 workflow_id/run 下载选定证据文件或目录到 /tmp，校验哈希并复用缓存 |
 | `config init` | 仅 CLI，不提供 MCP 执行入口 | 本地 AFXX 配置，不是 /api/config/me |
 | `skills install` | 无 | 本地安装随包发布的 skills |

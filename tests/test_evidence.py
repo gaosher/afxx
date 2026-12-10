@@ -84,6 +84,8 @@ def test_remote_evidence_protocol_runs_without_installed_forge(scene, monkeypatc
     cfg = {'remote': {'state_dir': str(job.parent)}, 'local': {'state_dir': str(job.parent / 'local')}}
     assert jobs.query_evidence(cfg, job.name, 'fetch', path=str(path))['files'][0]['sha256'] == file_digest(path, 'text')
     listing = jobs.query_evidence(cfg, job.name, 'list')
+    assert listing['directories'][0]['entries'][0]['name'] == 'a.mlir'
+    listing = jobs.query_evidence(cfg, job.name, 'list', full=True)
     assert listing['files'][0]['path'] == str(path)
     assert not any(key.startswith('excerpt') for row in listing['files'] for key in row)
 
@@ -103,7 +105,7 @@ def test_cli_routes_evidence_without_platform_claim(scene, monkeypatch, capsys, 
     if action == 'fetch':
         assert value['data']['action'] == action
     else:
-        assert value['data']['files'] == [] and value['data']['full_available']
+        assert value['data']['offset'] == 0 and value['data']['full'] is False
     assert value['data']['workflow_id'] == 'repair' and value['data']['run'] == 2
 
 
@@ -266,7 +268,7 @@ def test_compact_inventory_deduplicates_without_losing_provenance():
     assert 'association_refs' not in view['files'][2]
     assert view['files'][2]['association_state']=='unassociated'
     assert all(k not in view for k in ('directories','manifests','errors','failures'))
-    assert query_views.evidence_list(raw,full=True)['files'][3]['fetchable'] is False
+    assert query_views.evidence_list(raw,full=True)['files'][3]['reason'] == 'lock_file'
     assert raw==before
 
 
@@ -314,3 +316,74 @@ def test_old_evidence_read_command_rejected(monkeypatch, capsys):
     monkeypatch.setattr(config, 'config', lambda *args: pytest.fail('must reject before loading config'))
     assert cli.cli() == 2
     assert json.loads(capsys.readouterr().out)['error']['code'] == 'INVALID_ARGUMENT'
+
+
+def test_directory_browse_counts_filters_and_drills_down(scene):
+    job, results = scene
+    dump = results / 'dump'
+    nested = dump / 'attempt' / 'kernel'
+    nested.mkdir(parents=True)
+    (nested / 'kernel.cpp').write_text('kernel')
+    (nested / 'out.npz').write_bytes(b'tensor')
+    (nested / 'object.so').write_bytes(b'unsupported')
+    (nested / 'empty.log').touch()
+    (nested / 'linked.cpp').symlink_to(nested / 'kernel.cpp')
+    (dump / 'manifest.json').write_text('{}')
+    view = replay.directory_evidence(job, results, True)
+    assert view['directories'] == [dict(path=str(dump), entries=[
+        dict(name='attempt', type='directory', file_count=2),
+        dict(name='manifest.json', type='file', size_bytes=2)])]
+    child = replay.directory_evidence(job, results, True, str(nested))
+    assert [n['name'] for n in child['directories'][0]['entries']] == ['kernel.cpp', 'out.npz']
+    for path in (str(dump.parent.parent), str(dump / '..'), 'relative', str(nested / 'linked.cpp')):
+        with pytest.raises(ValueError):
+            replay.directory_evidence(job, results, True, path)
+
+
+def test_directory_browse_returns_all_entries_with_children_collapsed(scene):
+    job, results = scene
+    dump = results / 'dump'
+    for index in range(70):
+        folder = dump / f'case-{index:02}'
+        folder.mkdir()
+        for name in ('a.mlir', 'b.mlir'):
+            (folder / name).write_text('IR')
+    view = replay.directory_evidence(job, results, True, str(dump))
+    nodes = view['directories'][0]['entries']
+    assert [n['name'] for n in nodes] == [f'case-{i:02}' for i in range(70)]
+    assert all(n == dict(name=f'case-{i:02}', type='directory', file_count=2)
+               for i, n in enumerate(nodes))
+    assert 'next_offset' not in view
+
+
+def test_directory_offset_rejected_before_remote_query(scene, monkeypatch):
+    from afxx.common import WorkflowError
+    job, results = scene
+    cfg = {'remote': {'state_dir': str(job.parent)}, 'local': {'state_dir': str(job.parent / 'local')}}
+    monkeypatch.setattr(jobs, 'remote', lambda *args: pytest.fail('must reject before remote call'))
+    with pytest.raises(WorkflowError, match='offset requires --full'):
+        jobs.query_evidence(cfg, job.name, 'list', offset=32)
+
+
+def test_full_inventory_removes_redundancy_preserves_evidence():
+    from afxx import query_views
+    association = dict(attempt_id='a', task_id='t', seed='s', backend='af-mlir',
+                       shape_indices=[], basis='afx_manifest', reference_path='/dump')
+    raw = dict(workflow_id='w', run=1, dump_enabled=True, next_offset=32, truncated=True,
+               manifests=['/dump/manifest.json'], failures=[dict(attempt_id='a', shape_indices=[2])],
+               errors=[dict(path='/missing', error='unavailable')], directories={'dump':{}},
+               files=[dict(path='/dump/a.mlir', size_bytes=3, category='af_dump',
+                           association_state='referenced', associations=[association, association]),
+                      dict(path='/dump/b.mlir', size_bytes=4, associations=[association]),
+                      dict(path='/dump/b.so', size_bytes=5, associations=[])])
+    view = query_views.evidence_list(raw, full=True)
+    assert view['files'][0] == dict(path='/dump/a.mlir', size_bytes=3, kind='text', association_refs=['association_1'])
+    assert view['files'][1]['association_refs'] == ['association_1']
+    assert len(view['associations']) == 1
+    assert 'shape_indices' not in view['associations']['association_1']
+    assert view['files'][2]['reason'] == 'unsupported_type'
+    assert view['errors'] == raw['errors'] and view['failures'] == raw['failures']
+    assert view['manifests'] == raw['manifests'] and view['next_offset'] == 32
+    assert not {'directories','truncated','returned_file_count','full_available'} & view.keys()
+    empty = query_views.evidence_list(dict(files=[], next_offset=None), full=True)
+    assert empty == {'files': []}

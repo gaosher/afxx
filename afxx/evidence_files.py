@@ -6,6 +6,8 @@ from pathlib import Path
 
 def evidence_type(path, size=None):
     path = Path(path)
+    if path.suffix.lower() == '.pbtxt':
+        return {'kind': 'excluded', 'fetchable': False, 'reason': 'redundant_pbtxt'}
     if path.name == 'sync.json':
         return {'kind': 'excluded', 'fetchable': False, 'reason': 'credentials'}
     if path.suffix == '.lock':
@@ -15,7 +17,7 @@ def evidence_type(path, size=None):
     if path.suffix.lower() in {'.npz', '.npy', '.pt', '.pth'}:
         return {'kind': 'tensor', 'fetchable': True, 'reader': 'numpy' if path.suffix.lower() in {'.npz', '.npy'} else 'torch_weights_only'}
     if path.suffix.lower() in {'.log', '.txt', '.mlir', '.py', '.cpp', '.cc', '.c', '.h', '.hpp',
-                                '.json', '.jsonl', '.pbtxt', '.csv', '.yaml', '.yml'}:
+                                '.json', '.jsonl', '.csv', '.yaml', '.yml'}:
         return {'kind': 'text', 'fetchable': True, 'reader': 'text'}
     return {'kind': 'excluded', 'fetchable': False, 'reason': 'unsupported_type'}
 

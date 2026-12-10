@@ -103,23 +103,28 @@ def execution(value, full=False, section=None, offset=None, limit=None):
 
 def evidence_list(value, *, full=False):
     """Compact one raw inventory page without changing its pagination cursor."""
+    if "files" not in value:
+        return value
     value = {**value, "files": [{**row, **evidence_type(row.get("path", ""), row.get("size_bytes"))}
                                for row in value.get("files", [])]}
-    if full:
-        return value
-    out = {key: value[key] for key in ("workflow_id", "run", "dump_enabled", "truncated", "next_offset")
-           if key in value}
-    for key in ("errors", "failures"):
+    fields = ("workflow_id", "run", "dump_enabled") if full else (
+        "workflow_id", "run", "dump_enabled", "truncated", "next_offset")
+    out = {key: value[key] for key in fields if key in value}
+    if full and value.get("next_offset") is not None:
+        out["next_offset"] = value["next_offset"]
+    for key in (("errors", "failures", "manifests") if full else ("errors", "failures")):
         if value.get(key):
             out[key] = value[key]
     files, associations, identities = [], {}, {}
     hidden = {"lock_files": 0, "empty_logs": 0, "unsupported_files": 0}
     for source in value.get("files", []):
-        if not source["fetchable"]:
+        if not full and not source["fetchable"]:
             count = {"lock_file": "lock_files", "empty_log": "empty_logs"}.get(source["reason"], "unsupported_files")
             hidden[count] += 1
             continue
-        row = {key: source[key] for key in ("path", "category", "size_bytes", "association_state", "kind", "reader", "fetchable") if key in source}
+        fields = ("path", "size_bytes", "kind", "reason") if full else (
+            "path", "category", "size_bytes", "association_state", "kind", "reader", "fetchable")
+        row = {key: source[key] for key in fields if key in source}
         references = []
         for association in source.get("associations", []):
             item = {key: val for key, val in association.items() if key != "shape_indices" or val}
@@ -134,8 +139,11 @@ def evidence_list(value, *, full=False):
         if references:
             row["association_refs"] = references
         files.append(row)
-    out.update(files=files, associations=associations, returned_file_count=len(files),
-               hidden_file_counts=hidden, full_available=True)
+    out["files"] = files
+    if associations or not full:
+        out["associations"] = associations
+    if not full:
+        out.update(returned_file_count=len(files), hidden_file_counts=hidden, full_available=True)
     return out
 
 
@@ -381,3 +389,20 @@ def client(value, *, full=False):
                       if run.get("state") not in ("stopped", "interrupted", "failed", "completed", "succeeded", "cancelled")]
     result.pop("status", None)
     return result
+
+
+def evidence_tree(value):
+    """Render the directory view for an interactive terminal."""
+    lines = [f"workflow: {value.get('workflow_id')}  run: {value.get('run')}"]
+    for directory in value.get('directories', []):
+        lines.extend(['', directory['path'].rstrip('/') + '/'])
+        for index, node in enumerate(directory['entries']):
+            branch = '└── ' if index == len(directory['entries']) - 1 else '├── '
+            label = (node['name'] + '/  ' + str(node['file_count']) + ' files'
+                     if node['type'] == 'directory' else node['name'] + '  ' + str(node['size_bytes']) + ' B')
+            lines.append(branch + label)
+    if 'next_offset' in value:
+        lines.append('next: --offset ' + str(value['next_offset']))
+    for error in value.get('errors', []):
+        lines.append('error: ' + str(error))
+    return '\n'.join(lines)

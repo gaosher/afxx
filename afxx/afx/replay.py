@@ -149,7 +149,7 @@ def shared_dump_roots(job):
     return roots
 
 
-def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=128):
+def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=128, selected_path=None):
     """Return bounded, local diagnostic evidence without following symlinks."""
     roots = {
         "af_dump": results / "dump",
@@ -166,10 +166,12 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
         nonlocal remaining, seen
         if evidence["truncated"] or path.is_symlink() or not path.is_file():
             return
+        if selected_path and Path(selected_path) not in path.parents:
+            return
         seen += 1
         if seen <= offset:
             return
-        if len(evidence["files"]) >= page_size:
+        if page_size is not None and len(evidence["files"]) >= page_size:
             evidence["truncated"] = True
             return
         try:
@@ -237,6 +239,52 @@ def collect_evidence(job, results, dump, offset=0, *, excerpts=True, page_size=1
             for batch in batches for t in batch["tasks"] if Path(t["directory"]) in path.parents or Path(t['inputs']) in path.parents]
     evidence["next_offset"] = seen - 1 if evidence["truncated"] else None
     return evidence
+
+
+def directory_evidence(job, results, dump, path=None):
+    """Browse one directory level; count supported descendants without reading contents."""
+    if path is not None:
+        selected = Path(path)
+        if (not selected.is_absolute() or '..' in selected.parts or
+                any(p.is_symlink() for p in (selected, *selected.parents))):
+            raise ValueError('path must be an absolute directory without traversal or symlinks')
+    raw = collect_evidence(job, results, dump, excerpts=False, page_size=None)
+    roots = {Path(item['path']) for item in raw['directories'].values() if item['exists']}
+    roots.add(job.absolute())
+    if path is not None:
+        if not any(selected == root or root in selected.parents for root in roots) or not selected.is_dir():
+            raise ValueError('path is not an evidence directory')
+        roots = {selected}
+    groups = {}
+    seen = set()
+    for row in raw['files']:
+        file = Path(row['path'])
+        if file in seen or not evidence_type(str(file), row['size_bytes'])['fetchable']:
+            continue
+        seen.add(file)
+        candidates = [root for root in roots if root in file.parents]
+        if not candidates:
+            continue
+        root = max(candidates, key=lambda p: len(p.parts))
+        relative = file.relative_to(root)
+        name = relative.parts[0]
+        entries = groups.setdefault(str(root), {})
+        if len(relative.parts) == 1:
+            entries[name] = dict(name=name, type='file', size_bytes=row['size_bytes'])
+        else:
+            node = entries.setdefault(name, dict(name=name, type='directory', file_count=0))
+            node['file_count'] += 1
+    flattened = [(root, node) for root, nodes in sorted(groups.items())
+                 for _, node in sorted(nodes.items(), key=lambda item: (item[1]['type'] != 'directory', item[0]))]
+    directories = []
+    for root, node in flattened:
+        if not directories or directories[-1]['path'] != root:
+            directories.append(dict(path=root, entries=[]))
+        directories[-1]['entries'].append(node)
+    out = dict(directories=directories)
+    if raw['errors']:
+        out['errors'] = raw['errors']
+    return out
 
 
 def failure_index(attempts):
