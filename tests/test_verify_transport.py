@@ -15,11 +15,12 @@ def test_local_submit_reuses_key_and_uses_local_token_path(tmp_path, monkeypatch
     package = {'version': '9.3', 'sha256': 'a' * 64}
     lease = {'id': 'F2808', 'lease_id': 'lease'}
     held = []
+    versions = iter([{'af-legacy': package}, {'af-mlir': package}, {'af-legacy': package, 'af-mlir': package}])
     @contextlib.contextmanager
     def probe(c):
         held.append(True)
         try:
-            yield package
+            yield runtime.af_identity(next(versions))
         finally:
             held.pop()
     monkeypatch.setattr(verify_transport, 'installed_package', probe)
@@ -41,7 +42,8 @@ def test_local_submit_reuses_key_and_uses_local_token_path(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize('fail', [False, True])
-def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, fail):
+@pytest.mark.parametrize('backends', [('af-legacy',), ('af-mlir',), ('af-legacy', 'af-mlir')])
+def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, fail, backends):
     import fcntl
     venv = tmp_path / 'venv'
     (venv / 'bin').mkdir(parents=True)
@@ -52,10 +54,15 @@ def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, f
     fake = tmp_path / 'fake'
     (fake / 'afx').mkdir(parents=True)
     (fake / 'afx/__init__.py').write_text('')
-    (fake / 'afx/__main__.py').write_text("import json,sys; assert sys.argv[1:]==['env','versions']; print(json.dumps({'schema_version':1,'ok':True,'data':{'af-mlir':{'version':'9.3','sha256':'a'*64}}}))")
+    package = {'version': '9.3', 'sha256': 'a' * 64}
+    response = {'schema_version': 1, 'ok': True, 'data': dict.fromkeys(backends, package)}
+    (fake / 'afx/__main__.py').write_text(
+        "import sys\nassert sys.argv[1:] == ['env', 'versions']\n"
+        f"print({json.dumps(response)!r})\n"
+    )
     (cann / 'set_env.sh').write_text('export PYTHONPATH=' + shlex.quote(str(fake)) + '\n')
     c = {'connection': {'environment': 'test'}, 'runtime': {'venv_dir': str(venv), 'install_root': str(cann.parent)},
-         'build': {'jobs': None, 'enable_mlir': True, 'llvm_build_dir': '/tmp', 'lld_bin': '/usr/bin/ld'}}
+         'build': {'jobs': None, 'enable_mlir': False, 'llvm_build_dir': None, 'lld_bin': None}}
     popen = subprocess.Popen
     def local(argv, **kw):
         assert argv[0] == 'npussh' and len(argv[2]) < 8192
@@ -63,8 +70,8 @@ def test_remote_probe_holds_locks_until_caller_finishes(tmp_path, monkeypatch, f
     monkeypatch.setattr(verify_transport.subprocess, 'Popen', local)
     lock = runtime.registry(c).with_suffix('.lock')
     def operation():
-        with verify_transport.installed_package(c) as package:
-            assert package == {'version': '9.3', 'sha256': 'a' * 64}
+        with verify_transport.installed_package(c) as identity:
+            assert identity == package
             with lock.open('a') as stream:
                 with pytest.raises(BlockingIOError):
                     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)

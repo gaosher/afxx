@@ -226,7 +226,7 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 ### 交互式创建配置
 
-终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。旧配置未填写 enable_mlir 时默认 true。
+终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。关闭后部署仍核验加载路径和哈希。仓库测试独立选择模块；如需在关闭 MLIR 部署的配置下运行 `test --module mlir`，在 YAML 中填写 `build.llvm_build_dir` 和 `build.lld_bin`。旧配置未填写 enable_mlir 时默认 true。
 
 已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是）；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
 

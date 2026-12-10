@@ -18,7 +18,7 @@ from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx import jobs as workflow_jobs
 from afxx import credentials
-from afxx import replay_runs, deploy_runs, run_groups, query_views, test_runs
+from afxx import replay_runs, deploy_runs, run_groups, query_views, test_runs, testing
 from afxx.job_view import status_view
 from afxx.environment import runtime as workflow_runtime
 
@@ -136,7 +136,7 @@ def parse_arguments():
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
-        "test": "同步源码并运行仓库 MLIR 测试；不安装、不上传测试结果",
+        "test": "同步源码并运行 Autofuse 仓库测试；不安装、不上传测试结果",
         "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 workflow_id 归组",
         "env-status": "查询环境初始化或更新任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
@@ -229,8 +229,9 @@ def parse_arguments():
                     query.add_argument("--full", action="store_true", help="包含完整部署报告和环境快照")
         if name == "test":
             cmd.add_argument("--source", help="本次测试源码目录，默认 local.source_dir")
-            cmd.add_argument("--module", choices=["mlir"], default=None)
-            cmd.add_argument("--suite", choices=["all", "ut", "st"], default=None)
+            cmd.add_argument("--module", choices=testing.TEST_MODULES,
+                             help="提交时必填；all 运行仓库的非 MLIR 全量测试")
+            cmd.add_argument("--suite", choices=testing.TEST_SUITES, help="默认运行所选模块的全部套件")
             history = cmd.add_subparsers(dest="test_action")
             for action in ("list", "status", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
@@ -327,7 +328,8 @@ def parse_arguments():
             cmd.add_argument("--since", help="上次状态游标；需要 --wait")
             cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
-            cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
+            cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS,
+                             help="提交时至少指定一个复跑后端，可重复传不同后端")
             cmd.add_argument("--dump", action="store_true", help="本次复跑开启 AFX 逐任务 dump（默认关闭），产物通过 replay evidence list/fetch 读取")
             cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
@@ -399,6 +401,9 @@ def parse_arguments():
     args = parser.parse_args()
     if args.command == "replay":
         workflow_common.require_code(args.seed or args.seeds_file, "INVALID_ARGUMENT", "replay requires --seed or --seeds-file")
+        workflow_common.require_code(args.backends, "INVALID_ARGUMENT", "replay requires at least one --backend")
+    if args.command == "test":
+        workflow_common.require_code(args.module, "INVALID_ARGUMENT", "test requires --module")
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("test-"):
@@ -634,13 +639,13 @@ def main():
         request["dump"] = args.dump
         if args.no_upload:
             request["no_upload"] = True
-        if args.backends:
-            request["backends"] = args.backends
+        request["backends"] = args.backends
         from afxx.run_groups import auto_workflow_id
         return replay_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "replay"), args.dry_run)
     if args.command == "test":
-        workflow_common.require_code(c["build"]["enable_mlir"], "INVALID_ARGUMENT", "MLIR tests require build.enable_mlir=true")
-        request.update(module=args.module or "mlir", suite=args.suite or "all")
+        suite = args.suite or "all"
+        testing.suite_flags(c, args.module, suite)
+        request.update(module=args.module, suite=suite)
     if args.command == "deploy":
         workflow_common.require_code(not args.confirm_package or args.ci_package,
                                      "INVALID_ARGUMENT", "--confirm-package requires --ci-package")

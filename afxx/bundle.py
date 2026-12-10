@@ -20,6 +20,7 @@ FILES = (
     "afxx/source.py",
     "afxx/environment/runtime.py",
     "afxx/execution.py",
+    "afxx/evidence_files.py",
     "afxx/ci_package.py",
     "afxx/testing.py",
     "afxx/deploy_client.py",

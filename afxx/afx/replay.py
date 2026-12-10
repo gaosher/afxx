@@ -64,13 +64,7 @@ def normalized_seeds(output):
     return values
 
 
-def summarize(attempts, normalized, *, expected=None):
-    if expected is None:
-        expected = {
-            (seed, backend): count
-            for seed, count in normalized
-            for backend in ("cpu", "af-mlir")
-        }
+def summarize(attempts, normalized, *, expected):
     actual = {}
     for attempt in attempts:
         key = (attempt["seed"], attempt["backend"])

@@ -63,7 +63,8 @@ def test_real_seed_and_saved_result_cli(afx, tmp_path, count):
         )
     from afxx.afx.fuzz_replay import read_attempt
     attempts = [read_attempt(repo.path, row["id"]) for row in repo.list()["items"]]
-    assert d.summarize(attempts, normalized)["passed"]
+    expected = {(str(seed), backend): count for backend in ("cpu", "af-mlir")}
+    assert d.summarize(attempts, normalized, expected=expected)["passed"]
 
 
 def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_path):
@@ -229,7 +230,7 @@ def test_numbered_issue_workflow(afx, platform_cfg, candidate, monkeypatch, tmp_
 
 
 
-@pytest.mark.parametrize("backends", [None, ["af-legacy"], ["af-mlir","af-legacy"]])
+@pytest.mark.parametrize("backends", [["cpu"], ["af-legacy"], ["af-mlir", "af-legacy"]])
 def test_batch_replay_command_contract(afx, tmp_path, backends):
     from autofusex.client.modern_cli import parser
     from afxx.afx.fuzz_replay import command
@@ -237,7 +238,7 @@ def test_batch_replay_command_contract(afx, tmp_path, backends):
                    database=tmp_path/'results.sqlite', no_upload=True)
     args = parser().parse_args(argv[3:])
     assert args.seeds == ["seed1", "seed2"]
-    assert args.backends == (backends or ['af-mlir'])
+    assert args.backends == backends
     assert args.no_upload and args.dump and not args.wait
     assert args.database == str(tmp_path/'results.sqlite')
     waiting = parser().parse_args(['replay','--request-id','request','--wait','--timeout','60'])

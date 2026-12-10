@@ -178,7 +178,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 
 ## 7. 部署与复跑
 
-复现时可使用 `afxx replay --seed <seed> --dump --no-upload`：仍进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`，不上传平台。MCP 对应 `afxx_replay(dump=true, no_upload=true)`；dump 仅由本次 CLI/MCP 参数控制，默认关闭；平台 verify 不受影响。
+复现时可使用 `afxx replay --seed <seed> --backend <backend> --dump --no-upload`，任务进入 client 共享复测队列，结果单独保存在 NPU 的 `workflow-state/<workflow_id>/replay/run-N/results.sqlite`。MCP 提交时同样通过 `backends` 指定后端，并设置 `dump=true, no_upload=true`。dump 由本次提交参数控制，默认关闭。
 
 ### `deploy`
 
@@ -189,7 +189,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 1. 采集远端环境并检查构建依赖；编译前不导入 torch、torch_npu 或 AFX，避免旧 AF 库损坏阻止重新部署。
 2. 冻结本地源码快照，通过 npursync 同步到专用远端源码目录。包含未提交修改和未忽略的新文件，排除凭据、agent 私有配置、构建目录及依赖缓存。远端源码以快照为准，补齐缺失文件、覆盖修改并删除多余源码；排除的构建产物和缓存保留。同步后校验文件集合及内容。
 3. 执行 `bash build.sh --pkg -j <并行度>`，启用 MLIR 时追加 `--enable-mlir`。优先使用 `build.jobs`；未配置时按远端有效 CPU 核数计算，最多 32，探测失败回退到 8。源码和构建目录在远端复用。
-4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入，并验证 pyautofuse、adapter、codegen 的加载身份与本轮构建产物一致。安装后检查失败仍判定部署失败。
+4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入。确认实际加载的 pyautofuse、adapter、codegen 位于目标安装目录，并且哈希与本轮产物一致。源码包和 CI 包均按 `build.enable_mlir` 选择探测方式，启用时额外检查 MLIR 能力。安装后检查失败仍判定部署失败。
 
 
 源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单和任务元数据（共用执行代码不存在时另行上传），不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
@@ -616,9 +616,9 @@ afxx replay status --workflow-id F001 --run 2
 
 deploy/replay 的 --run 分别计数；省略时查询最新轮次，后续查询建议固定返回的 run。MCP 使用 afxx_run(command="replay status", arguments=["--workflow-id", "F001", "--run", "2"])；需要完整诊断时追加 --full。旧 replay show 和 status --type replay 入口已移除。env 任务通过 env status --job-id ENV-ID 查询，全局 status 入口已移除。
 
-verify 必须取得有效的 `af-mlir` 身份；缺失时报 `AF_BACKEND_UNAVAILABLE`，接口失败或响应无效时报 `AFX_ENV_VERSIONS_FAILED`，均不提交验证。AF 哈希由 AFX 按 pyautofuse 和 codegen 组合生成，AFXX 原样传递，不使用单个库哈希替代；因此仅 codegen 改变也会生成新回执。旧单库身份的回执保留，但不作为新组合身份的重试回执。
+verify 使用 AFX 返回的 Autofuse 公共包身份，支持开启和关闭 MLIR 的构建。AFX 按 pyautofuse 和 codegen 生成组合哈希，AFXX 接受 `af-legacy` 和 `af-mlir` 任一键并原样传递组合哈希。两个键都有时，`version` 和 `sha256` 必须一致。两个键均缺失时报 `AF_BACKEND_UNAVAILABLE`，查询失败、响应无效或身份冲突时报 `AFX_ENV_VERSIONS_FAILED`，均不提交验证。仅 codegen 改变也会生成新回执。旧单库身份的回执保留，但不作为新组合身份的重试回执。
 
-verify 的幂等回执保存在本机 state_dir/verification/<issue_id>/<租约及包身份摘要>.json。远端在配置指定的 Python/CANN 环境运行 `afx env versions`，使用 `data["af-mlir"]` 的版本及组合哈希作为包身份，安装锁保持到提交结束；不上传平台提交模块或租约。网络异常后重试相同 issue_id，租约和包身份不变时复用已冻结的 request_key。会复用旧 workflow 目录中匹配的回执，原文件保留；多个不同去重键的未确认回执返回 VERIFY_RECEIPT_CONFLICT，先核对平台轮次，不另建请求。
+verify 的幂等回执保存在本机 state_dir/verification/<issue_id>/<租约及包身份摘要>.json。远端在配置指定的 Python/CANN 环境运行 `afx env versions`，安装锁保持到提交结束；不上传平台提交模块或租约。回执使用版本及组合哈希，因而 AFX 返回键变化时仍可复用同一回执。网络异常后重试相同 issue_id，租约和包身份不变时复用已冻结的 request_key。会复用旧 workflow 目录中匹配的回执，原文件保留；多个不同去重键的未确认回执返回 VERIFY_RECEIPT_CONFLICT，先核对平台轮次，不另建请求。
 
 ### 客户端等待验证
 
@@ -646,9 +646,9 @@ MCP afxx_deploy_wait(workflow_id="F001", run=2, operation_id="wait-F001-2", time
 
 ### 多后端复跑
 
-`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 workflow_id/run 内一次提交两个后端。`--backend` 可重复，不能重复选择同一后端；省略时 AFXX 显式选择 AF-MLIR。MCP `afxx_replay` 对应 `backends=["af-legacy", "af-mlir"]`。
+`afxx replay --seed <seed> --backend af-legacy --backend af-mlir` 在同一 workflow_id/run 内一次提交两个后端。提交时至少指定一个 `--backend`，多个后端须互不重复。MCP `afxx_replay` 提交时传 `backends`，例如 `backends=["af-legacy", "af-mlir"]`。
 
-AFX 一次接收全部 seed（最多 1000 个）和后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。AFXX 默认显式选择 AF-MLIR；指定 --backend 时采用所选后端。batch.total 按 seed × 后端统计，references 记录各项 backend。
+AFX 一次接收全部 seed（最多 1000 个）和传入的后端，每项有独立 task/attempt ID，同批共享一个 AFX request_id 和 dump 批次目录。batch.total 按 seed × 后端统计，references 记录各项 backend。
 
 ### 查询摘要与完整内容
 
@@ -804,18 +804,27 @@ deploy 等待使用 afxx_deploy_wait，默认后台返回回执。`blocking=true
 
 MCP `afxx_operation_status` 的默认结果摘要保留 verify wait 的 `failures`（最多 20 项）、`failure_count` 和 `failures_truncated`，包含任务来源轮次和执行 UUID；UUID 为空也保留。列表截断时使用 `verify status --non-pass` 获取其余失败任务。
 
-## 仓库 MLIR 测试
+## 仓库 Autofuse 测试
 
 ```bash
 afxx test --workflow-id MF14566 --source /path/to/graph-autofusion --module mlir
-afxx test --workflow-id MF14566 --suite ut --detach
+afxx test --workflow-id MF14566 --module framework --suite ut --detach
+afxx test --workflow-id MF14566 --module all
 afxx test status --workflow-id MF14566 --run 1 --full
 afxx test list --workflow-id MF14566
 ```
 
-默认 suite=all；ut 对应仓库脚本的 `-u`（UT/lit），st 对应 `-s`（ST/E2E）。
+CLI 提交时必须指定 `--module`，MCP 提交时必须指定 `module`。测试模块独立于部署开关 `build.enable_mlir`。`--suite all` 为默认值，运行所选模块支持的全部套件。
+
+| 模块 | 可选套件 |
+| --- | --- |
+| `all`、`att`、`optimize`、`codegen`、`common`、`ascendc_api`、`framework` | `all`、`ut`、`st`。模块 `all` 运行仓库脚本的非 MLIR 全量测试。 |
+| `autofuse_utils` | `all`、`ut` |
+| `ascir`、`tools`、`backend`、`e2e`、`v35_1`、`v35_2`、`v35_3` | `all`、`st` |
+| `mlir` | `all`、`ut`（UT/lit）、`st`（ST/E2E）。需要配置 `build.llvm_build_dir` 和 `build.lld_bin`。 |
+
 AFXX 冻结并同步本次源码，复用运行环境注入和配置并行度（null 时远端自动计算），
-执行 `bash scripts/test/run_autofuse_test.sh -m mlir -j <jobs>`。要求 build.enable_mlir=true。
+执行 `bash scripts/test/run_autofuse_test.sh -m <模块> -j <jobs>`，按套件传入 `-u`、`-s` 或两者。MLIR 全套沿用仓库脚本的默认调用。
 不安装包、不操作 client、不上传测试结果；同步和测试持有与 deploy 相同的源码锁。
 CLI 默认跟随至结束；断线通过 workflow_id/run 查询，不能为等待结果重复提交。
 MCP `afxx_test` 返回操作回执，先查 operation_status 取得 run，再用 afxx_test_wait 等待固定轮次；日志及详情按需使用 action=status。

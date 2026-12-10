@@ -4,7 +4,7 @@
 
 ## 验证目标与通过条件
 
-verify 使用当前环境的 af-mlir 版本和组合哈希，不通过历史 deploy ID 选择包；后端缺失或查询失败不提交、不回退到单库哈希。整轮通过以 `summary.terminal=true` 且 `summary.outcome=passed` 为准，空任务、skip、未执行和 awaiting_regression 不自行判为通过。失败结果回到修复主流程，按对应类型参考定位。
+verify 从当前环境的 `afx env versions` 获取 Autofuse 公共包身份。AFX 返回 `af-legacy` 或 `af-mlir` 任一键即可，两个键同时返回时版本和组合哈希须一致。开启和关闭 MLIR 的构建均按此规则处理。身份缺失、冲突或查询失败时停止提交并保留候选记录。整轮通过以 `summary.terminal=true` 且 `summary.outcome=passed` 为准，空任务、skip、未执行和 awaiting_regression 不自行判为通过。失败结果回到修复主流程，按对应类型参考定位。
 
 ## 确认客户端
 

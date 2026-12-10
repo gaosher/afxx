@@ -420,11 +420,12 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure, dump
                                      error_code="AFX_TEST_ERROR", error="replay failed")
         return subprocess.CompletedProcess(argv, 2 if failure else 0)
     monkeypatch.setattr(workflow_common, "run", run)
+    request = {"seeds": ["123"], "backends": ["cpu"], "dump": dump}
     if failure:
         with pytest.raises((ValueError, OSError)):
-            workflow_execution.replay(cfg, job, {"seeds": ["123"], "dump": dump})
+            workflow_execution.replay(cfg, job, request)
     else:
-        workflow_execution.replay(cfg, job, {"seeds": ["123"], "dump": dump})
+        workflow_execution.replay(cfg, job, request)
     report = workflow_common.read(job / "result.json")
     assert report["state"] == ("failed" if failure else "success")
     assert report["execution_mode"] == "client_replay"
@@ -438,7 +439,7 @@ def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
         raise RuntimeError("actual environment capture reached")
     monkeypatch.setattr(workflow_execution, "record_environment", capture)
     with pytest.raises(RuntimeError, match="actual environment capture reached"):
-        workflow_execution.replay(cfg, tmp_path, {"workflow_id": "repair", "run": 1, "seeds": ["123"]})
+        workflow_execution.replay(cfg, tmp_path, {"workflow_id": "repair", "run": 1, "seeds": ["123"], "backends": ["cpu"]})
 
 
 def test_dependency_report_collects_import_failures_and_prefix(cfg, monkeypatch):
@@ -1030,7 +1031,7 @@ def test_replay_dump_is_saved_in_request_without_editing_config(cfg, tmp_path, f
     path.write_text(original)
     result = subprocess.run(
         [sys.executable, "-m", "afxx.cli", "replay", "--config", str(path),
-         "--workflow-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--dry-run",
+         "--workflow-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--backend", "cpu", "--dry-run",
          *(["--dump"] if flag else [])], capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -153,6 +153,54 @@ def test_runtime_probe_stderr_is_redirected_only_when_requested(cfg, tmp_path, m
     assert ('Traceback' in (tmp_path / 'probe.log').read_text()) == redirect
 
 
+@pytest.mark.parametrize('mapped', ['installed', 'foreign', 'missing', 'ambiguous', 'deleted'])
+def test_non_mlir_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped):
+    cfg['build']['enable_mlir'] = False
+    root = Path(cfg['runtime']['install_root'])
+    package = root / 'autofuse'
+    package.mkdir(parents=True)
+    (package / '__init__.py').touch()
+    adapter = package / 'compile_adapter.py'
+    adapter.touch()
+    debugger = tmp_path / 'autofusex'
+    debugger.mkdir()
+    (debugger / '__init__.py').touch()
+    # Supply process mappings without requiring Linux or real Autofuse libraries.
+    codegen = root / 'lib with spaces' / 'libaihac_codegen.so'
+    codegen.parent.mkdir()
+    codegen.write_text('installed codegen')
+    foreign = tmp_path / codegen.name
+    foreign.write_text('foreign codegen')
+    paths = {
+        'installed': [codegen, codegen],
+        'foreign': [foreign],
+        'missing': [],
+        'ambiguous': [codegen, foreign],
+        'deleted': [str(codegen) + ' (deleted)'],
+    }[mapped]
+    maps = ''.join(f'1000-2000 r-xp 0000 00:00 1 {path}\n' for path in paths)
+    extension = package / 'pyautofuse.py'
+    extension.write_text(
+        'from pathlib import Path\n'
+        '_read_text = Path.read_text\n'
+        'def read_text(self, *args, **kwargs):\n'
+        f'    if str(self) == "/proc/self/maps": return {maps!r}\n'
+        '    return _read_text(self, *args, **kwargs)\n'
+        'Path.read_text = read_text\n'
+    )
+    args = (cfg, {'PYTHONPATH': f'{root}:{tmp_path}'}, tmp_path)
+    if mapped == 'installed':
+        evidence = runtime.probe(*args, interpreter=sys.executable)
+        for key, path in {'pyautofuse': extension, 'adapter': adapter, 'codegen': codegen}.items():
+            assert evidence[key] == {'path': str(path.resolve()), 'sha256': common.sha(path)}
+    elif mapped == 'foreign':
+        with pytest.raises(ValueError, match='loaded outside installation: codegen'):
+            runtime.probe(*args, interpreter=sys.executable)
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            runtime.probe(*args, interpreter=sys.executable)
+
+
 @pytest.mark.parametrize('change', ['source','config','path','hash','failed','old_record','receipt'])
 def test_installed_reuse_rejects_mismatches(cfg, installed, monkeypatch, change):
     job, manifest, evidence, previous = installed

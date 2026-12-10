@@ -36,18 +36,30 @@ def batch(cfg, tmp_path, monkeypatch):
     return job, receipt, attempts, calls
 
 
-def test_default_batch_only_submits_and_collects_af_mlir(batch):
-    job, receipt, attempts, calls = batch
+def test_batch_requires_explicit_backends(batch):
+    job, _, _, calls = batch
     common.write(job / 'request.json', {'seeds': ['123', '456']})
+    with pytest.raises(common.WorkflowError, match='backends must be nonempty'):
+        m.execute(job)
+    assert calls == []
+    with pytest.raises(common.WorkflowError, match='at least one backend'):
+        m.command(sys.executable, ['123'], backends=[])
+
+
+def test_batch_only_submits_and_collects_requested_backend(batch):
+    job, receipt, attempts, calls = batch
+    common.write(job / 'request.json', {'seeds': ['123', '456'], 'backends': ['af-legacy']})
     for key in ('task_ids', 'attempt_ids', 'states', 'reasons'):
         receipt[key] = receipt[key][1::2]
+    for attempt_id in receipt['attempt_ids']:
+        attempts[attempt_id]['backend'] = 'af-legacy'
     m.execute(job)
-    assert calls[0][6:] == ['--backend', 'af-mlir']
+    assert calls[0][6:] == ['--backend', 'af-legacy']
     report = common.read(job / 'result.json')
     assert report['batch']['complete']
     assert report['batch']['total'] == 2
     assert len(report['attempts']) == 2
-    assert {row['backend'] for row in report['attempts']} == {'af-mlir'}
+    assert {row['backend'] for row in report['attempts']} == {'af-legacy'}
 
 
 def test_one_batch_and_resume(batch):
@@ -55,7 +67,7 @@ def test_one_batch_and_resume(batch):
     m.execute(job)
     assert len(calls) == 1
     assert calls[0][3:6] == ['replay', '123', '456']
-    assert calls[0].count('--backend') == 2
+    assert calls[0][6:] == ['--backend', 'cpu', '--backend', 'af-mlir']
     assert '--database' not in calls[0] and '--wait' not in calls[0]
     report = common.read(job/'result.json')
     assert report['afx_request_id'] == 'batch-id'
@@ -153,7 +165,8 @@ def test_changed_identity(batch):
 
 @pytest.mark.parametrize('seeds',[[],['seed']*1001])
 def test_batch_size(cfg,seeds):
-    with pytest.raises(common.WorkflowError):m.validate_options(cfg,{'seeds':seeds})
+    with pytest.raises(common.WorkflowError, match='1..1000 seeds'):
+        m.validate_options(cfg, {'seeds': seeds, 'backends': ['cpu']})
 
 
 def test_noisy_receipt_and_exact_public_result(monkeypatch,tmp_path):
@@ -216,4 +229,4 @@ def test_dump_is_controlled_by_request(batch, dump):
 @pytest.mark.parametrize("dump", [None, 1, "true"])
 def test_dump_request_requires_boolean(cfg, dump):
     with pytest.raises(common.WorkflowError, match='dump must be boolean'):
-        m.validate_options(cfg, {'seeds': ['123'], 'dump': dump})
+        m.validate_options(cfg, {'seeds': ['123'], 'backends': ['cpu'], 'dump': dump})

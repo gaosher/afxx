@@ -76,7 +76,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 
 根因确认后，按仓库规范完成最小完整修复并补充必要测试用例，记录依据及预期行为；仅修改 graph-autofusion，不按 seed 硬编码或改变验收标准，仓外问题记录遗留项。没有新证据时先补定位，不重复部署或复跑。检视意见先核实：不成立记录依据并回到原检视步骤，成立后修改。
 
-回归测试覆盖原失败路径；MLIR 默认运行全部测试套件。
+根据根因、改动路径和原失败后端显式选择仓库测试模块，覆盖原失败路径及受影响的公共组件。MLIR 测试使用 `--module mlir`，需要配置 LLVM/LLD 路径。公共组件或其他 Autofuse 路径用仓库对应模块（如 framework、optimize、codegen、e2e）；跨模块改动按影响运行多个模块，或用 `--module all` 覆盖仓库的非 MLIR 全量测试。两条路径均受影响时分别验证。
 
 1. 优先调用 `afxx_test(action="submit", source=<WORKTREE绝对路径>, workflow_id=..., module=<模块>, suite=<套件>)`，查询返回的操作回执取得 run；无对应工具时执行 `afxx test --source "$WORKTREE" --workflow-id <workflow-id> --module <模块> --suite <套件> --detach`。
 2. 用 `afxx_test_wait(workflow_id=..., run=..., operation_id=<固定等待ID>, blocking=true, wait_timeout=<等待秒数>)` 等待；单次取环境允许的最大时长，上限 300 秒，不设置 `timeout`。pending 时沿用同一等待 ID 和 run 继续，不另查状态；无对应工具时执行 `afxx test wait --workflow-id <workflow-id> --run <run>`，等待同一会话。断线先核实原任务，不重复提交。
@@ -111,7 +111,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 ### 4.1 确认源码修改
 
 - 无修改：记录提交、PR、流水线和平台检视不适用，直接进入[第 4.3 步：用户检视与意见处理](#43-用户检视与意见处理)，仅处理已有意见，不主动要求代码检视。
-- 有修改：仅暂存并 commit 本次修复及必要测试，不包含总结或无关修改；核对提交内容与部署源码清单一致，保存提交 SHA。获取最新 upstream/develop 并记录 SHA，用 `git merge-tree --write-tree upstream/develop HEAD` 检查冲突；用 `git diff --name-only --no-renames <最近一次rebase的上游SHA> HEAD`（尚未 rebase 时使用首次基线 SHA）检查全部修改路径（含删除及重命名前后路径），须位于 `autofuse/mlir/`。跳过 PR 也须完成这两项检查；检查失败则暂停后续流程并报告，不为该检查实际 merge/rebase 到 develop 或丢弃改动。
+- 有修改：仅暂存并 commit 本次修复及必要测试，不包含总结或无关修改；核对提交内容与部署源码清单一致，保存提交 SHA。获取最新 upstream/develop 并记录 SHA，用 `git merge-tree --write-tree upstream/develop HEAD` 检查冲突；用 `git diff --name-only --no-renames <最近一次rebase的上游SHA> HEAD`（尚未 rebase 时使用首次基线 SHA）检查全部修改路径（含删除及重命名前后路径）。按目标仓库规范逐项确认路径属于本次 Autofuse 修复、受影响的共享代码或必要测试，并记录跨目录修改的依据。跳过 PR 也须完成这两项检查；检查失败则暂停后续流程并报告，不为该检查实际 merge/rebase 到 develop 或丢弃改动。
 
 ### 4.2 可选 PR 与平台检视
 
@@ -140,6 +140,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 
 按[客户端确认](references/platform-evidence.md#确认客户端)核验候选环境及复测开关，再按[提交验证](references/platform-evidence.md#提交验证)提交当前包，保存轮次。需要核对未封装的平台接口时查阅[平台 API 参考](references/platform-api.md)。按[等待结果](references/platform-evidence.md#等待结果)沿用一个等待器跟踪验证及回归，不重复提交；任务未结束时不得覆盖候选环境。
 
+- `verify submit` 使用候选环境中 AFX 报告的 Autofuse 公共包指纹，支持开启和关闭 MLIR 的构建。若两个 Autofuse 键均缺失或给出的包身份不一致，保留本地验收和候选记录，将平台验证记为阻塞。
 - pending/running：继续等待原轮次。
 - failed：保留本轮 issue/round、候选源码/包身份及失败记录；按[抽样与复跑](#23-复跑)执行，定位后决定修改；代码变化后重新执行修复及本地验收，重新完成草稿及 PR 阶段，再验证新包。
 - blocked/unknown：核实环境和证据缺口，不能计为通过。

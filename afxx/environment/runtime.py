@@ -39,7 +39,7 @@ def managed_environment_key(key):
         'CMAKE_PREFIX_PATH', 'CPATH', 'CPLUS_INCLUDE_PATH'} or key.startswith(('ASCEND_', 'CANN_', 'TOOLCHAIN_'))
 
 
-def environment(c, *, clean=False):
+def environment(c, *, clean=False, mlir_toolchain=None):
     root = Path(c["runtime"]["install_root"]) / "cann"
     venv = Path(c["runtime"]["venv_dir"])
     # Source vendor scripts without nounset; use the selected interpreter to serialize env.
@@ -73,9 +73,11 @@ def environment(c, *, clean=False):
         ASCEND_HOME_PATH=str(root),
         ASCEND_INSTALL_PATH=str(root),
     )
+    if mlir_toolchain is None:
+        mlir_toolchain = c["build"]["enable_mlir"]
     for name, key in (("LLVM_BUILD_DIR", "llvm_build_dir"), ("LLD_BIN", "lld_bin")):
         env.pop(name, None)
-        if c["build"]["enable_mlir"]:
+        if mlir_toolchain:
             env[name] = c["build"][key]
     gcc_bin_dir = c["build"].get("gcc_bin_dir")
     if gcc_bin_dir:
@@ -239,20 +241,43 @@ def venv_preflight(c, env, job, scope):
 
 
 def probe(c, env, job, *, interpreter=None, stderr=None):
-    code = (
-        'import json,sys,importlib\n'
-        + """
-m=importlib.import_module('autofusex.execution.backends.mlir_capability')
-p=importlib.import_module('autofuse.pyautofuse')
-print(json.dumps({'pyautofuse':p.__file__,'adapter':m.verify_compile_adapter(),'codegen':m.verify_runtime(),
-'debugger':importlib.import_module(sys.argv[1]).__file__}))
+    """Identify loaded Autofuse artifacts and verify MLIR capability when enabled."""
+    code = r"""
+import importlib
+import json
+from pathlib import Path
+import re
+import sys
+
+pyautofuse = importlib.import_module('autofuse.pyautofuse')
+if '--enable-mlir' in sys.argv[1:]:
+    capability = importlib.import_module('autofusex.execution.backends.mlir_capability')
+    adapter = capability.verify_compile_adapter()
+    codegen = capability.verify_runtime()
+else:
+    adapter = importlib.import_module('autofuse.compile_adapter').__file__
+    libraries = set()
+    for line in Path('/proc/self/maps').read_text().splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) != 6:
+            continue
+        path = fields[5]
+        name = Path(path.removesuffix(' (deleted)')).name
+        if re.fullmatch(r'libaihac_codegen\.so(?:\.\d+)*', name):
+            libraries.add(path)
+    if len(libraries) != 1:
+        raise ValueError('expected exactly one loaded codegen library')
+    codegen = libraries.pop()
+    if codegen.endswith(' (deleted)'):
+        raise ValueError('loaded codegen library was deleted')
+print(json.dumps({'pyautofuse': pyautofuse.__file__, 'adapter': adapter, 'codegen': codegen,
+                  'debugger': importlib.import_module('autofusex').__file__}))
 """
-    )
+    argv = [interpreter or python(c), "-c", code]
+    if c["build"]["enable_mlir"]:
+        argv.append("--enable-mlir")
     paths = json.loads(
-        workflow_common.capture(
-            [interpreter or python(c), "-c", code, "autofusex"], env=env, cwd=job,
-            stderr=stderr,
-        ).splitlines()[-1]
+        workflow_common.capture(argv, env=env, cwd=job, stderr=stderr).splitlines()[-1]
     )
     root = Path(c["runtime"]["install_root"]).resolve()
     for key in ("pyautofuse", "adapter", "codegen"):
@@ -461,10 +486,17 @@ def backend_versions(c, env=None):
 
 
 def af_identity(versions):
-    identity = versions.get("af-mlir")
-    workflow_common.require_code(isinstance(identity, dict), "AF_BACKEND_UNAVAILABLE",
-                                 "afx env versions did not report af-mlir; verify cannot be submitted")
-    return {"version": identity["version"], "sha256": identity["sha256"]}
+    """Read the shared Autofuse package identity from AFX's backend map."""
+    identities = [
+        {"version": versions[backend]["version"], "sha256": versions[backend]["sha256"]}
+        for backend in ("af-legacy", "af-mlir") if backend in versions
+    ]
+    workflow_common.require_code(identities, "AF_BACKEND_UNAVAILABLE",
+                                 "afx env versions did not report an Autofuse package identity; verify cannot be submitted")
+    workflow_common.require_code(len(identities) == 1 or identities[0] == identities[1],
+                                 "AFX_ENV_VERSIONS_FAILED",
+                                 "afx env versions reported different package identities for af-legacy and af-mlir")
+    return identities[0]
 
 
 if __name__ == "__main__":

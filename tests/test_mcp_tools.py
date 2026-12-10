@@ -63,6 +63,16 @@ def test_mutually_exclusive_replay_fields(monkeypatch):
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
+@pytest.mark.parametrize('options', [{}, {'backends': []}, {'backends': ['cpu', 'cpu']}])
+def test_replay_submit_requires_unique_explicit_backends(monkeypatch, options):
+    async def forbidden(*a):
+        pytest.fail('CLI must not execute')
+    monkeypatch.setattr(m, 'invoke', forbidden)
+    result = call(m.create_server(), 'afxx_replay', dict(workflow_id='r', seed='ABC', **options))
+    assert result.structuredContent['error']['code'] == 'INVALID_ARGUMENT'
+    assert 'backends' in result.structuredContent['error']['message']
+
+
 @pytest.mark.parametrize('options', [
     dict(workflow_id='one', arguments=['--workflow-id=two']),
     dict(arguments=['--workflow-id=one', '--workflow-id', 'two']),
@@ -849,5 +859,5 @@ def test_replay_dump_parameter_controls_cli_flag(monkeypatch, options):
         seen.append(args)
         return 0, json.dumps({'ok': True, 'data': {}, 'error': None})
     monkeypatch.setattr(m, 'invoke', invoke)
-    call(m.create_server('/config'), 'afxx_replay', dict(workflow_id='r', seed='ABC', **options))
+    call(m.create_server('/config'), 'afxx_replay', dict(workflow_id='r', seed='ABC', backends=['cpu'], **options))
     assert ('--dump' in seen[0]) is options.get('dump', False)

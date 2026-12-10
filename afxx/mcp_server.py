@@ -15,6 +15,7 @@ from pydantic import Field
 from afxx import mcp_operations
 from afxx.common import ISSUE_ID_PATTERN
 from afxx.config import default_config_path
+from afxx.testing import TestModule
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
@@ -270,13 +271,14 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_test(workflow_id: WorkflowId, action: Literal["submit", "list", "status"] = "submit",
-                        source: str | None = None, module: Literal["mlir"] | None = None,
+                        source: str | None = None, module: TestModule | None = None,
                         suite: Literal["all", "ut", "st"] | None = None, dry_run: bool = False,
                         run: int | None = None, full: bool = False, config: str | None = None) -> CallToolResult:
         """Run run_autofuse_test.sh in the configured NPU environment, without installation or result upload.
         submit snapshots source and returns an operation_id; query operation_status for workflow_id/run,
         then afxx_test_wait for the test outcome (blocking=True avoids repeated status polling). Configured toolchain and adaptive/configured jobs are reused.
-        module defaults to mlir; suite defaults to all (UT, lit, ST, E2E). ut selects UT/lit; st selects ST/E2E.
+        Submit requires module. all is the repository's non-MLIR aggregate.
+        suite defaults to all suites supported by the selected module; explicit unsupported suites are rejected.
         source overrides local.source_dir only for this run. Each submission allocates a new test run.
         Script success is not an individual-test pass/skip count; inspect logs for detailed coverage.
         """
@@ -286,9 +288,11 @@ def create_server(default_config=None):
             return await group_query("test", action, workflow_id, run, full, config)
         if run is not None or full:
             return tool_result(envelope("test", "INVALID_ARGUMENT", "run/full require status"))
+        if module is None:
+            return tool_result(envelope("test", "INVALID_ARGUMENT", "submit requires module"))
         args = []
         if source is not None: args += ["--source", source]
-        if module is not None: args += ["--module", module]
+        args += ["--module", module]
         if suite is not None: args += ["--suite", suite]
         if dry_run: args += ["--dry-run"]
         return await dispatch("test", args, config, workflow_id)
@@ -398,7 +402,7 @@ def create_server(default_config=None):
         list/submit reject attempt/fields.
         Submit one afx replay batch to the client shared retest queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in workflow_id, without a deployment reference.
-        backends selects one or more targets; omitted defaults to AF-MLIR.
+        For submit, specify one or more unique targets in backends.
         AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics for this run only (default False); upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
         Query with afxx_replay(action="list|status"), optionally run.
         Returns workflow_id, run and submission state; not an MCP operation receipt.
@@ -424,10 +428,9 @@ def create_server(default_config=None):
         if (seed is None) == (seeds_file is None):
             return tool_result(envelope("replay","INVALID_ARGUMENT","provide exactly one of seed or seeds_file"))
         args = (["--seed",seed] if seed is not None else ["--seeds-file",str(Path(seeds_file).expanduser().resolve())])
-        if backends is not None:
-            if not backends or len(set(backends)) != len(backends):
-                return tool_result(envelope("replay", "INVALID_ARGUMENT", "backends must be nonempty and unique"))
-            for backend in backends: args += ["--backend", backend]
+        if not backends or len(set(backends)) != len(backends):
+            return tool_result(envelope("replay", "INVALID_ARGUMENT", "submit requires a nonempty list of unique backends"))
+        for backend in backends: args += ["--backend", backend]
         if dump: args += ["--dump"]
         if no_upload: args += ["--no-upload"]
         return await dispatch("replay",args,config,workflow_id)

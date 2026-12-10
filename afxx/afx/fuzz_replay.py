@@ -16,9 +16,9 @@ TERMINAL = {'completed', 'cancelled', 'interrupted'}
 def validate_options(c, request):
     common.require_code(isinstance(request.get('dump', False), bool), 'INVALID_ARGUMENT', 'dump must be boolean')
     backends = request.get('backends')
-    common.require_code(backends is None or (isinstance(backends, list) and bool(backends)
+    common.require_code(isinstance(backends, list) and bool(backends)
                         and all(isinstance(b, str) and b in replay.BACKENDS for b in backends)
-                        and len(set(backends)) == len(backends)),
+                        and len(set(backends)) == len(backends),
                         'INVALID_ARGUMENT', 'backends must be nonempty, unique supported backend names')
     common.require_code('upload' not in request and 'upload' not in c, 'INVALID_ARGUMENT',
                         'use no_upload instead of the upload option')
@@ -27,9 +27,10 @@ def validate_options(c, request):
                         'INVALID_ARGUMENT', 'replay requires 1..1000 seeds in a single batch')
 
 
-def command(interpreter, seeds, *, dump=False, backends=None, database=None, no_upload=False):
+def command(interpreter, seeds, *, backends, dump=False, database=None, no_upload=False):
+    common.require_code(backends, 'INVALID_ARGUMENT', 'replay requires at least one backend')
     argv = [interpreter, '-m', 'afx', 'replay', *seeds]
-    for backend in backends or ['af-mlir']:
+    for backend in backends:
         argv += ['--backend', backend]
     if database is not None:
         argv += ['--database', str(database)]
@@ -126,7 +127,7 @@ def execute(job):
     os.environ['AUTOFUSEX_HOME'] = str(home)
     normalized = replay.normalized_seeds(common.capture(replay.seed_command(sys.executable, request['seeds'])))
     seeds = dict(normalized)  # Preserve the validated canonical seed order.
-    backends = request.get('backends') or ['af-mlir']
+    backends = request['backends']
     targets = [(seed, backend) for seed in seeds for backend in backends]
     previous = common.read(job / 'result.json') if (job / 'result.json').exists() else {}
     receipt = previous.get('afx_receipt')

@@ -26,13 +26,14 @@
 
 - init 准备 CANN 和专用 venv，update 依据当前清单显式更新 torch、torch_npu、AFX 或 CANN（OPS 仅随 CANN 更新）。
 - deploy 冻结并同步源码，构建安装 AF，验证加载来源。
+- test 冻结并同步源码，运行所选 Autofuse 仓库测试模块。
 - replay 在指定有效部署上执行固定 seed，汇总完整性与正确性。
 - issue 命令领取、冻结目标查询、续租、提交复测和结果轮询。
 - status 查询远端任务及产物；AFX 官方客户端独立运行。
 
 ## 设计约束
 
-构建采用 `--pkg --enable-mlir`，并行度优先使用 build.jobs；未配置时按有效 CPU 核数计算，上限 32，探测失败回退到 8。AF 安装采用 `--upgrade --pylocal --quiet`。源码目标为专用目录，配置路径与状态目录避开源码树。环境包身份及源码内容在任务边界冻结。C++ ABI、图优化和代码生成算法由 graph-autofusion 自身维护。
+构建采用 `--pkg`，启用 MLIR 时追加 `--enable-mlir`。并行度优先使用 build.jobs；未配置时按有效 CPU 核数计算，上限 32，探测失败回退到 8。AF 安装采用 `--upgrade --pylocal --quiet`。源码目标为专用目录，配置路径与状态目录避开源码树。环境包身份及源码内容在任务边界冻结。C++ ABI、图优化和代码生成算法由 graph-autofusion 自身维护。
 
 ## 假设和依赖关系
 
@@ -101,7 +102,7 @@ pytest 以临时仓库和目录验证 Git/rsync 行为，通过构建、网络�
 | SuperKernel Python 接口 | 间接适用 | AF 打包交付可能涉及同包组件，fuzz 验证范围限定为所选后端 |
 | SuperKernel C++/AOT 接口 | 不涉及接口变更 | workflow 调用既有构建和安装入口 |
 | Autofuse 图优化 | 不涉及算法变更 | 源码快照决定编译内容 |
-| Autofuse Codegen/Backend | 适用 | 编包启用 MLIR，安装后核验 codegen 库来源 |
+| Autofuse Codegen/Backend | 适用 | 安装后核验实际加载的 codegen 库来源，启用 MLIR 时同时校验 bridge |
 | AscendC API / Runtime | 间接适用 | AFX 执行设备用例，workflow 管理环境及进程生命周期 |
 | Python/C++ 混合绑定 | 适用 | 检查导入归属及 pyautofuse.so 加载身份 |
 | 构建与打包 | 适用 | 保留 build.sh 构建语义，隔离本轮输出与构建缓存 |
@@ -233,7 +234,7 @@ python3 -m pytest tests -q
 1. 部署可追溯到源码清单、包哈希和实际加载文件。
 2. 环境漂移在同步和复跑前被发现，Python 更新失败可恢复或标记 invalid。
 3. 源码同步删除范围、快照清理和幂等重试符合文件所有权。
-4. 独立 replay 完整校验 CPU/AF-MLIR 及 shape，保留诊断结果。
+4. replay 完整校验提交的后端及 shape，保留诊断结果。
 5. deploy 与 verify 分开，平台请求重试使用固定候选身份和幂等键。
 6. AFX 客户端独立常驻；AFXX 仅负责官方命令的启动、存活检查和复用，不实现客户端循环。
 7. 本地 agent 区分通过、失败和等待超时，只采用指定验证及关联回归的结果。
