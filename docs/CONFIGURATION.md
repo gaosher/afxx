@@ -247,7 +247,7 @@ afxx config init --non-interactive --source /absolute/path/graph-autofusion \
 
 ### GCC 工具链覆盖
 
-可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。
+可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++，同时将该目录前置到 PATH（去除该目录的重复项），使直接调用 gcc/g++ 与 CC/CXX 一致；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。
 
 ### 初始化引导下载镜像
 

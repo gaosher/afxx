@@ -81,6 +81,10 @@ def environment(c, *, clean=False, mlir_toolchain=False):
     if gcc_bin_dir:
         env["CC"] = str(Path(gcc_bin_dir) / "gcc")
         env["CXX"] = str(Path(gcc_bin_dir) / "g++")
+        env["PATH"] = os.pathsep.join([str(gcc_bin_dir), *[
+            entry for entry in env.get("PATH", "").split(os.pathsep)
+            if entry and entry != str(gcc_bin_dir)
+        ]])
     env["PYTHONPATH"] = (
         str(root / "python/site-packages") + os.pathsep + env.get("PYTHONPATH", "")
     )
