@@ -292,6 +292,8 @@ def parse_arguments():
             cmd.add_argument("--limit", type=int, default=50)
         if name == "issue-cases":
             cmd.add_argument("--role", choices=("affected", "regression"), default="affected")
+            cmd.add_argument("--scope", choices=("all", "current", "history"), default="all",
+                             help="用例范围：all 包含历史（默认），current 当前关联，history 历史关联；regression 仅支持 all")
             cmd.add_argument("--after", type=int)
         if name == "platform-login":
             cmd.add_argument("--sync", action="store_true", help="将已验证的 token 同步到配置的 NPU")
@@ -546,7 +548,7 @@ def main():
         if args.command == "issue-list":
             return platform.issue_list(c, **{key: getattr(args, key) for key in ("dimension", "backend", "status", "q", "after", "limit")})
         if args.command == "issue-cases":
-            return platform.issue_cases(c, args.issue_id, role=args.role, after=args.after)
+            return platform.issue_cases(c, args.issue_id, role=args.role, after=args.after, scope=args.scope)
         if args.command == "issue-claim":
             workflow_common.require_code(args.request_key is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.request_key),
                                          "INVALID_ARGUMENT", "invalid request-key")

@@ -86,7 +86,7 @@ claim 返回 `data=null` 时结束；否则保存实际 issue_id，执行 `afxx 
 
 ### 2.5 本地验收执行
 
-用 `afxx issue cases --issue-id <issue-id> --role affected` 和 `--role regression` 获取完整清单，按 `next_cursor` 传 `--after` 翻页；合并去重，保留每个用例的 affected/regression 分类和后端；使用用例记录的输入和后端，不修改用例及通过标准。nnsmith 用例按后端分组，每批最多 1000 个 seed；非 nnsmith 用例按其复现方式执行。
+用 `afxx issue cases --issue-id <issue-id> --role affected --scope current` 获取当前受影响用例，用 `--role regression --scope all` 获取全部关联回归用例，不纳入历史 affected 用例。MCP 使用 `afxx_run(command="issue cases", arguments=[...])` 传相同参数。按 `next_cursor` 传 `--after` 翻页；合并去重，保留每个用例的 affected/regression 分类和后端；使用用例记录的输入和后端，不修改用例及通过标准。nnsmith 用例按后端分组，每批最多 1000 个 seed；非 nnsmith 用例按其复现方式执行。
 
 本地验收不开 dump、不上传。优先调用 `afxx_replay(action="submit", workflow_id=..., seeds_file=<本批列表>, backends=[<原后端>], dump=false, no_upload=true)`；无对应工具时执行 `afxx replay --no-upload --seeds-file <本批列表> --backend <原后端> --workflow-id <workflow-id>`
 

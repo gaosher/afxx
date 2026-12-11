@@ -861,3 +861,15 @@ def test_replay_dump_parameter_controls_cli_flag(monkeypatch, options):
     monkeypatch.setattr(m, 'invoke', invoke)
     call(m.create_server('/config'), 'afxx_replay', dict(workflow_id='r', seed='ABC', backends=['cpu'], **options))
     assert ('--dump' in seen[0]) is options.get('dump', False)
+
+
+@pytest.mark.parametrize('role,scope', [('affected', 'current'), ('regression', 'all')])
+def test_issue_cases_scope_generic_mcp(monkeypatch, role, scope):
+    arguments = ['--issue-id', 'F14437', '--role', role, '--scope', scope, '--after', '100']
+    data = {'cases': [{'case_key': 'seed'}], 'next_cursor': None}
+    async def invoke(args):
+        assert args == ['issue', 'cases', '--config', '/config', *arguments]
+        return 0, json.dumps({'ok': True, 'data': data, 'error': None})
+    monkeypatch.setattr(m, 'invoke', invoke)
+    result = call(m.create_server('/config'), 'afxx_run', {'command': 'issue cases', 'arguments': arguments})
+    assert result.structuredContent['data'] == data

@@ -530,11 +530,15 @@ def issue_list(c, *, dimension=None, backend=None, status=None, q=None, after=No
     return value
 
 
-def issue_cases(c, issue_id, *, role="affected", after=None):
+def issue_cases(c, issue_id, *, role="affected", after=None, scope="all"):
     validate_issue_id(issue_id)
     workflow_common.require(role in ("affected", "regression"), "role must be affected or regression")
     workflow_common.require(after is None or (type(after) is int and after >= 0), "after must be a nonnegative cursor")
+    workflow_common.require(scope in ("all", "current", "history"), "scope must be all, current or history")
+    workflow_common.require(role == "affected" or scope == "all", "regression only supports scope=all")
     params = {"role": role}
+    if scope != "all":
+        params["scope"] = scope
     if after is not None:
         params["after"] = after
     value = call(c, "GET", f"/api/issues/{issue_id}/cases?" + urllib.parse.urlencode(params))
