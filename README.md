@@ -94,7 +94,7 @@ afxx mcp upgrade --agent codex  # 也支持 claude-code、opencode、deepseek-ha
 使用 $afx-issue-repair 修复 <issue ID>，完成本地复现、修复和平台验证后，commit 修复代码并生成 summary.yaml。
 ```
 
-[afx-issue-repair](skills/afx-issue-repair/SKILL.md) 统一执行修复流程，按需读取功能、精度或性能分析参考；精度当前覆盖诊断，性能方法待补充。[afx-issue-summary](skills/afx-issue-summary/SKILL.md) 独立负责总结。
+[afx-issue-repair](skills/afx-issue-repair/SKILL.md) 统一执行修复流程，按需读取功能、精度或性能分析参考；性能方法待补充。[afx-issue-summary](skills/afx-issue-summary/SKILL.md) 独立负责总结。
 
 >Claude Code 使用 `/afx-issue-repair`
 >OpenCode 使用自然语言“使用 afx-issue-repair skill”
