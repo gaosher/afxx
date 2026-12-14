@@ -117,6 +117,8 @@ Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署�
 
 ```bash
 afxx env check
+afxx env sync --dry-run  # 预览平台环境目标和流水线包
+afxx env sync            # 确认后更新当前环境并安装流水线包
 afxx env update --<组件> <version/yyyymmdd>
 ```
 

@@ -23,6 +23,7 @@ from mcp.types import CallToolResult, TextContent
 Command = Literal[
     "env init",
     "env update",
+    "env sync",
     "env check",
     "test",
     "test list",
@@ -98,7 +99,7 @@ async def invoke(arguments):
     return process.returncode, stdout.decode("utf-8", errors="replace")
 
 
-LONG_COMMANDS = {"test wait", "deploy wait", "verify wait", "env init", "env update", "deploy", "test",
+LONG_COMMANDS = {"test wait", "deploy wait", "verify wait", "env init", "env update", "env sync", "deploy", "test",
                  "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
@@ -164,7 +165,7 @@ def prepare(command, arguments, config, default_config):
 def create_server(default_config=None):
     server = FastMCP("AFXX", instructions=(
         "Use env_name to select an alias in environments for all calls in a workflow. Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest] and --cann DATE|latest [--ops]; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
-        "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
+        "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update/sync allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_run(command='env status', arguments=['--job-id', ID]) for environment tasks; use business status tools such as "
         "afxx_verify(action=status) next. Replay returns workflow_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
         "Deploy wait supports blocking=True with wait_timeout up to 300 seconds; resume the same operation_id and request after call timeout. Restart and verify remain separate explicit actions."))
@@ -187,7 +188,7 @@ def create_server(default_config=None):
         if command == "env update" and not any(arg.split("=", 1)[0] in
                 {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
-        environment_command = command in ("env init", "env update", "env check")
+        environment_command = command in ("env init", "env update", "env sync", "env check")
         current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
         grouped = command in {"test", "test list", "test status", "test wait", "deploy", "deploy list", "deploy status", "deploy wait",
@@ -248,9 +249,10 @@ def create_server(default_config=None):
         config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never workflow_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
-        Long commands: env init/update, deploy, test, client start/stop/shutdown/restart, verify submit.
+        For env sync first use --dry-run; show versions and package time, then obtain user confirmation before --confirm-package. Never auto-confirm.
+        Long commands: env init/update/sync, deploy, test, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
+        env init/update/sync allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
         return await dispatch(command, arguments, config, workflow_id, request_key, operation_id, env_name=env_name)

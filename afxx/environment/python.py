@@ -315,7 +315,7 @@ def read_lock(path):
     return {p["name"]: normalize(p) for p in data["packages"]}
 
 
-def resolve(c, artifacts, job, previous=None, changed=()):
+def resolve(c, artifacts, job, previous=None, changed=(), triton_version=None):
     p = c["python_env"]
     roots = list(
         dict.fromkeys(
@@ -339,6 +339,8 @@ def resolve(c, artifacts, job, previous=None, changed=()):
         ("autofusex[execution]" if previous is None or "autofusex" in changed else "autofusex")
         + " @ " + Path(artifacts["afx"]["path"]).as_uri(),
     ]
+    if triton_version:
+        roots.append("triton==" + triton_version)
     if "triton_ascend" in artifacts:
         roots.append("triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri())
         # uv source bindings apply to project dependencies; retain the wheel's
@@ -870,8 +872,11 @@ def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
     workflow_common.require_code(bool(selection), "INVALID_ARGUMENT",
                                  "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
-    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops"},
+    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "triton"},
                                  "INVALID_ARGUMENT", "unknown update component")
+    if "triton" in selection:
+        workflow_common.require_code("triton_ascend" in selection and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", selection["triton"]),
+                                     "INVALID_ARGUMENT", "triton requires an exact version and triton_ascend")
     workflow_common.require_code(not selection.get("ops") or "cann" in selection,
                                  "INVALID_ARGUMENT", "--ops requires --cann")
     for name in ("torch_npu", "cann"):
@@ -1061,10 +1066,13 @@ def update(c, job, selection):
     torch_changed = selection.get("torch", actual["torch"]) != actual["torch"]
     if torch_changed:
         changed.append("torch")
+    if "triton" in selection and selection["triton"] != actual.get("triton"):
+        changed.append("triton")
     artifacts = dict(before["artifacts"])
     artifacts.update(plan)
     allowed = dependency_changes(c, changed, artifacts) if changed else []
-    locked = (resolve(c, artifacts, job, previous=previous_lock, changed=allowed)
+    pins = {"triton_version": selection["triton"]} if "triton" in selection else {}
+    locked = (resolve(c, artifacts, job, previous=previous_lock, changed=allowed, **pins)
               if changed else previous_lock)
     if changed:
         workflow_common.update_record(job / "result.json", package_plan={

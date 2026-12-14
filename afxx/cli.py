@@ -98,6 +98,7 @@ def parse_arguments():
     env_jobs = (
         "init",
         "update",
+        "sync",
         "check",
     )
     jobs = (
@@ -134,6 +135,7 @@ def parse_arguments():
         "retest-list": "查询平台复测批次摘要，--full 展开完整响应",
         **{name: "管理远端唯一 AFX client：" + name.split("-", 1)[1] for name in clients},
         "init": "远端环境：初始化 Python 和 CANN 环境",
+        "sync": "读取平台环境配置，更新当前环境并安装指定流水线包；--dry-run 预览版本和包身份",
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
@@ -203,7 +205,7 @@ def parse_arguments():
             default=workflow_config.default_config_path(),
             help="配置文件（默认 ~/.config/afxx/config.yaml）",
         )
-        if name in ("init", "update", *jobs) or name == "doctor":
+        if name in ("init", "update", "sync", *jobs) or name == "doctor":
             cmd.add_argument("--dry-run", action="store_true")
         if name in jobs:
             cmd.add_argument("--workflow-id")
@@ -248,8 +250,11 @@ def parse_arguments():
         if name == "check":
             cmd.add_argument("--full", action="store_true", help="展开环境与全部包版本；公共安装路径合并，来源用 --package 查询")
             cmd.add_argument("--package", help="查询单个 Python 包的安装位置、来源和归档哈希；支持名称大小写及 -/_ 别名")
-        if name == "update":
+        if name == "sync":
+            cmd.add_argument("--confirm-package", help="确认预览过的平台配置和流水线包身份")
+        if name in ("update", "sync"):
             cmd.add_argument("--stop-client", action="store_true", help="允许关闭占用环境的 AFX 客户端；更新后恢复 daemon")
+        if name == "update":
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
             cmd.add_argument("--torch-npu", nargs="?", const="latest", help="Daily 日期 YYYYMMDD 或 latest；省略值默认 latest，匹配当前/目标 torch")
@@ -492,12 +497,15 @@ def main():
         ) from error
     except (ValueError, OSError, TypeError) as error:
         raise workflow_common.WorkflowError("CONFIG_INVALID", str(error)) from error
-    if args.command in ("init", "update"):
+    if args.command in ("init", "update", "sync"):
         workflow_common.require_code(
             "python_env" in c,
             "CONFIG_INVALID",
             "init/update requires python_env configuration",
         )
+    if args.command == "sync":
+        from afxx.environment.platform_sync import synchronize
+        return synchronize(c, args, _submit_and_follow)
     if args.command == "check":
         try:
             report = workflow_jobs.environment_check(c)
@@ -681,6 +689,10 @@ def main():
         if args.save_config:
             from afxx.config_save import prepare
             request["save_config"] = prepare(args.config, request["updates"], env_name=args.env_name)
+    return _submit_and_follow(args, c, request)
+
+
+def _submit_and_follow(args, c, request):
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
     elif args.command == "test":

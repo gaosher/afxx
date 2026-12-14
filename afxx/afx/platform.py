@@ -38,6 +38,15 @@ def call(c, method, path, body=None, *, remote=False):
         headers=headers,
         method=method,
     )
+    return _request(request)
+
+
+def environment_config(c):
+    settings = workflow_config.platform_settings(c, remote=False)
+    return _request(urllib.request.Request(settings["url"].rstrip("/") + "/api/environment-config"))
+
+
+def _request(request):
     try:
         with urllib.request.build_opener(NoRedirect()).open(
             request, timeout=30

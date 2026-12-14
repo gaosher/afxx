@@ -47,8 +47,10 @@ def preview(c):
     return record
 
 
-def confirm(c, token=None, *, dry_run=False):
+def confirm(c, token=None, *, dry_run=False, environment_config=None):
     record = preview(c)
+    if environment_config is not None:
+        record['confirmation'] = common.digest([record['confirmation'], environment_config])
     if dry_run:
         return record
     if token is not None:
