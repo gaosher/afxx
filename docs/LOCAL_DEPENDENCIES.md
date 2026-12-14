@@ -8,13 +8,13 @@
 | PyYAML | >=6.0,<7 | YAML 配置读取 |
 | Git | PATH 中可执行 | deploy 快照和 doctor |
 | Node.js | 20+ | npussh / npursync |
-| npussh / npursync | `npm install -g npussh@0.2.4` | 远端连接及上传 |
+| npussh / npursync | `npm install -g npussh@0.2.6` | 远端连接及上传 |
 | OpenSSH client | 提供 ssh | 远端连接 |
 | rsync | 系统 rsync | 任务文件传输 |
 
 ```bash
 python3 -m pip install /absolute/path/afxx-1.0-py3-none-any.whl
-npm install -g npussh@0.2.4
+npm install -g npussh@0.2.6
 npussh login
 npussh list
 ```

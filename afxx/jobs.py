@@ -51,7 +51,7 @@ def cleanup_after_status(c, job_id, status):
         return confirm_submission(record, saved, local, status)
 
 
-def local_preflight(command, dry_run=False):
+def local_preflight(command, dry_run=False, connection=None):
     """Check local executables and authentication before creating a task."""
     workflow_common.require(
         sys.version_info >= (3, 9), "本地需要 Python 3.9+；请使用 python3 启动。"
@@ -69,7 +69,7 @@ def local_preflight(command, dry_run=False):
                 "node": (["--version"], "请安装 Node.js 20+ 并加入 PATH。"),
                 "npussh": (
                     ["--version"],
-                    "请执行 npm install -g npussh@0.2.4，并确认 npm 全局 bin 目录在 PATH 中。",
+                    "请执行 npm install -g npussh@0.2.6，并确认 npm 全局 bin 目录在 PATH 中。",
                 ),
                 "ssh": (["-V"], "请安装 OpenSSH client 并加入 PATH。"),
             }
@@ -79,7 +79,7 @@ def local_preflight(command, dry_run=False):
                 {
                     "npursync": (
                         ["--version"],
-                        "npursync 由 npussh 包提供；请执行 npm install -g npussh@0.2.4，并检查 PATH。",
+                        "npursync 由 npussh 包提供；请执行 npm install -g npussh@0.2.6，并检查 PATH。",
                     ),
                     "rsync": (["--version"], "请安装系统 rsync 并加入 PATH。"),
                 }
@@ -122,6 +122,10 @@ def local_preflight(command, dry_run=False):
             )
     if dry_run:
         return
+    check_login(connection)
+
+
+def _npussh_list():
     try:
         result = workflow_common.run(
             ["npussh", "list"],
@@ -157,6 +161,51 @@ def local_preflight(command, dry_run=False):
             "npussh 登录/服务检查失败；请运行 npussh list 检查网络、服务或账号授权；"
             "若提示登录失效，执行 npussh login。",
         )
+    return result
+
+
+def check_login(connection):
+    result = _npussh_list()
+    if connection is not None:
+        resolve_environment(connection, result.stdout, result.stderr)
+
+
+def _environment_rows(listing, errors, *, required):
+    lines = listing.splitlines()
+    header = "账号\t环境名称\t状态\t环境 ID\tDevStage ID"
+    if not lines or lines[0] != header:
+        workflow_common.require_code(not required, "NPUSSH_ACCOUNT_UNAVAILABLE",
+            "无法读取账号环境，请安装 npussh@0.2.6 并用 npussh list 检查登录和环境。")
+        return []
+    rows = [line.split("\t") for line in lines[1:] if line.strip()]
+    workflow_common.require_code("环境列表读取失败" not in errors and all(len(row) == 5 for row in rows),
+        "NPUSSH_LIST_INCOMPLETE", "环境列表不完整，请运行 npussh list 检查各账号。")
+    return rows
+
+
+def list_environments():
+    result = _npussh_list()
+    return _environment_rows(result.stdout, result.stderr, required=True)
+
+
+def resolve_environment(connection, listing, errors):
+    """Pin the destination before freezing a job or sending anything over SSH."""
+    account = connection.get("account")
+    rows = _environment_rows(listing, errors, required=bool(account))
+    if not account and len({row[0] for row in rows}) <= 1:
+        return
+    selector = connection["environment"]
+    matches = [row for row in rows if (not account or row[0] == account)
+               and selector in (row[1], row[3], row[4])]
+    workflow_common.require_code(bool(matches), "NPUSSH_ENVIRONMENT_NOT_FOUND",
+        "未找到匹配环境，请用 npussh list 核对 connection.account 和 connection.environment。")
+    target = matches[0][3]
+    workflow_common.require_code(len(matches) == 1 and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", target)
+        and sum(target in (row[1], row[3], row[4]) for row in rows) == 1,
+        "NPUSSH_ENVIRONMENT_AMBIGUOUS", "无法唯一确定目标，请指定 connection.account 和唯一的环境 ID。")
+    # npussh 0.2.6 ignores user@ prefixes. Only the globally unique ID is routable.
+    connection["environment"] = target
+    connection.pop("account", None)
 
 
 REMOTE_JOB = r"""import fcntl,json,os,subprocess,sys,uuid
@@ -541,7 +590,7 @@ def localize_replay(c, job_id, data):
 
 def client_control(c, action, timeout=300):
     """Ship the adapter only; no remote AFXX installation or workflow job required."""
-    local_preflight("status")
+    local_preflight("status", False, c["connection"])
     modules = ("__init__.py", "common.py", "config.py", "environment/__init__.py",
                "environment/runtime.py", "environment/cann.py", "afx/__init__.py", "afx/replay.py", "afx/launcher.py",
                "afx/managed_client.py")
@@ -622,7 +671,7 @@ print(json.dumps(result))
 
 
 def environment_check(c):
-    local_preflight("status")
+    local_preflight("status", False, c["connection"])
     modules = ("__init__.py", "common.py", "environment/__init__.py",
                "environment/runtime.py", "environment/snapshot.py")
     bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib

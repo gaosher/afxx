@@ -173,7 +173,7 @@ def test_doctor_has_no_task_or_remote_side_effect(
     assert afxx.cli.cli() == 0
     result = json.loads(capsys.readouterr().out)
     assert result["ok"] and result["data"]["login"] == "passed"
-    assert calls == [("deploy", False)]
+    assert calls == [("deploy", False, cfg["connection"])]
     assert not Path(cfg["local"]["state_dir"]).exists()
 
 

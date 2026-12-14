@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import uuid
+from afxx.business_status import split_target
 from afxx.afx import platform
 from afxx.afx import replay as replay_adapter
 from afxx import common as workflow_common
@@ -88,7 +89,7 @@ def response(command, data=None, error=None, *, context=None):
 
 def parse_arguments():
     parser = AgentParser(
-        prog="afxx", usage="%(prog)s <命令> [参数]",
+        prog="afxx", usage="%(prog)s [env_name] <命令> [参数]",
         description="AFXX · 环境管理、源码部署与 AFX 验证", allow_abbrev=False,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('afxx')}", help="显示安装版本并退出")
@@ -359,7 +360,8 @@ def parse_arguments():
     template = config_commands.add_parser("init", help="生成带注释的配置模板", allow_abbrev=False)
     template.set_defaults(command="config-init")
     template.add_argument("--source", help="local graph-autofusion repository")
-    template.add_argument("--environment", help="npussh NPU 环境名或 ID")
+    template.add_argument("--account", help="筛选 npussh 账号，或指定单个目标所属的账号")
+    template.add_argument("--environment", help="指定单个环境名或 ID，跳过交互式 npussh list 多选")
     template.add_argument("--afxx-root", "--workflow-root", dest="afxx_root", help="远端工作目录")
     template.add_argument("--mlir", action=argparse.BooleanOptionalAction, default=None,
                           help="控制源码部署是否启用 MLIR，LLVM/LLD 路径可单独保存")
@@ -400,7 +402,9 @@ def parse_arguments():
         seeds_file=None,
         deployment=None,
     )
-    args = parser.parse_args()
+    env_name, argv = split_target(sys.argv[1:])
+    args = parser.parse_args(argv)
+    args.env_name = env_name
     if args.command == "replay":
         workflow_common.require_code(args.seed or args.seeds_file, "INVALID_ARGUMENT", "replay requires --seed or --seeds-file")
         workflow_common.require_code(args.backends, "INVALID_ARGUMENT", "replay requires at least one --backend")
@@ -438,7 +442,7 @@ def main():
         return upgrade_mcp(agent=args.agent, profile=args.profile, opencode_format=args.opencode_format)
     if args.command == "config-init":
         result = workflow_config.write_template(args.source, args.output,
-            environment=args.environment, afxx_root=args.afxx_root, mlir=args.mlir,
+            environment=args.environment, account=args.account, afxx_root=args.afxx_root, mlir=args.mlir,
             llvm_build_dir=args.llvm_build_dir, lld_bin=args.lld_bin,
             interactive=sys.stdin.isatty() and not args.non_interactive)
         if sys.stdin.isatty() and not args.non_interactive:
@@ -473,7 +477,10 @@ def main():
             scope = "history"
         if args.command == "platform-login" and args.sync:
             scope = "full"
-        if args.command in ("deploy", "test") and args.source is not None:
+        if args.env_name is not None:
+            source = args.source if args.command in ("deploy", "test") else None
+            c = workflow_config.config(args.config, scope, source, env_name=args.env_name)
+        elif args.command in ("deploy", "test") and args.source is not None:
             c = workflow_config.config(args.config, "full", args.source)
         else:
             c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
@@ -571,7 +578,7 @@ def main():
             return platform.preview(c, args.issue_id, full=args.full)
         if args.command == "verify-status":
             return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, non_pass=args.non_pass)
-        workflow_jobs.local_preflight("status")
+        workflow_jobs.local_preflight("status", False, c["connection"])
         if not args.job:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
             lease = platform.claimed(c, args.issue_id)
@@ -590,7 +597,8 @@ def main():
         )
         return result["verification"]
     workflow_jobs.local_preflight(
-        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else "status" if args.command == "env-status" else args.command, args.dry_run
+        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else "status" if args.command == "env-status" else args.command,
+        args.dry_run and not (args.command == "deploy" and args.ci_package), c.get("connection")
     )
     if args.command == "doctor":
         return {
@@ -672,7 +680,7 @@ def main():
             request["client_shutdown"] = confirm(report, args.stop_client)
         if args.save_config:
             from afxx.config_save import prepare
-            request["save_config"] = prepare(args.config, request["updates"])
+            request["save_config"] = prepare(args.config, request["updates"], env_name=args.env_name)
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
     elif args.command == "test":
@@ -757,15 +765,17 @@ def cli():
 
         mcp_main(sys.argv[2:])
         return 0
-    command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
-        command += "-" + sys.argv[2]
-    if command == "replay-evidence" and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
-        command = "evidence-" + sys.argv[3]
-    if command == "env" and sys.argv[2:3] == ["status"]:
+    _, tokens = split_target(sys.argv[1:])
+    argv = [sys.argv[0], *tokens]
+    command = argv[1] if len(argv) > 1 else None
+    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(argv) > 2 and not argv[2].startswith("-"):
+        command += "-" + argv[2]
+    if command == "replay-evidence" and len(argv) > 3 and not argv[3].startswith("-"):
+        command = "evidence-" + argv[3]
+    if command == "env" and argv[2:3] == ["status"]:
         command = "env-status"
-    if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
-        command += "-" + sys.argv[3]
+    if command in ("client-fuzz", "client-retest") and len(argv) > 3 and not argv[3].startswith("-"):
+        command += "-" + argv[3]
     if command == "_python_check":
         return main()
     from afxx.business_status import context_from_arguments

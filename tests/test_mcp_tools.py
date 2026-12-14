@@ -873,3 +873,28 @@ def test_issue_cases_scope_generic_mcp(monkeypatch, role, scope):
     monkeypatch.setattr(m, 'invoke', invoke)
     result = call(m.create_server('/config'), 'afxx_run', {'command': 'issue cases', 'arguments': arguments})
     assert result.structuredContent['data'] == data
+
+
+def test_environment_alias_forwarding(monkeypatch):
+    from afxx.business_status import context_from_arguments, enrich, mcp_next_query
+    seen = []
+
+    async def invoke(args):
+        seen.append(args)
+        return 0, json.dumps({'ok': True, 'data': {}})
+
+    def submit(command, args, path, receipt_id):
+        seen.append(args)
+        return {'ok': True, 'data': {'state': 'pending'}}
+
+    monkeypatch.setattr(m, 'invoke', invoke)
+    monkeypatch.setattr(op, 'submit', submit)
+    server = m.create_server('/config')
+    call(server, 'afxx_deploy', dict(env_name='one', action='status', workflow_id='F001'))
+    call(server, 'afxx_run', dict(env_name='two', command='env update', arguments=['--afx', 'latest']))
+    assert seen[0][:3] == ['one', 'deploy', 'status']
+    assert seen[1][:3] == ['two', 'env', 'update']
+    result = enrich({'command': 'env', 'ok': True, 'data': {'state': 'running', 'job_id': 'ENV-UPDATE-X'}},
+                    context_from_arguments(seen[1]))
+    assert mcp_next_query(result)['next_query']['arguments'] == {
+        'env_name': 'two', 'config': '/config', 'command': 'env status', 'arguments': ['--job-id', 'ENV-UPDATE-X']}

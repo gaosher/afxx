@@ -1,11 +1,12 @@
 import io
 import json
 import sys
+import subprocess
 
 import pytest
 import yaml
 
-from afxx import cli, config, common
+from afxx import cli, config, common, jobs
 from afxx.environment import runtime
 
 
@@ -14,10 +15,61 @@ class Terminal(io.StringIO):
         return True
 
 
-@pytest.mark.parametrize('mlir', [True, False])
-def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir):
+@pytest.fixture
+def npu_list(monkeypatch):
+    listing = ('账号\t环境名称\t状态\t环境 ID\tDevStage ID\n'
+               'alice\tDevEnv_test\t异常\tenv-a\tstage-a\n'
+               'bob\ttrain\t运行中\tenv-b\tstage-b\n'
+               'bob\ttrain\t运行中\tenv-c\tstage-c\n')
+    def run(argv, **kwargs):
+        assert argv == ['npussh', 'list']
+        return subprocess.CompletedProcess(argv, 0, listing, '')
+    monkeypatch.setattr(common, 'run', run)
+
+
+def test_multi_environment_default_shares_history(tmp_path, monkeypatch, npu_list):
+    from afxx import run_groups
     output = tmp_path / 'config.yaml'
-    answers = f'{tmp_path}\nDevEnv_test\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n') + 'n\n' + '\n' * 11 + 'n\n'
+    monkeypatch.setenv('HOME', str(tmp_path))
+    source = tmp_path / 'src'
+    source.mkdir()
+    answers = ['2,3', 'dev', 'dev', 'debug', 'missing', 'debug', 'n'] + [''] * 11
+    monkeypatch.setattr(sys, 'stdin', Terminal('\n'.join(answers) + '\n'))
+    config.write_template(source, output, interactive=True, afxx_root='/mnt/work', mlir=False)
+    raw = config.read_config(output)
+    assert 'connection' not in raw and raw['default_environment'] == 'debug'
+    assert raw['environments'] == {'dev': {'account': 'bob', 'environment': 'env-b'},
+                                   'debug': {'account': 'bob', 'environment': 'env-c'}}
+    c = config.config(output)
+    assert c == config.config(output, env_name='debug')
+    assert config.config(output, 'platform')['local'] == config.config(output, 'history', env_name='debug')['local']
+    jobs.check_login(c['connection'])
+    workflow = run_groups.auto_workflow_id(c, 'deploy')
+    history = config.config(output, 'history', env_name='debug')
+    assert run_groups.history_config(history, workflow, 'deploy')['connection']['environment'] == 'env-c'
+    with pytest.raises(common.WorkflowError):
+        run_groups.history_config(config.config(output, 'history', env_name='dev'), workflow, 'deploy')
+
+
+def test_select_all_and_default_alias(monkeypatch, npu_list):
+    monkeypatch.setattr(sys, 'stdin', Terminal('\n\nsecond\nthird\n\n'))
+    default, targets = config._choose_environments(None)
+    assert default == 'DevEnv_test' and len(targets) == 3
+    assert targets[default] == {'account': 'alice', 'environment': 'DevEnv_test'}
+
+
+def test_list_failure_does_not_write_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, 'run', lambda *a, **kw: subprocess.CompletedProcess([], 1, '', '尚未登录'))
+    output = tmp_path / 'config.yaml'
+    with pytest.raises(common.WorkflowError, match='npussh login'):
+        config.write_template(tmp_path, output, interactive=True)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('mlir', [True, False])
+def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir, npu_list):
+    output = tmp_path / 'config.yaml'
+    answers = f'{tmp_path}\n1\n\n\n' + ('y\n/mnt/llvm\n/usr/bin/ld.lld-14\n' if mlir else 'n\n') + 'n\n' + '\n' * 11 + 'n\n'
     monkeypatch.setattr(sys, 'stdin', Terminal(answers))
     monkeypatch.setattr(sys, 'argv', ['afxx', 'config', 'init', '--output', str(output)])
     assert cli.cli() == 0
@@ -33,9 +85,9 @@ def test_terminal_init_fills_required_fields(tmp_path, monkeypatch, capsys, mlir
         assert loaded['build']['llvm_build_dir'] is None
 
 
-def test_interactive_retries_invalid_input_and_eof_leaves_no_file(tmp_path, monkeypatch):
+def test_interactive_retries_invalid_input_and_eof_leaves_no_file(tmp_path, monkeypatch, npu_list):
     output = tmp_path / 'config.yaml'
-    monkeypatch.setattr(sys, 'stdin', Terminal('bad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\nn\n' + '\n' * 11))
+    monkeypatch.setattr(sys, 'stdin', Terminal('4\n1,1\n1\nenv\nbad env\nDevEnv_ok\nrelative\n/mnt/work\nmaybe\nn\nn\n' + '\n' * 11))
     result = config.write_template(tmp_path, output, interactive=True)
     assert result['ready']
     monkeypatch.setattr(sys, 'stdin', Terminal(''))

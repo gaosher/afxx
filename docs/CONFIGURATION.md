@@ -224,11 +224,37 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；并行度不受内存限制。显式配置时 build_resources.source 为 config；0、负数、布尔值、字符串和小数会被拒绝。
 
+### 一份配置选择多个环境
+
+使用 `npussh@0.2.6`，重复执行 `npussh login` 添加账号，用 `npussh list` 查看账号、环境名和环境 ID。在 `~/.config/afxx/config.yaml` 中使用以下顶层字段：
+
+```yaml
+default_environment: npu1
+environments:
+  npu1: {account: "alice", environment: "train"}
+  npu2: {account: "bob", environment: "train", afxx_root: "/mnt/workspace/afxx-workspace"}
+```
+
+```bash
+afxx npu1 env update --torch-npu 20261201
+afxx npu2 client status
+afxx npu1 deploy --workflow-id F001
+afxx npu1 deploy status --workflow-id F001 --run 1
+```
+
+环境名是本地别名，不能与顶层命令同名。省略前缀使用 `default_environment` 指向的别名，与显式指定该别名共享历史。旧配置未设置 `default_environment` 时继续使用原 `connection` 和原历史目录。命名环境独立指定 `environment`，不继承默认账号。可选 `account` 对应列表第一列，不是 Linux 用户。可选 `afxx_root` 覆盖共享远端根目录。源码、工具链、平台凭据和版本配置共享；`env update` 只操作选中实例，显式 `--save-config` 写回共享版本。
+
+命名环境的历史在 `<local.state_dir>/environments/<env_name>/`。领取、部署、复跑、验证和查询使用相同前缀；同名工作流在不同别名下单独编号。历史记录仍指向提交时的实例。MCP 使用 `env_name="npu1"`，例如 `afxx_client(action="status", env_name="npu1")`；`afxx_operation_status` 仍只需操作 ID。
+
+指定账号或列表包含多个账号时，AFXX 精确匹配环境名、环境 ID 或 DevStage ID，要求选中的环境 ID 在列表中唯一。SSH、文件传输和新任务历史使用解析出的环境 ID。重名、账号无匹配或列表不完整时请检查 `npussh list`。普通离线预演不校验账号；CI 包预览需连接目标。
+
 ### 交互式创建配置
 
-终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR 源码部署构建。LLVM/LLD 路径可以留空。启用 MLIR 的源码部署及 `test --module mlir` 需要 `build.llvm_build_dir` 和 `build.lld_bin`。环境管理、客户端操作等通用命令可使用未配置这两个路径的配置。关闭 MLIR 部署时，也可在初始化命令中显式保存工具链路径供专项测试使用。旧配置未填写 enable_mlir 时默认 true。
+终端执行 `afxx config init`，填写源码目录后自动读取 `npussh list`，显示账号、环境名、状态和 ID。输入 `2,3` 选择多台实例，回车全选（包括异常实例）。为所选实例逐一设置别名，再选择默认别名，回车默认第一项。`--account` 可限制展示的账号；同一账号存在重名实例时保存环境 ID。列表读取失败时不写文件，可用 `--environment` 指定单个目标跳过列表查询。该模式自动使用合法环境名作为别名，否则使用 `npu1`。
 
-已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是）；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
+随后填写共享的 `afxx_root`（默认 `/mnt/workspace/afxx-workspace`），选择是否启用 MLIR 源码部署构建。LLVM/LLD 路径可以留空。启用 MLIR 的源码部署及 `test --module mlir` 需要 `build.llvm_build_dir` 和 `build.lld_bin`。环境管理、客户端操作等通用命令可使用未配置这两个路径的配置。关闭 MLIR 部署时，也可在初始化命令中显式保存工具链路径供专项测试使用。旧配置未填写 enable_mlir 时默认 true。
+
+已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是），只同步到默认环境，其他环境可运行 `afxx npu2 platform login --sync`；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
 
 交互提示走 stderr，结果 JSON 走 stdout。`config init` 仅通过 CLI 执行，不通过 MCP 调用；脚本可使用非交互参数生成完整配置：
 

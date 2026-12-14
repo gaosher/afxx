@@ -44,6 +44,8 @@ afxx doctor
 平台地址使用默认值，初始化最后会询问是否提供 AFX 平台 token，并隐藏输入、校验身份后同步到 NPU。也可跳过，稍后运行 `afxx platform login --sync` 登录并同步凭据。
 纯平台查询及 issue 领取不必先初始化 NPU。配置调整、历史任务使用的配置及非交互创建方式见[配置说明](docs/CONFIGURATION.md)，字段默认值见[YAML 模板](afxx/resources/config.example.yaml)。
 
+`afxx config init` 从 `npussh list` 多选环境并设置[别名和默认环境](docs/CONFIGURATION.md#一份配置选择多个环境)。无前缀命令与默认别名共享历史，也可使用 `afxx npu1 client status` 或 `afxx npu2 env update --afx latest` 选择环境。
+
 > `config init` 不覆盖已有文件，仅在终端通过 CLI 执行，不通过 MCP 调用。
 
 ### 2. 初始化环境

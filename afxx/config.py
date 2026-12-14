@@ -130,6 +130,8 @@ def merge_config(defaults, supplied, path=""):
 
 def normalize_config(raw):
     workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")
+    if "default_environment" in raw or "environments" in raw:
+        raw = select_environment(raw)
     if "workflow_root" in raw:
         workflow_common.require("afxx_root" not in raw, "use afxx_root or legacy workflow_root, not both")
         raw = dict(raw)
@@ -169,7 +171,7 @@ def normalize_config(raw):
     defaults = {
         "afxx_root": root,
         "schema_version": 1,
-        "connection": {"environment": None},
+        "connection": {"environment": None, "account": None},
         "local": {
             "source_dir": None,
             "state_dir": str(
@@ -244,6 +246,8 @@ def normalize_config(raw):
     if "environment_lock" in raw:
         defaults["environment_lock"] = {}
     c = merge_config(defaults, raw)
+    if c["connection"]["account"] is None:
+        c["connection"].pop("account")
     if "python_env" in c:
         if c["python_env"]["python_dir"] is None:
             c["python_env"]["python_dir"] = str(Path(c["runtime"]["venv_dir"]).parent / "python")
@@ -334,15 +338,50 @@ def normalize_config(raw):
     return c
 
 
-def config(path, scope="full", source=None):
+def valid_env_name(name):
+    from afxx.business_status import RESERVED_NAMES
+    return (isinstance(name, str) and name not in RESERVED_NAMES
+            and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name)))
+
+
+def select_environment(raw, env_name=None, *, history=False):
+    workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")
+    raw = dict(raw)
+    if "default_environment" in raw:
+        default = raw.pop("default_environment")
+        if env_name is None:
+            workflow_common.require(valid_env_name(default), "invalid default_environment")
+            env_name = default
+    targets = raw.pop("environments", {})
+    if env_name is None:
+        return raw
+    workflow_common.require(valid_env_name(env_name), "invalid environment alias")
+    if not history:
+        workflow_common.require(isinstance(targets, dict) and env_name in targets,
+                                f"未配置环境 environments.{env_name}")
+        target = targets[env_name]
+        workflow_common.require(isinstance(target, dict) and "environment" in target
+                                and not set(target) - {"account", "environment", "afxx_root"},
+                                f"invalid environments.{env_name}")
+        raw["connection"] = {k: v for k, v in target.items() if k != "afxx_root"}
+        if "afxx_root" in target:
+            raw["afxx_root"] = target["afxx_root"]
+    local = raw.get("local", {})
+    workflow_common.require(isinstance(local, dict), "local must be a mapping")
+    state = local.get("state_dir", str(Path.home() / ".local/state/afxx"))
+    workflow_common.require(isinstance(state, str) and Path(state).is_absolute(), "invalid local.state_dir")
+    raw["local"] = dict(local, state_dir=str(Path(state) / "environments" / env_name))
+    return raw
+
+
+def config(path, scope="full", source=None, *, env_name=None):
+    # History resolves the frozen target even if the alias has since been removed.
+    raw = read_config(path) if Path(path).exists() or scope != "history" else {}
+    raw = select_environment(raw, env_name, history=scope == "history")
     if scope == "full":
-        raw = read_config(path)
         if source is not None:
             raw.setdefault("local", {})["source_dir"] = _source(source)
         return validate_config(normalize_config(raw))
-    # History needs only the local index, even if the current config was removed.
-    raw = read_config(path) if Path(path).exists() or scope != "history" else {}
-    workflow_common.require(isinstance(raw, dict), "configuration must be a mapping")
     local = raw.get("local", {})
     workflow_common.require(isinstance(local, dict), "local must be a mapping")
     state = local.get("state_dir") or str(Path.home() / ".local/state/afxx")
@@ -393,10 +432,11 @@ def validate_config(c):
     )
     if "platform" in c:
         platform_settings(c)
+    optional = {"remote": {"workspace"}, "connection": {"account"}}
     for section, keys in FIELDS.items():
         workflow_common.require(
             isinstance(c[section], dict)
-            and set(c[section]) - ({"workspace"} if section == "remote" else set()) == keys,
+            and set(c[section]) - optional.get(section, set()) == keys,
             "invalid fields: " + section,
         )
     workflow_common.remote_workspace(c)
@@ -431,6 +471,10 @@ def validate_config(c):
         and re.fullmatch(r"[A-Za-z0-9_.-]+", c["connection"]["environment"]),
         "invalid environment",
     )
+    if "account" in c["connection"]:
+        account = c["connection"]["account"]
+        workflow_common.require(isinstance(account, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", account)
+                                and account != "-", "invalid connection.account")
     t = c["replay"]["batch_timeout_seconds"]
     workflow_common.require(
         type(t) in (int, float) and math.isfinite(t) and t > 0, "invalid timeout"
@@ -560,7 +604,53 @@ def _yes_no(value):
     raise ValueError("请输入 y 或 n")
 
 
-def write_template(source, output, *, environment=None, afxx_root=None,
+def _choose_environments(account):
+    from afxx.jobs import list_environments
+
+    rows = list_environments()
+    choices = [row for row in rows if account is None or row[0] == account]
+    workflow_common.require(choices, "没有可选的 NPU 环境，请检查 npussh list 和 --account")
+    print("可选 NPU 环境（账号 / 环境名称 / 状态 / 环境 ID）：", file=sys.stderr)
+    for i, (owner, name, status, identity, _) in enumerate(choices, 1):
+        print(f"  [{i}] {owner} / {name} / {status} / {identity}", file=sys.stderr)
+
+    def selection(value):
+        if value == "全部":
+            return choices
+        parts = [item.strip() for item in value.split(",")]
+        if not all(item.isdecimal() and 1 <= int(item) <= len(choices) for item in parts):
+            raise ValueError("请填写列表中的序号，用逗号分隔")
+        indices = list(map(int, parts))
+        if len(set(indices)) != len(indices):
+            raise ValueError("环境序号不能重复")
+        return [choices[i - 1] for i in indices]
+
+    targets = {}
+    def alias(value):
+        if not valid_env_name(value) or value.lower() in {key.lower() for key in targets}:
+            raise ValueError("别名无效、与命令同名或已使用，请重新填写")
+        return value
+
+    for owner, name, _, identity, _ in _prompt("请选择环境序号（逗号分隔）", "全部", selection):
+        workflow_common.require(identity != "-" and sum(identity in (r[1], r[3], r[4]) for r in rows) == 1,
+                                "环境 ID 缺失或不唯一，请检查 npussh list")
+        unique = sum(owner == r[0] and name in (r[1], r[3], r[4]) for r in rows) == 1
+        selector = name if unique and re.fullmatch(r"[A-Za-z0-9_.-]+", name) else identity
+        suggested = name if valid_env_name(name) and name not in targets else None
+        key = _prompt(f"{owner} / {name} 的环境别名", suggested, alias)
+        targets[key] = {"account": owner, "environment": selector}
+
+    def choose_default(value):
+        workflow_common.require(value in targets, "请选择已配置的别名：" + ", ".join(targets))
+        return value
+
+    default = next(iter(targets))
+    if len(targets) > 1:
+        default = _prompt("默认环境（" + ", ".join(targets) + "）", default, choose_default)
+    return default, targets
+
+
+def write_template(source, output, *, environment=None, account=None, afxx_root=None,
                    mlir=None, llvm_build_dir=None, lld_bin=None, interactive=False):
     """Create an annotated configuration; terminal callers may fill required fields."""
     from importlib.resources import files
@@ -573,9 +663,10 @@ def write_template(source, output, *, environment=None, afxx_root=None,
             raise ValueError("非交互模式需要 --source；在终端运行 afxx config init 可逐项填写")
         source = _prompt("本地 graph-autofusion 源码目录", validate=_source)
     source = _source(source)
+    targets = {}
     if interactive:
         if environment is None:
-            environment = _prompt("NPU 环境名或 ID（npussh list）", validate=_environment)
+            default, targets = _choose_environments(account)
         if afxx_root is None:
             afxx_root = _prompt("远端 afxx_root", "/mnt/workspace/afxx-workspace", _remote_path)
         if mlir is None:
@@ -637,8 +728,18 @@ def write_template(source, output, *, environment=None, afxx_root=None,
             _remote_path(value)
     text = files("afxx").joinpath("resources/config.example.yaml").read_text(encoding="utf-8")
     text = text.replace("source_dir: null", "source_dir: " + json.dumps(source, ensure_ascii=False), 1)
-    if environment is not None:
-        text = text.replace('environment: "DevEnv_**"', "environment: " + json.dumps(environment), 1)
+    if not targets:
+        default = environment if valid_env_name(environment) else "npu1"
+        target = {"environment": environment or "DevEnv_**"}
+        if account is not None:
+            target["account"] = account
+        targets[default] = target
+    import yaml
+    block = yaml.safe_dump({"default_environment": default, "environments": targets},
+                           sort_keys=False, allow_unicode=True)
+    start = text.index("\ndefault_environment:") + 1
+    end = text.index("\nafxx_root:", start) + 1
+    text = text[:start] + block + text[end:]
     if afxx_root is not None:
         text = text.replace('afxx_root: "/path/to/afxx"', "afxx_root: " + json.dumps(afxx_root), 1)
     if not mlir:
@@ -671,10 +772,11 @@ def write_template(source, output, *, environment=None, afxx_root=None,
                 parents.append((len(indent), key))
         lines.append(line)
     text = "".join(lines)
-    ready = environment is not None and afxx_root is not None
+    ready = (interactive or environment is not None) and afxx_root is not None
     if ready:
-        import yaml
-        validate_config(normalize_config(yaml.safe_load(text)))
+        raw = yaml.safe_load(text)
+        for name in targets:
+            validate_config(normalize_config(select_environment(raw, name)))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         stream.write(text)
