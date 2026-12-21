@@ -281,12 +281,11 @@ def run_case(
     dump=False,
     dry_run=False,
     interactive=None,
-    commit=None,
 ):
     cache = Path(cache_dir or default_cache_dir()).expanduser().resolve()
     if not (cache / ".git").exists():
         raise common.WorkflowError("INVALID_ARGUMENT", f"test-dev cache is not a git repository: {cache}; run `afxx testdev sync` first")
-    commit = commit or _commit(cache)
+    commit = _commit(cache)
     item = _find_case(cache, commit, case, suite)
     source = read_source(cache, commit, item["path"])
     detected, evidence = classify_source(source)
@@ -342,42 +341,6 @@ def run_case(
     return result
 
 
-def work(c, *, cache_dir=None, env_root=None, machine_id=None, max_tasks=10, dry_run=False):
-    """Claim platform test-dev tasks, execute with the framework's profile, and report back."""
-    from afxx.afx import platform
-    import socket
-
-    machine_id = machine_id or socket.gethostname()
-    data = platform.call(c, "POST", "/api/testdev/tasks/claim", {
-        "machine_id": machine_id,
-        "limit": max_tasks,
-    })
-    tasks = data.get("tasks") or []
-    results = []
-    for task in tasks:
-        try:
-            result = run_case(
-                cache_dir=cache_dir,
-                case=task["case_path"],
-                framework=task["framework"],
-                env_root=env_root,
-                dry_run=dry_run,
-                commit=task.get("source_commit"),
-            )
-            completion = {"result": "pass", "log": str(result.get("log", ""))}
-        except common.WorkflowError as error:
-            result = {"error": str(error), "code": error.code}
-            completion = {"result": "fail", "log": f"{error.code}: {error}"[:100000]}
-        try:
-            platform.call(c, "POST", f"/api/testdev/tasks/{task['task_id']}/complete", completion)
-            completed = True
-        except Exception as error:
-            completed = False
-            result = dict(result, report_error=str(error))
-        results.append({"task_id": task["task_id"], "framework": task["framework"], "completed": completed, "result": result})
-    return {"machine_id": machine_id, "claimed": len(tasks), "results": results}
-
-
 def dispatch(args):
     """Entry point called by the afxx CLI for `testdev` subcommands."""
     if args.command == "testdev-sync":
@@ -406,17 +369,6 @@ def dispatch(args):
                 output.append(dict(item, framework=framework, evidence=evidence))
             cases = output
         return {"commit": commit, "cache_dir": str(cache), "suite": args.suite, "total": len(cases), "cases": cases}
-    if args.command == "testdev-work":
-        from afxx import config as workflow_config
-        c = workflow_config.config(args.config)
-        return work(
-            c,
-            cache_dir=args.cache_dir,
-            env_root=args.env_root,
-            machine_id=args.machine_id,
-            max_tasks=args.limit,
-            dry_run=args.dry_run,
-        )
     if args.command == "testdev-run":
         return run_case(
             cache_dir=args.cache_dir,

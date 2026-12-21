@@ -106,30 +106,3 @@ def test_cli_testdev_list(tmp_path, monkeypatch):
     data = cli.main()
     assert data["total"] == 3
     assert {item["framework"] for item in data["cases"]} == {"TF", "PyTorch", "UNKNOWN"}
-
-
-def test_work_claims_platform_task_uses_task_framework(tmp_path, monkeypatch):
-    repo = make_repo(tmp_path)
-    cache = tmp_path / "cache"
-    testdev.sync(repo=str(repo), ref="main", cache_dir=str(cache), suite="AutoFuse")
-    calls = []
-    def fake_call(c, method, path, body=None):
-        calls.append((method, path, body))
-        if path == "/api/testdev/tasks/claim":
-            return {"tasks": [{
-                "task_id": 7,
-                "case_path": "smoke-testing/cann-ge/feature/AutoFuse/iter1/feat_unknown/tc_af_unknown_0001.py",
-                "framework": "TF",
-                "source_commit": testdev._commit(cache),
-            }]}
-        return {"run": {"run_id": 1}, "tasks": []}
-    monkeypatch.setattr(testdev, "work", testdev.work)
-    from afxx.afx import platform
-    monkeypatch.setattr(platform, "call", fake_call)
-    result = testdev.work({"platform": {}}, cache_dir=cache, env_root=tmp_path / "envs", machine_id="m1", dry_run=True)
-    assert result["claimed"] == 1
-    assert result["results"][0]["framework"] == "TF"
-    assert result["results"][0]["result"]["profile"] == "tf"
-    assert calls[0][2] == {"machine_id": "m1", "limit": 10}
-    assert calls[1][1] == "/api/testdev/tasks/7/complete"
-    assert calls[1][2]["result"] == "pass"
