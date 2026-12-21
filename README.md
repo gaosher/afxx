@@ -141,6 +141,22 @@ scripts/install_tf115_env.sh --root /tmp/afxx-tf115 --skip-plugin
 
 脚本会在目标目录下创建独立 `venv/`、`tfplugin/`、`env.sh` 和 `env.json`，不会修改 Inductor 环境。详细说明见 [TensorFlow 1.15 环境](docs/TF115_ENVIRONMENT.md)。
 
+### test-dev 用例执行
+
+```bash
+# 下载/更新 test-dev（本地 mirror，不 checkout 全仓库）
+afxx testdev sync
+
+# 列出 AutoFuse 用例，并按 import 识别框架（tensorflow -> TF，torch -> PyTorch）
+afxx testdev list --classify --limit 20
+
+# 按框架选择环境执行；无法识别时通过 --framework 指定，或在交互终端选择
+afxx testdev run --case tc_af_torch_tiling_cache_0001 --framework pytorch --device 0
+afxx testdev run --case tc_af_tf1_api_tmpbuf_optimize_0001 --framework tf --device 0
+```
+
+`tf` 使用 `<env-root>/tf/venv/bin/python`（并加载 `tfplugin`），`pytorch`/`inductor` 使用 `<env-root>/inductor/venv/bin/python`；`--env-root` 默认 `$AFXX_ROOT/envs` 或 `~/afxx-workspace/envs`。详见 [test-dev 用例执行](docs/TESTDEV.md)。
+
 ### 源码部署
 
 ```bash
