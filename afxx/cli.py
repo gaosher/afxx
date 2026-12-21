@@ -80,7 +80,7 @@ def response(command, data=None, error=None, *, context=None):
     return enrich({
         "schema_version": 1,
         "ok": error is None,
-        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-", "testdev-", "env-")) else command,
+        "command": command.replace("-", " ", 1) if command and command.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "replay-", "deploy-", "test-", "env-")) else command,
         "data": data,
         "error": None if error is None else {"code": error.code, "message": str(error)},
     }, context)
@@ -360,35 +360,6 @@ def parse_arguments():
     template.add_argument("--non-interactive", action="store_true", help="仅用参数生成配置，不询问缺失项")
     template.add_argument("--output", default=workflow_config.default_config_path(),
                           help="输出路径（默认 ~/.config/afxx/config.yaml；不覆盖已有文件）")
-    testdev_parser = commands.add_parser("testdev", help="test-dev 用例同步、框架识别与执行", allow_abbrev=False)
-    testdev_commands = testdev_parser.add_subparsers(dest="action", required=True)
-    testdev_sync = testdev_commands.add_parser("sync", help="下载/更新 test-dev 仓库", allow_abbrev=False)
-    testdev_sync.set_defaults(command="testdev-sync")
-    testdev_sync.add_argument("--repo", default="https://gitcode.com/cann/test-dev.git", help="test-dev 仓库地址或本地路径")
-    testdev_sync.add_argument("--ref", default="master", help="分支或 commit")
-    testdev_sync.add_argument("--cache-dir", help="本地 mirror 目录（默认 ~/.cache/afxx/testdev）")
-    testdev_sync.add_argument("--suite", default="AutoFuse", help="feature 下的 service_under_test，默认 AutoFuse；空字符串表示全部")
-    testdev_sync.add_argument("--dry-run", action="store_true")
-    testdev_list = testdev_commands.add_parser("list", help="列出用例，可按 import 识别框架", allow_abbrev=False)
-    testdev_list.set_defaults(command="testdev-list")
-    testdev_list.add_argument("--cache-dir", help="本地 mirror 目录")
-    testdev_list.add_argument("--suite", default="AutoFuse", help="feature 下的 service_under_test，默认 AutoFuse；空字符串表示全部")
-    testdev_list.add_argument("--classify", action="store_true", help="读取源码，按 import 判断框架")
-    testdev_list.add_argument("--framework", choices=("tf", "tensorflow", "pytorch", "torch", "inductor"), help="仅显示指定框架（配合 --classify）")
-    testdev_list.add_argument("--limit", type=int, help="--classify 时最多处理多少条用例")
-    testdev_run = testdev_commands.add_parser("run", help="按框架选择环境并执行单个 test-dev 用例", allow_abbrev=False)
-    testdev_run.set_defaults(command="testdev-run")
-    testdev_run.add_argument("--cache-dir", help="本地 mirror 目录")
-    testdev_run.add_argument("--case", required=True, help="用例路径或 case 名称")
-    testdev_run.add_argument("--framework", choices=("tf", "tensorflow", "pytorch", "torch", "inductor"), help="平台传递的框架；未识别时可用此参数或交互选择")
-    testdev_run.add_argument("--env-root", help="环境 profile 根目录（默认 $AFXX_ROOT/envs 或 ~/afxx-workspace/envs）")
-    testdev_run.add_argument("--python", help="直接指定执行 Python 解释器，覆盖 profile 默认值")
-    testdev_run.add_argument("--work-dir", help="物化执行目录")
-    testdev_run.add_argument("--device", default="0", help="NPU device id，默认 0")
-    testdev_run.add_argument("--suite", default="AutoFuse", help="feature 下的 service_under_test，默认 AutoFuse")
-    testdev_run.add_argument("--dump", action="store_true", help="开启 DUMP_GE_GRAPH 等调试 dump")
-    testdev_run.add_argument("--dry-run", action="store_true", help="只输出执行计划，不物化/执行")
-    testdev_run.add_argument("--non-interactive", action="store_true", help="无法识别框架时直接报错，不交互询问")
     from afxx.skills import AGENTS
     skills_parser = commands.add_parser("skills", help="安装本地 agent skills", allow_abbrev=False)
     skills_commands = skills_parser.add_subparsers(dest="action", required=True)
@@ -443,9 +414,6 @@ def main():
     if len(sys.argv) == 5 and sys.argv[1] == "_python_check":
         return workflow_runtime.check_main(sys.argv[2:])
     args = parse_arguments()
-    if args.command.startswith("testdev-"):
-        from afxx import testdev
-        return testdev.dispatch(args)
     if args.command == "update":
         from afxx.environment.python import validate_selection
         updates = validate_selection({key: getattr(args, key) for key in
@@ -778,7 +746,7 @@ def cli():
         mcp_main(sys.argv[2:])
         return 0
     command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test", "testdev") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
+    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
         command += "-" + sys.argv[2]
     if command == "replay-evidence" and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
         command = "evidence-" + sys.argv[3]
