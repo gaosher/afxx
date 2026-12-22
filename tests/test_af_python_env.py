@@ -672,5 +672,6 @@ def test_torch_source_binding_and_explicit_uv_config(env_cfg, tmp_path, monkeypa
     assert torch_index['url'] == index
     assert (torch_index.get('format') == 'flat') == flat
     assert project['tool']['uv']['sources']['torch'] == {'index': 'torch-cpu'}
+    assert 'nnsmith-autofusex==0.1.2.post2' in project['project']['dependencies']
     assert '--config-file' in calls[0]
     assert '--no-config' not in calls[0]

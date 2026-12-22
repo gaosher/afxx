@@ -322,7 +322,7 @@ def resolve(c, artifacts, job, previous=None, changed=(), triton_version=None):
             [
                 "pip",
                 "packaging",
-                "nnsmith-autofusex==0.1.2.post1",
+                "nnsmith-autofusex==0.1.2.post2",
                 *p["stable_requirements"],
             ]
         )

@@ -153,8 +153,9 @@ def test_runtime_probe_stderr_is_redirected_only_when_requested(cfg, tmp_path, m
     assert ('Traceback' in (tmp_path / 'probe.log').read_text()) == redirect
 
 
-@pytest.mark.parametrize('mapped', ['installed', 'foreign', 'missing', 'ambiguous', 'deleted'])
-def test_non_mlir_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped):
+@pytest.mark.parametrize('mapped', ['installed', 'foreign', 'missing', 'ambiguous', 'deleted',
+                                    'mlir', 'missing_api', 'missing_bridge'])
+def test_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped, capfd):
     cfg['build']['enable_mlir'] = True  # Default probes inspect the installed artifacts.
     root = Path(cfg['runtime']['install_root'])
     package = root / 'autofuse'
@@ -177,7 +178,7 @@ def test_non_mlir_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped):
         'missing': [],
         'ambiguous': [codegen, foreign],
         'deleted': [str(codegen) + ' (deleted)'],
-    }[mapped]
+    }.get(mapped, [codegen])
     maps = ''.join(f'1000-2000 r-xp 0000 00:00 1 {path}\n' for path in paths)
     extension = package / 'pyautofuse.py'
     extension.write_text(
@@ -189,8 +190,23 @@ def test_non_mlir_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped):
         'Path.read_text = read_text\n'
     )
     args = (cfg, {'PYTHONPATH': f'{root}:{tmp_path}'}, tmp_path)
-    if mapped == 'installed':
-        evidence = runtime.probe(*args, interpreter=sys.executable)
+    mlir = mapped in ('mlir', 'missing_api', 'missing_bridge')
+    if mlir:
+        # The stub AFX package has no private backend modules.
+        if mapped != 'missing_api':
+            adapter.write_text('build_tiling_obj = build_kernel_obj = build_kernel_so = len')
+        nm = tmp_path / 'nm'
+        symbol = 'Other' if mapped == 'missing_bridge' else 'RunMlirCodegen'
+        nm.write_text(f'#!/bin/sh\n[ "$3" = "{codegen}" ] || exit 1\necho "000 T {symbol}"\n')
+        nm.chmod(0o755)
+        args[1]['PATH'] = str(tmp_path)
+    if mapped in ('missing_api', 'missing_bridge'):
+        with pytest.raises(subprocess.CalledProcessError):
+            runtime.probe(*args, interpreter=sys.executable, require_mlir=True)
+        expected = 'missing compile APIs' if mapped == 'missing_api' else 'without the MLIR bridge'
+        assert expected in capfd.readouterr().err
+    elif mapped in ('installed', 'mlir'):
+        evidence = runtime.probe(*args, interpreter=sys.executable, require_mlir=mlir)
         for key, path in {'pyautofuse': extension, 'adapter': adapter, 'codegen': codegen}.items():
             assert evidence[key] == {'path': str(path.resolve()), 'sha256': common.sha(path)}
     elif mapped == 'foreign':

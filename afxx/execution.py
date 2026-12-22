@@ -172,7 +172,7 @@ def install_package(c, job, package, env, verification_root, library_names, prov
                 workflow_runtime.venv_preflight(c, installed_env, job, "deploy-installed")
                 workflow_common.phase(job, "verify_install")
                 evidence = workflow_runtime.probe(c, installed_env, job,
-                                                  require_mlir=c["build"]["enable_mlir"])
+                                                  require_mlir=workflow_runtime.requires_mlir_bridge(c, provenance))
                 for key in ("pyautofuse", "adapter", "codegen"):
                     candidates = [
                         p

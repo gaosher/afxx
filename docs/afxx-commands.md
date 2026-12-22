@@ -191,7 +191,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 1. 采集远端环境并检查构建依赖；编译前不导入 torch、torch_npu 或 AFX，避免旧 AF 库损坏阻止重新部署。
 2. 冻结本地源码快照，通过 npursync 同步到专用远端源码目录。包含未提交修改和未忽略的新文件，排除凭据、agent 私有配置、构建目录及依赖缓存。远端源码以快照为准，补齐缺失文件、覆盖修改并删除多余源码；排除的构建产物和缓存保留。同步后校验文件集合及内容。
 3. 执行 `bash build.sh --pkg -j <并行度>`，启用 MLIR 时追加 `--enable-mlir`。优先使用 `build.jobs`；未配置时按远端有效 CPU 核数计算，最多 32，探测失败回退到 8。源码和构建目录在远端复用。
-4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入。确认实际加载的 pyautofuse、adapter、codegen 位于目标安装目录，并且哈希与本轮产物一致。源码包和 CI 包均按 `build.enable_mlir` 选择探测方式，启用时额外检查 MLIR 能力。安装后检查失败仍判定部署失败。
+4. 检查目标库占用，校验并安装 AF run 包，再检查 torch、torch_npu 和 AFX 导入。确认实际加载的 pyautofuse、adapter、codegen 位于目标安装目录，并且哈希与本轮产物一致。仅启用 `build.enable_mlir` 的源码部署在安装、复用和客户端恢复核验时额外检查编译接口和已加载 codegen 的 `RunMlirCodegen` 导出符号（需要 `nm`）。CI 包（含 `env sync`）只做通用安装核验，不受本地 MLIR 构建开关影响。安装后检查失败仍判定部署失败。
 
 
 源码复用先比较本次冻结快照与远端受管理工作区的文件集合、SHA-256、权限和软链接目标，构建目录等既有排除项不参与比较。不以 Git HEAD 或版本号判断。匹配时只上传源码清单和任务元数据（共用执行代码不存在时另行上传），不上传源码，也不在远端复制 snapshot；执行阶段拿到部署源码锁后重新检查，仍匹配则直接复用，变化则报 `SOURCE_CHANGED` 并停止，不覆盖源码或继续构建。此时重新提交 deploy 创建新轮次；`--force` 仍上传快照并同步。`source_sync.state` 为 `reused` 或 `synced`。
@@ -572,7 +572,7 @@ MCP 调用记录与远端环境任务分别自动分配 ID；调用记录使用 
 afxx env check --full
 ```
 
-`backend_versions` 来自 `afx env versions`，按后端返回 `{version, sha256}`，任务快照 `environment.json` 也保存该字段。不可用后端按 AFX 返回省略，空对象不代表采集失败；命令失败记入采集错误。Python 包清单、CANN 版本文件和实际加载的 Autofuse 产物路径及哈希分别采集。MLIR bridge 由部署验收单独检查。
+`backend_versions` 来自 `afx env versions`，按后端返回 `{version, sha256}`，任务快照 `environment.json` 也保存该字段。不可用后端按 AFX 返回省略，空对象不代表采集失败；命令失败记入采集错误。Python 包清单、CANN 版本文件和实际加载的 Autofuse 产物路径及哈希分别采集。MLIR bridge 仅在启用 MLIR 的源码部署验收中检查。
 
 `--full` 展开环境与全部依赖检查，Python 包清单使用精简结构：
 

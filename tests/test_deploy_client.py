@@ -31,6 +31,21 @@ def setup(cfg, tmp_path, monkeypatch):
     return job, state, calls, evidence
 
 
+def test_ci_restore_ignores_source_mlir_setting(cfg, setup, monkeypatch):
+    job, state, calls, evidence = setup
+    cfg['build']['enable_mlir'] = True
+    common.write(job/'result.json', {'runtime': evidence, 'ci_package': {'pr': 3175}})
+    probes = []
+    def probe(*args, interpreter, require_mlir):
+        probes.append(require_mlir)
+        return evidence
+    monkeypatch.setattr(d.runtime, 'probe', probe)
+    coordination = d.Coordination(cfg, job, state)
+    coordination.installed = True
+    coordination.verify_restored(state)
+    assert probes == [False]
+
+
 @pytest.mark.parametrize('initial', ['running','idle','stopped'])
 def test_success_restores_only_original_intent(cfg, setup, initial):
     job,state,calls,evidence=setup

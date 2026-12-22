@@ -12,7 +12,7 @@ afxx_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 # build 位于 graph-autofusion/build/，沿用 build.sh 的目录约定。
 build:
   gcc_bin_dir: null  # 远端 gcc/g++ 所在目录；设置 CC/CXX 并前置到 PATH，切换已有编译器需清理 build 缓存
-  enable_mlir: true    # 源码部署构建及安装验收使用；仓库测试单独选模块
+  enable_mlir: true    # 仅用于源码部署的构建和验收；仓库测试单独选模块
   llvm_build_dir: null  # LLVM/MLIR 根目录
   lld_bin: null         # ld.lld 绝对路径
   jobs: null           # 正整数：使用指定并行度；留空或省略：远端自适应

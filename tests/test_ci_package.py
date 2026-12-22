@@ -167,7 +167,11 @@ def test_shared_installer_verifies_ci_files_and_records_provenance(cfg, tmp_path
     monkeypatch.setattr(runtime, 'check_idle', lambda *a, **k: None)
     monkeypatch.setattr(runtime, 'environment', lambda *a: {})
     monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
-    monkeypatch.setattr(runtime, 'probe', lambda *a, **kw: evidence)
+    cfg['build']['enable_mlir'] = True
+    def probe(*args, require_mlir):
+        assert require_mlir is False
+        return evidence
+    monkeypatch.setattr(runtime, 'probe', probe)
     monkeypatch.setattr(runtime, 'registry', lambda *a: tmp_path / 'registry')
     calls = []
     monkeypatch.setattr(common, 'run', lambda args, **kw: calls.append(args))

@@ -242,6 +242,10 @@ def venv_preflight(c, env, job, scope):
     return report
 
 
+def requires_mlir_bridge(c, provenance):
+    return 'ci_package' not in provenance and c['build']['enable_mlir']
+
+
 def probe(c, env, job, *, interpreter=None, stderr=None, require_mlir=False):
     """Identify loaded Autofuse artifacts and check the bridge when requested."""
     code = r"""
@@ -252,27 +256,32 @@ import re
 import sys
 
 pyautofuse = importlib.import_module('autofuse.pyautofuse')
+adapter = importlib.import_module('autofuse.compile_adapter')
+libraries = set()
+for line in Path('/proc/self/maps').read_text().splitlines():
+    fields = line.split(maxsplit=5)
+    if len(fields) != 6:
+        continue
+    path = fields[5]
+    name = Path(path.removesuffix(' (deleted)')).name
+    if re.fullmatch(r'libaihac_codegen\.so(?:\.\d+)*', name):
+        libraries.add(path)
+if len(libraries) != 1:
+    raise ValueError('expected exactly one loaded codegen library')
+codegen = libraries.pop()
+if codegen.endswith(' (deleted)'):
+    raise ValueError('loaded codegen library was deleted')
 if '--enable-mlir' in sys.argv[1:]:
-    capability = importlib.import_module('autofusex.execution.backends.mlir_capability')
-    adapter = capability.verify_compile_adapter()
-    codegen = capability.verify_runtime()
-else:
-    adapter = importlib.import_module('autofuse.compile_adapter').__file__
-    libraries = set()
-    for line in Path('/proc/self/maps').read_text().splitlines():
-        fields = line.split(maxsplit=5)
-        if len(fields) != 6:
-            continue
-        path = fields[5]
-        name = Path(path.removesuffix(' (deleted)')).name
-        if re.fullmatch(r'libaihac_codegen\.so(?:\.\d+)*', name):
-            libraries.add(path)
-    if len(libraries) != 1:
-        raise ValueError('expected exactly one loaded codegen library')
-    codegen = libraries.pop()
-    if codegen.endswith(' (deleted)'):
-        raise ValueError('loaded codegen library was deleted')
-print(json.dumps({'pyautofuse': pyautofuse.__file__, 'adapter': adapter, 'codegen': codegen,
+    import subprocess
+    required = ('build_tiling_obj', 'build_kernel_obj', 'build_kernel_so')
+    missing = [name for name in required if not callable(getattr(adapter, name, None))]
+    if missing:
+        raise ValueError('missing compile APIs: ' + ', '.join(missing))
+    symbols = subprocess.run(['nm', '-D', '--defined-only', codegen], stdout=subprocess.PIPE,
+                             text=True, timeout=15, check=True).stdout
+    if 'RunMlirCodegen' not in symbols:
+        raise ValueError('loaded codegen was built without the MLIR bridge')
+print(json.dumps({'pyautofuse': pyautofuse.__file__, 'adapter': adapter.__file__, 'codegen': codegen,
                   'debugger': importlib.import_module('autofusex').__file__}))
 """
     argv = [interpreter or python(c), "-c", code]
