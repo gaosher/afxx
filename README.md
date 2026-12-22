@@ -132,6 +132,21 @@ afxx env update --<组件> <version/yyyymmdd>
 
 更新只处理指定组件。版本格式、组合限制和配置回写见[配置说明](docs/CONFIGURATION.md)。环境任务断线后可用 `afxx env status --job-id <返回的ENV任务ID>` 查询。
 
+#### TensorFlow 1.15 独立环境（TF profile）
+
+TF 1.15 与当前 PyTorch/Inductor 环境依赖冲突，需使用独立 profile。仓库提供安装脚本，按昇腾文档安装 Python 3.7、TensorFlow 1.15 及 TF Adapter（`npu_bridge`）：
+
+```bash
+# NPU 机器：需提供与 CANN 版本匹配的 npu_bridge wheel
+scripts/install_tf115_env.sh --root <afxx_root>/envs/tf \
+  --plugin-whl /path/to/npu_bridge-1.15.0-py3-none-manylinux2014_x86_64.whl
+
+# 本地无 NPU 的 CPU 冒烟测试
+scripts/install_tf115_env.sh --root /tmp/afxx-tf115 --skip-plugin
+```
+
+脚本会在目标目录下创建独立 `venv/`、`tfplugin/`、`env.sh` 和 `env.json`，不会修改 Inductor 环境。详细说明见 [TensorFlow 1.15 环境](docs/TF115_ENVIRONMENT.md)。
+
 ### 源码部署
 
 ```bash
