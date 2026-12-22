@@ -1,0 +1,24 @@
+# 由 SKILL.md 指导当前 agent 工具读取；不是任何工具或 AFXX 的原生配置。
+# 模型及推理强度优先级：当前对话明确指定 > *_env 指向的非空环境变量 > default_*。
+# default_* 也为空时省略参数，使用当前工具默认行为；仅查询配置指定的环境变量。
+# 例如启动 agent 前设置：export AFXX_DELEGATE_COLLECTOR_MODEL="<模型 ID>"
+# 环境变量须传入运行 agent 的进程；修改终端配置不保证已启动的桌面应用可见。
+# 环境变量独立于安装目录，skills upgrade 不会覆盖这些选择。
+enabled: true
+max_parallel_subagents: 2  # 不含主 agent，且不超过当前环境可用数量。
+context: task_only  # 只提供任务输入及必要文件，不继承完整聊天。
+allow_nested_delegation: false
+fallback: main_agent  # 不支持委派或指定模型不可用时，报告并由主 agent 执行。
+
+# 空默认值表示使用当前工具默认模型或参数，由主 agent 适配实际委派接口。
+roles:
+  collector:
+    model_env: AFXX_DELEGATE_COLLECTOR_MODEL
+    default_model: deepseek-v4.1-flash
+    reasoning_effort_env: AFXX_DELEGATE_COLLECTOR_REASONING_EFFORT
+    default_reasoning_effort: medium
+  executor:
+    model_env: AFXX_DELEGATE_EXECUTOR_MODEL
+    default_model: deepseek-v4.1-flash
+    reasoning_effort_env: AFXX_DELEGATE_EXECUTOR_REASONING_EFFORT
+    default_reasoning_effort: medium
