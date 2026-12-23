@@ -91,6 +91,8 @@ STABLE_REQUIREMENTS = [
     "wheel",
     "packaging",
     "numpy",
+    "openpyxl",
+    "pandas",
     "sympy",
     "attrs>=23",
     "decorator>=5.1",
@@ -245,7 +247,22 @@ def normalize_config(raw):
         }
     if "environment_lock" in raw:
         defaults["environment_lock"] = {}
+    if "tf_env" in raw:
+        defaults["tf_env"] = {
+            "enabled": True,
+            "root": under("envs/tf"),
+            "python": None,
+            "tensorflow_whl": None,
+            "plugin_whl": None,
+            "plugin_dir": None,
+            "index_url": None,
+        }
     c = merge_config(defaults, raw)
+    if "tf_env" in c:
+        if c["tf_env"]["root"] is None:
+            c["tf_env"]["root"] = under("envs/tf")
+        if c["tf_env"]["plugin_dir"] is None and c["tf_env"]["root"]:
+            c["tf_env"]["plugin_dir"] = str(Path(c["tf_env"]["root"]) / "tfplugin")
     if c["connection"]["account"] is None:
         c["connection"].pop("account")
     if "python_env" in c:
@@ -425,7 +442,7 @@ def validate_config(c):
         set(FIELDS) | {"schema_version"} <= set(c)
         and set(c)
         <= set(FIELDS)
-        | {"schema_version", "python_env", "cann", "environment_lock", "platform"}
+        | {"schema_version", "python_env", "cann", "environment_lock", "platform", "tf_env"}
         and type(c["schema_version"]) is int
         and c["schema_version"] == 1,
         "invalid configuration schema",
@@ -485,6 +502,43 @@ def validate_config(c):
             workflow_common.relative(value)
             workflow_common.require(
                 not workflow_common.protected(value), "protected sync path: " + value
+            )
+    if "tf_env" in c:
+        tf = c["tf_env"]
+        workflow_common.require(
+            isinstance(tf, dict)
+            and set(tf) == {"enabled", "root", "python", "tensorflow_whl", "plugin_whl", "plugin_dir", "index_url"},
+            "invalid tf_env configuration",
+        )
+        workflow_common.require(type(tf["enabled"]) is bool, "tf_env.enabled must be boolean")
+        workflow_common.require(
+            isinstance(tf["root"], str)
+            and re.fullmatch(r"/[A-Za-z0-9_./+\-]+", tf["root"])
+            and ".." not in Path(tf["root"]).parts
+            and len(Path(tf["root"]).parts) > 2,
+            "invalid tf_env.root",
+        )
+        for key in ("python", "tensorflow_whl", "plugin_whl", "plugin_dir"):
+            value = tf[key]
+            if value is None:
+                continue
+            workflow_common.require(
+                isinstance(value, str)
+                and re.fullmatch(r"/[A-Za-z0-9_./+\-]+", value)
+                and ".." not in Path(value).parts
+                and len(Path(value).parts) > 2,
+                "invalid tf_env." + key,
+            )
+        if tf["index_url"] is not None:
+            parsed = urllib.parse.urlsplit(tf["index_url"])
+            workflow_common.require(
+                parsed.scheme == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and not parsed.query
+                and not parsed.fragment,
+                "tf_env.index_url must be HTTPS without credentials/query/fragment",
             )
     local = Path(c["local"]["source_dir"]).resolve()
     workflow_common.require(

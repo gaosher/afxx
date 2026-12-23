@@ -19,6 +19,8 @@ FILES = (
     "afxx/config.py",
     "afxx/source.py",
     "afxx/environment/runtime.py",
+    "afxx/environment/tf_env.py",
+    "afxx/resources/install_tf115_env.sh",
     "afxx/execution.py",
     "afxx/evidence_files.py",
     "afxx/ci_package.py",

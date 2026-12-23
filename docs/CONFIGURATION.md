@@ -80,6 +80,8 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post2`，venv 内使用 uv 0.11
 | `torch_npu.sha256` | 可选预期哈希，校验 Daily 压缩包 |
 | `stable_requirements` | 完整稳定依赖覆盖，与 torch_version 二选一 |
 
+`tf_env` 配置默认随模板启用，`enabled: true` 时 `afxx env init` 会继续安装独立 TF 环境。`root` 默认 `<afxx_root>/envs/tf`，`python` 指定 Python 3.7.5~3.7.11 解释器，`plugin_whl` 指向匹配 CANN 版本的 `npu_bridge` wheel；aarch64 还需 `tensorflow_whl`。`enabled: false` 关闭。已有配置未包含 `tf_env` 时不会自动安装。
+
 **从平台同步已初始化的环境**
 
 ```bash
@@ -91,7 +93,6 @@ afxx debug env sync           # 更新别名 debug 对应的实例
 从 `platform.url` 的公开接口 `GET /api/environment-config` 读取一次配置，不需要登录或发送 token。校验远端 Python 精确版本后，先按 `env update` 更新 Torch、Torch-NPU、Triton、Triton Ascend、CANN Toolkit 和 OPS，再按 `deploy --ci-package` 安装 Graph Autofusion。Triton 基础版本与构建日期组合为 `3.6.0+dev20261202` 这样的 Ascend 版本。当前仅支持 Toolkit 与 OPS 同日、CANN 不降级、流水线 PR 3175。Python 不匹配时停止，不替换解释器。不会回写共享配置或主动升级 AFX。
 
 MCP 使用 `afxx_run(command="env sync", arguments=["--dry-run"])`，通过 `afxx_operation_status` 查询回执。向用户展示目标版本和包更新时间，经确认后将 `--confirm-package <ci_package.confirmation>` 传给同一环境的 `env sync`；目标版本、实例或包身份变化须重新确认。如需关闭占用环境的客户端，获得授权后加 `--stop-client`。CLI 持续等待两个阶段，不支持 `--detach`。更新失败不启动部署；部署失败不撤销已成功的更新，可根据 `update_job_id` 和部署的 `workflow_id`、`run` 分别查询。中断 CLI 不取消已提交的远端任务，但不会继续提交后续阶段。
-
 `env init` 使用上述版本配置创建环境。`env update` 只使用配置定位目标环境和包源，以已安装环境清单为基础应用显式更新参数，不把配置中的旧版本重新装回去，默认不改写用户配置。
 
 ```bash
