@@ -80,6 +80,8 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post1`，venv 内使用 uv 0.11
 | `torch_npu.sha256` | 可选预期哈希，校验 Daily 压缩包 |
 | `stable_requirements` | 完整稳定依赖覆盖，与 torch_version 二选一 |
 
+`tf_env` 配置默认随模板启用，`enabled: true` 时 `afxx env init` 会继续安装独立 TF 环境。`root` 默认 `<afxx_root>/envs/tf`，`python` 指定 Python 3.7.5~3.7.11 解释器，`plugin_whl` 指向匹配 CANN 版本的 `npu_bridge` wheel；aarch64 还需 `tensorflow_whl`。`enabled: false` 关闭。已有配置未包含 `tf_env` 时不会自动安装。
+
 `env init` 使用上述版本配置创建环境。`env update` 只使用配置定位目标环境和包源，以已安装环境清单为基础应用显式更新参数，不把配置中的旧版本重新装回去，默认不改写用户配置。
 
 ```bash

@@ -128,6 +128,8 @@ afxx env update --<组件> <version/yyyymmdd>
 
 #### TensorFlow 1.15 独立环境（TF profile）
 
+从当前版本开始，`config.example.yaml` 默认 `tf_env.enabled: true`，`afxx env init` 在 Inductor 环境安装完成后继续安装独立 TF 环境；TF 不与 PyTorch/Inductor venv 混装。需配置匹配 CANN 版本的 `tf_env.plugin_whl`（`npu_bridge` wheel），aarch64 还需 `tf_env.tensorflow_whl`；`tf_env.enabled: false` 可关闭。已有配置未包含 `tf_env` 时保持原行为。
+
 TF 1.15 与当前 PyTorch/Inductor 环境依赖冲突，需使用独立 profile。仓库提供安装脚本，按昇腾文档安装 Python 3.7、TensorFlow 1.15 及 TF Adapter（`npu_bridge`）：
 
 ```bash

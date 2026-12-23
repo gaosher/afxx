@@ -1,0 +1,74 @@
+import json
+from pathlib import Path
+
+from afxx import bundle, config
+from afxx.environment import tf_env
+
+
+def test_tf_init_template_enables_isolated_profile(tmp_path):
+    output = tmp_path / "config.yaml"
+    config.write_template(tmp_path, output, environment="test", afxx_root="/mnt/work", mlir=False)
+    c = config.config(output)
+    assert c["tf_env"]["enabled"] is True
+    assert c["tf_env"]["root"] == "/mnt/work/envs/tf"
+    assert c["tf_env"]["plugin_dir"] == "/mnt/work/envs/tf/tfplugin"
+
+
+def test_tf_installer_invokes_independent_profile(tmp_path, monkeypatch, cfg):
+    root = tmp_path / "tf"
+    cfg["tf_env"] = {
+        "enabled": True,
+        "root": str(root),
+        "python": "/usr/bin/python3.7",
+        "tensorflow_whl": "/packages/tensorflow-1.15.0.whl",
+        "plugin_whl": "/packages/npu_bridge-1.15.0.whl",
+        "plugin_dir": str(root / "tfplugin"),
+        "index_url": "https://mirror.example/simple",
+    }
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "env.json").write_text(json.dumps({
+            "profile": "tf",
+            "framework": "TF",
+            "python": str(root / "venv" / "bin" / "python"),
+            "tensorflow": "1.15",
+        }))
+
+    monkeypatch.setattr(tf_env.workflow_common, "run", fake_run)
+    result = tf_env.install(cfg, tmp_path)
+    assert result["state"] == "ready"
+    command = calls[0]
+    assert command[0] == "bash"
+    assert command[1].endswith("afxx/resources/install_tf115_env.sh")
+    for flag, value in (
+        ("--root", str(root)),
+        ("--python", "/usr/bin/python3.7"),
+        ("--tensorflow-whl", "/packages/tensorflow-1.15.0.whl"),
+        ("--plugin-whl", "/packages/npu_bridge-1.15.0.whl"),
+        ("--tfplugin-install-path", str(root / "tfplugin")),
+        ("--cann-root", str(Path(cfg["runtime"]["install_root"]).resolve())),
+    ):
+        assert command[command.index(flag) + 1] == value
+    assert (tmp_path / "result.json").exists()
+
+
+def test_tf_init_skips_absent_or_disabled_profile(tmp_path, cfg, monkeypatch):
+    monkeypatch.setattr(tf_env.workflow_common, "run", lambda *a, **k: pytest_fail("must not run"))
+    assert tf_env.install(cfg, tmp_path)["state"] == "skipped"
+    cfg["tf_env"] = {"enabled": False, "root": str(tmp_path / "tf")}
+    assert tf_env.install(cfg, tmp_path)["state"] == "skipped"
+
+
+def test_tf_installer_is_in_frozen_runtime_bundle(cfg):
+    receipt = bundle.prepare(cfg)
+    directory = Path(cfg["local"]["state_dir"]) / "runtimes" / receipt["sha256"]
+    manifest = json.loads((directory / "runtime.json").read_text())
+    assert "afxx/resources/install_tf115_env.sh" in manifest["files"]
+    assert (directory / "afxx/resources/install_tf115_env.sh").is_file()
+
+
+def pytest_fail(message):
+    raise AssertionError(message)

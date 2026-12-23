@@ -1,5 +1,7 @@
 # TensorFlow 1.15 独立环境
 
+`config.example.yaml` 默认 `tf_env.enabled: true`，`afxx env init` 在主环境安装完成后继续调用随 afxx 打包的 TF 安装器，在 `<afxx_root>/envs/tf` 创建独立环境。需配置 `tf_env.plugin_whl` 指向与 CANN 版本匹配的 `npu_bridge` wheel；aarch64 还需 `tf_env.tensorflow_whl`。`tf_env.enabled: false` 可关闭。已有配置未包含 `tf_env` 时保持原行为。
+
 TensorFlow 1.15 需要 Python 3.7.5~3.7.11，且依赖 `tensorflow-cpu==1.15` 和匹配 CANN 版本的 TF Adapter（`npu_bridge`），与当前 Inductor 环境的 Python 3.11 + torch/torch_npu 不兼容。使用 `scripts/install_tf115_env.sh` 在独立的 `tf` profile 目录中安装，不修改现有 Inductor 环境。
 
 ## 安装

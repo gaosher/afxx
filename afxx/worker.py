@@ -156,6 +156,7 @@ def phase_error(phase):
         "install": "INSTALL_FAILED",
         "verify_install": "INSTALL_VERIFY_FAILED",
         "replay": "REPLAY_FAILED",
+        "tf_environment": "TF_ENVIRONMENT_FAILED",
         "fuzz": "FUZZ_FAILED",
         "replay_prepare": "REPLAY_PREPARE_FAILED",
         "cann_preflight": "CANN_PREPARE_FAILED",

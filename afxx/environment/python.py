@@ -863,6 +863,10 @@ def install(c, job):
     except BaseException:
         workflow_common.write(state_path(c), {"state": "invalid", "manager": "uv"})
         raise
+    if c.get("tf_env") and c["tf_env"]["enabled"]:
+        # TF is an independent profile, installed after the managed Inductor venv.
+        from afxx.environment import tf_env
+        tf_env.install(c, job)
 
 
 def validate_selection(selection):

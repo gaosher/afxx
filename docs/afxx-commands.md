@@ -170,7 +170,7 @@ AFXX 不再接受旧的 `request_id` / `--request-id`：修复分组改用 `work
 
 | 命令 | 作用 | 约束 |
 | --- | --- | --- |
-| `env init` | 准备 Python、CANN、venv 和平台凭据 | 目标 venv 必须不存在。已配置 platform 时，非交互调用需提前准备好本地 token |
+| `env init` | 准备 Python、CANN、venv、TF 独立环境和平台凭据 | 目标 venv 必须不存在。已配置 platform 时，非交互调用需提前准备好本地 token |
 | `env update` | 更新显式指定的组件；未指定组件时报错 | `--afx VERSION/latest`、`--triton-ascend VERSION/latest`、`--torch-npu YYYYMMDD/latest`、`--torch VERSION`、`--cann YYYYMMDD/latest`、`--ops`、`--save-config`；afx、triton-ascend、torch-npu、cann 省略值默认 latest；torch 必须带确切版本，变更时必须配 torch-npu；ops 必须配 cann |
 | `env check` | 检查远端环境及 Python 依赖 | 同步返回检查结果，不创建任务/ID，不支持 --dry-run 或 --detach |
 
