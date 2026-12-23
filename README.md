@@ -2,11 +2,11 @@
 
 ## 简介
 
-AFXX 是面向本地 agent 的 AFX 开发与问题修复工具包，主要功能包括：
+AFXX 是面向 Autofuse 项目的开发与验证工具包，可通过 CLI 或本地 agent 使用。主要功能包括：
 
-1. 准备 afx 运行环境 (cann, torch & torch_npu, afx)
-2. 同步本地 graph-autofusion 源码，编包以及安装
-3. 提供一套 skill，完成 afx 平台 issue 的 领取 -> 修复 -> 验证 -> 总结 闭环
+1. 准备 CANN、torch、torch_npu 和 AFX 运行环境
+2. 同步本地 graph-autofusion 源码，构建、部署并运行仓库测试
+3. 复跑用例、收集诊断证据，并通过技能处理 AFX 平台 issue
 
 > 命令在本机执行，AFXX 通过 npussh/npursync 操作远端 NPU 环境。无需在远端额外安装 AFXX；AFX 和编译运行环境由 env init 准备。CLI 与 MCP 使用同一套实现。
 
@@ -39,10 +39,12 @@ afxx config init
 afxx doctor
 ```
 
-`afxx config init` 会引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。启用 MLIR 时需提供远端 LLVM/LLD 路径，Python 3.11 由工具自动准备。
+`afxx config init` 会引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受。LLVM/LLD 路径可稍后填写，MLIR 源码构建和专项测试在提交时检查。Python 3.11 由工具自动准备。
 
 平台地址使用默认值，初始化最后会询问是否提供 AFX 平台 token，并隐藏输入、校验身份后同步到 NPU。也可跳过，稍后运行 `afxx platform login --sync` 登录并同步凭据。
 纯平台查询及 issue 领取不必先初始化 NPU。配置调整、历史任务使用的配置及非交互创建方式见[配置说明](docs/CONFIGURATION.md)，字段默认值见[YAML 模板](afxx/resources/config.example.yaml)。
+
+`afxx config init` 从 `npussh list` 多选环境并设置[别名和默认环境](docs/CONFIGURATION.md#一份配置选择多个环境)。无前缀命令与默认别名共享历史，也可使用 `afxx npu1 client status` 或 `afxx npu2 env update --afx latest` 选择环境。
 
 > `config init` 不覆盖已有文件，仅在终端通过 CLI 执行，不通过 MCP 调用。
 
@@ -94,6 +96,8 @@ afxx mcp upgrade --agent codex  # 也支持 claude-code、opencode、deepseek-ha
 使用 $afx-issue-repair 修复 <issue ID>，完成本地复现、修复和平台验证后，commit 修复代码并生成 summary.yaml。
 ```
 
+[afx-issue-repair](skills/afx-issue-repair/SKILL.md) 统一执行修复流程，按需读取功能、精度或性能分析参考；性能方法待补充。[afx-issue-summary](skills/afx-issue-summary/SKILL.md) 独立负责总结。
+
 >Claude Code 使用 `/afx-issue-repair`
 >OpenCode 使用自然语言“使用 afx-issue-repair skill”
 
@@ -113,6 +117,8 @@ Skill 会完成“领取 → 基线部署与复现 → 定位修复 → 部署�
 
 ```bash
 afxx env check
+afxx env sync --dry-run  # 预览平台环境目标和流水线包
+afxx env sync            # 确认后更新当前环境并安装流水线包
 afxx env update --<组件> <version/yyyymmdd>
 ```
 
@@ -152,6 +158,18 @@ afxx deploy status --workflow-id repair-F001
 
 同步本地源码、构建并安装到远端，默认显示实时日志；Ctrl+C 只停止查看。未变化的源码和已验证安装包可自动复用；源码变化时通过 rsync 复用远端已有文件，增量上传到本轮独立快照。`--detach` 后台提交，`--force` 强制重新同步与构建，`--clean` 清理 build 后重建，`--source` 指定另一源码目录。完整选项见[部署参考](docs/afxx-commands.md#deploy)。
 
+在 `config init` 时选择 `--no-mlir`，或将现有配置中的 `build.enable_mlir` 设为 `false`，即可部署非 MLIR 构建。仍可通过 `--llvm-build-dir` 和 `--lld-bin` 保留专项测试所需的工具链路径。
+
+### 仓库测试
+
+```bash
+afxx test --workflow-id check-framework --module framework --suite ut
+afxx test --workflow-id check-autofuse --module all
+afxx test --workflow-id check-mlir --module mlir
+```
+
+提交测试时需要指定 `--module`。`all` 运行仓库的非 MLIR 全量测试，`mlir` 运行 MLIR 专项测试并使用配置中的 LLVM/LLD 路径。模块及套件列表见[测试参考](docs/afxx-commands.md#仓库-autofuse-测试)。
+
 ### AFX客户端管理
 
 AFX daemon 管理执行队列，执行进程负责 fuzz、复测等任务。停止执行会话与关闭整个客户端是不同操作：
@@ -170,11 +188,11 @@ AFX daemon 管理执行队列，执行进程负责 fuzz、复测等任务。停�
 
 ### 用例复跑与定位
 
-AFXX 默认指定 `af-mlir`，每次 replay 提交新一轮复跑。客户端需已初始化，未启动时会自动启动。
+每次 replay 提交新一轮复跑，需用 `--backend` 指定至少一个后端。客户端需已初始化，未启动时会自动启动。
 
 ```bash
 # 单个 seed，采集 dump，结果仅留在远端
-afxx replay --workflow-id repair-F001 --seed <seed> --dump --no-upload
+afxx replay --workflow-id repair-F001 --seed <seed> --backend <backend> --dump --no-upload
 
 # 批量 seed，每个 seed 分别跑两个后端
 afxx replay --workflow-id repair-F001 --seeds-file /absolute/path/seeds.txt \
@@ -205,7 +223,7 @@ afxx verify submit --issue-id F001
 afxx verify wait --issue-id F001 --round-no <返回的round_no>
 ```
 
-verify submit 仅需 issue ID，按 issue、租约和当前安装包身份保存本地回执；同一身份重试复用回执，无需传 workflow ID。查询使用返回的 round_no。
+verify submit 仅需 issue ID，使用 AFX 报告的 Autofuse 公共包指纹，适用于开启和关闭 MLIR 的构建。按 issue、租约和当前包身份保存本地回执，同一身份重试时复用。查询使用返回的 round_no。
 
 验证与关联回归通过后，检视代码和 `summary.yaml`，再显式提交总结：
 

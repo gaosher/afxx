@@ -1,4 +1,5 @@
 """Durable receipts for detached CLI invocations, not a remote task scheduler."""
+import asyncio
 import hashlib
 import json
 import os
@@ -89,6 +90,25 @@ def status(operation_id, full=False):
         if 'result' in data:
             data['result'] = operation_result(data['result'])
         data['full_available'] = True
+    return payload
+
+
+async def wait(operation_id, timeout, initial):
+    """Wait on a durable receipt without cancelling its worker on timeout/disconnect."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    payload = initial
+    while payload.get('ok') and payload.get('data', {}).get('state') == 'pending':
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            break
+        try:
+            payload = await asyncio.wait_for(asyncio.to_thread(status, operation_id), remaining)
+        except asyncio.TimeoutError:
+            break
+        if payload.get('ok') and payload.get('data', {}).get('state') == 'pending':
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining > 0:
+                await asyncio.sleep(min(1.0, remaining))
     return payload
 
 

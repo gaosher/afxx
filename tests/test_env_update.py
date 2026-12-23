@@ -1,4 +1,7 @@
 """Explicit updates preserve unselected components and preflight before installation."""
+import json
+from pathlib import Path
+
 import pytest
 
 from afxx import cli, common
@@ -7,6 +10,37 @@ from afxx.environment import python as env
 from test_af_python_env import env_cfg as env_cfg, managed
 
 DEPENDENCY_CHANGES = env.dependency_changes
+
+
+@pytest.mark.parametrize('rollback', [False, True])
+@pytest.mark.parametrize('enable_mlir', [False, True])
+def test_update_verification_uses_loaded_files_without_build_settings(cfg, tmp_path, monkeypatch, rollback, enable_mlir):
+    runtime = env.workflow_runtime
+    cfg['build'].update(enable_mlir=enable_mlir, llvm_build_dir=None, lld_bin=None)
+    root = Path(cfg['runtime']['install_root'])
+    root.mkdir()
+    paths = {key: str(root / key) for key in ('pyautofuse', 'adapter', 'codegen', 'debugger')}
+    for path in paths.values():
+        Path(path).write_text(path)
+    registry = tmp_path / 'deployments'
+    registry.with_suffix('.json').touch()
+    monkeypatch.setattr(runtime, 'registry', lambda c: registry)
+    monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
+
+    def capture(argv, **kwargs):
+        if argv[0] == 'bash':
+            return json.dumps({'LLVM_BUILD_DIR': '/inherited/llvm', 'LLD_BIN': '/inherited/ld.lld'})
+        assert '--enable-mlir' not in argv
+        assert not {'LLVM_BUILD_DIR', 'LLD_BIN'} & kwargs['env'].keys()
+        return json.dumps(paths)
+
+    monkeypatch.setattr(common, 'capture', capture)
+    common.write(tmp_path / 'result.json', {'rollback': {'state': 'running'}})
+    env.verify(cfg, tmp_path, rollback)
+    report = common.read(tmp_path / 'result.json')
+    output = report['rollback'] if rollback else report
+    for key in ('pyautofuse', 'adapter', 'codegen'):
+        assert output['runtime'][key] == {'path': paths[key], 'sha256': common.sha(paths[key])}
 
 
 @pytest.mark.parametrize('selection', [

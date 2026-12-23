@@ -12,13 +12,14 @@ import shlex
 import subprocess
 import sys
 import uuid
+from afxx.business_status import split_target
 from afxx.afx import platform
 from afxx.afx import replay as replay_adapter
 from afxx import common as workflow_common
 from afxx import config as workflow_config
 from afxx import jobs as workflow_jobs
 from afxx import credentials
-from afxx import replay_runs, deploy_runs, run_groups, query_views, test_runs
+from afxx import replay_runs, deploy_runs, run_groups, query_views, test_runs, testing
 from afxx.job_view import status_view
 from afxx.environment import runtime as workflow_runtime
 
@@ -75,7 +76,7 @@ def response(command, data=None, error=None, *, context=None):
             data.update({key: value for key, value in status.items() if key not in data})
     if command in ("deploy", "test") and isinstance(data, dict):
         data.pop("job_id", None)
-    if command in ("evidence-list", "evidence-read"):
+    if command in ("evidence-list", "evidence-fetch"):
         command = "replay evidence " + command.split("-", 1)[1]
     return enrich({
         "schema_version": 1,
@@ -88,7 +89,7 @@ def response(command, data=None, error=None, *, context=None):
 
 def parse_arguments():
     parser = AgentParser(
-        prog="afxx", usage="%(prog)s <命令> [参数]",
+        prog="afxx", usage="%(prog)s [env_name] <命令> [参数]",
         description="AFXX · 环境管理、源码部署与 AFX 验证", allow_abbrev=False,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('afxx')}", help="显示安装版本并退出")
@@ -97,6 +98,7 @@ def parse_arguments():
     env_jobs = (
         "init",
         "update",
+        "sync",
         "check",
     )
     jobs = (
@@ -133,10 +135,11 @@ def parse_arguments():
         "retest-list": "查询平台复测批次摘要，--full 展开完整响应",
         **{name: "管理远端唯一 AFX client：" + name.split("-", 1)[1] for name in clients},
         "init": "远端环境：初始化 Python 和 CANN 环境",
+        "sync": "读取平台环境配置，更新当前环境并安装指定流水线包；--dry-run 预览版本和包身份",
         "update": "远端环境：更新指定组件；必须指定至少一个组件",
         "check": "远端环境：检查运行环境及 Python 依赖",
         "deploy": "远端工作流：同步本地源码，编包并安装 AF",
-        "test": "同步源码并运行仓库 MLIR 测试；不安装、不上传测试结果",
+        "test": "同步源码并运行 Autofuse 仓库测试；不安装、不上传测试结果",
         "replay": "远端工作流：通过 afx replay 批量复跑 seed，按 workflow_id 归组",
         "env-status": "查询环境初始化或更新任务状态",
         "issue-claim": "问题验证：从 AFX 平台领取待修复问题",
@@ -149,10 +152,10 @@ def parse_arguments():
         "issue-submit-summary": "问题归档：提交已检视的本地修复总结",
         "case-execution": "执行查询：查看执行详情、Shape 和日志",
         "evidence-list": "定位证据：分页列出远端复测产物与失败关联",
-        "evidence-read": "定位证据：按字节分页读取日志、IR 和代码",
+        "evidence-fetch": "定位证据：下载文件或目录到 /tmp 后本地分析",
         "doctor": "本地检查：检查配置、连接工具及登录状态",
     }
-    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-read", "env-status", "doctor"):
+    for name in (*env_jobs, *jobs, *issues, *clients, *queries, "evidence-list", "evidence-fetch", "env-status", "doctor"):
         parent = commands
         leaf = name
         if name in env_jobs or name.startswith(("issue-", "verify-", "config-", "evidence-", "skills-", "mcp-", "client-", "case-", "platform-", "retest-", "env-")):
@@ -202,7 +205,7 @@ def parse_arguments():
             default=workflow_config.default_config_path(),
             help="配置文件（默认 ~/.config/afxx/config.yaml）",
         )
-        if name in ("init", "update", *jobs) or name == "doctor":
+        if name in ("init", "update", "sync", *jobs) or name == "doctor":
             cmd.add_argument("--dry-run", action="store_true")
         if name in jobs:
             cmd.add_argument("--workflow-id")
@@ -229,22 +232,29 @@ def parse_arguments():
                     query.add_argument("--full", action="store_true", help="包含完整部署报告和环境快照")
         if name == "test":
             cmd.add_argument("--source", help="本次测试源码目录，默认 local.source_dir")
-            cmd.add_argument("--module", choices=["mlir"], default=None)
-            cmd.add_argument("--suite", choices=["all", "ut", "st"], default=None)
+            cmd.add_argument("--module", choices=testing.TEST_MODULES,
+                             help="提交时必填；all 运行仓库的非 MLIR 全量测试")
+            cmd.add_argument("--suite", choices=testing.TEST_SUITES, help="默认运行所选模块的全部套件")
             history = cmd.add_subparsers(dest="test_action")
-            for action in ("list", "status"):
+            for action in ("list", "status", "wait"):
                 query = history.add_parser(action, allow_abbrev=False)
                 query.set_defaults(command="test-" + action)
                 query.add_argument("--config", default=argparse.SUPPRESS)
                 query.add_argument("--workflow-id", required=True)
-                if action == "status":
+                if action in ("status", "wait"):
                     query.add_argument("--run", type=int)
+                if action == "status":
                     query.add_argument("--full", action="store_true")
+                if action == "wait":
+                    query.add_argument("--timeout", type=float, help="等待总秒数；省略则持续等待，超时不取消测试")
         if name == "check":
             cmd.add_argument("--full", action="store_true", help="展开环境与全部包版本；公共安装路径合并，来源用 --package 查询")
             cmd.add_argument("--package", help="查询单个 Python 包的安装位置、来源和归档哈希；支持名称大小写及 -/_ 别名")
-        if name == "update":
+        if name == "sync":
+            cmd.add_argument("--confirm-package", help="确认预览过的平台配置和流水线包身份")
+        if name in ("update", "sync"):
             cmd.add_argument("--stop-client", action="store_true", help="允许关闭占用环境的 AFX 客户端；更新后恢复 daemon")
+        if name == "update":
             cmd.add_argument("--save-config", action="store_true", help="成功后将实际版本回写本次配置，保留其他字段及注释")
             cmd.add_argument("--torch", help="目标 torch 版本；变更版本时必须同时指定 --torch-npu")
             cmd.add_argument("--torch-npu", nargs="?", const="latest", help="Daily 日期 YYYYMMDD 或 latest；省略值默认 latest，匹配当前/目标 torch")
@@ -288,6 +298,8 @@ def parse_arguments():
             cmd.add_argument("--limit", type=int, default=50)
         if name == "issue-cases":
             cmd.add_argument("--role", choices=("affected", "regression"), default="affected")
+            cmd.add_argument("--scope", choices=("all", "current", "history"), default="all",
+                             help="用例范围：all 包含历史（默认），current 当前关联，history 历史关联；regression 仅支持 all")
             cmd.add_argument("--after", type=int)
         if name == "platform-login":
             cmd.add_argument("--sync", action="store_true", help="将已验证的 token 同步到配置的 NPU")
@@ -307,24 +319,26 @@ def parse_arguments():
             selector.add_argument("--exec-uuids", nargs="+", help="批量查询 1..20 个执行 UUID，最多 4 个并发")
         if name == "verify-submit":
             cmd.add_argument("--job-id", "--job", dest="job", help="旧执行记录入口；默认按 issue 验证当前安装包")
-        if name in ("evidence-list", "evidence-read"):
+        if name in ("evidence-list", "evidence-fetch"):
             cmd.add_argument("--workflow-id", required=True)
             cmd.add_argument("--run", type=int, help="replay run; defaults to latest")
-            cmd.add_argument("--offset", type=int, default=0)
         if name == "evidence-list":
-            cmd.add_argument("--full", action="store_true", help="返回完整原始清单，包括锁文件、空日志和逐文件关联信息")
-        if name == "evidence-read":
-            cmd.add_argument("--path", required=True, help="absolute remote artifact path")
-            cmd.add_argument("--limit", type=int, default=8192, help="bytes, maximum 65536")
-            cmd.add_argument("--sha256", help="hash from previous read; reject changed file")
+            cmd.add_argument("--path", help="展开指定远端证据目录的一层；默认列出证据根目录")
+            cmd.add_argument("--offset", type=int, default=0, help="仅 --full 使用的文件分页游标")
+            cmd.add_argument("--full", action="store_true", help="返回详细文件清单，包括排除原因和去重后的关联信息")
+        if name == "evidence-fetch":
+            cmd.add_argument("--path", required=True, help="absolute remote artifact file or directory")
+            cmd.add_argument("--max-bytes", type=int, default=536870912, help="maximum selected bytes (default 512 MiB)")
+            cmd.add_argument("--max-files", type=int, default=10000, help="maximum selected files")
         if name == "env-status":
             cmd.add_argument("--job-id", dest="job", required=True, help="已有远端任务 ID")
             cmd.add_argument("--wait", action="store_true", help="等待状态变化或终态")
             cmd.add_argument("--since", help="上次状态游标；需要 --wait")
             cmd.add_argument("--timeout", type=float, help="等待秒数，默认 30，最大 50")
         if name == "replay":
-            cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS, help="复跑后端，可重复指定；默认 AF-MLIR")
-            cmd.add_argument("--dump", action="store_true", help="开启 AFX 逐任务 dump，产物通过 replay evidence list/read 读取")
+            cmd.add_argument("--backend", dest="backends", action="append", choices=replay_adapter.BACKENDS,
+                             help="提交时至少指定一个复跑后端，可重复传不同后端")
+            cmd.add_argument("--dump", action="store_true", help="本次复跑开启 AFX 逐任务 dump（默认关闭），产物通过 replay evidence list/fetch 读取")
             cmd.add_argument("--no-upload", action="store_true", help="仅在远端本地复跑，使用独立数据库且不上传结果")
             seeds = cmd.add_mutually_exclusive_group()
             seeds.add_argument("--seed")
@@ -351,10 +365,11 @@ def parse_arguments():
     template = config_commands.add_parser("init", help="生成带注释的配置模板", allow_abbrev=False)
     template.set_defaults(command="config-init")
     template.add_argument("--source", help="local graph-autofusion repository")
-    template.add_argument("--environment", help="npussh NPU 环境名或 ID")
+    template.add_argument("--account", help="筛选 npussh 账号，或指定单个目标所属的账号")
+    template.add_argument("--environment", help="指定单个环境名或 ID，跳过交互式 npussh list 多选")
     template.add_argument("--afxx-root", "--workflow-root", dest="afxx_root", help="远端工作目录")
     template.add_argument("--mlir", action=argparse.BooleanOptionalAction, default=None,
-                          help="启用 MLIR；--no-mlir 不要求 LLVM/LLD")
+                          help="控制源码部署是否启用 MLIR，LLVM/LLD 路径可单独保存")
     template.add_argument("--llvm-build-dir", help="远端 LLVM/MLIR 根目录")
     template.add_argument("--lld-bin", help="远端 ld.lld 路径")
     template.add_argument("--non-interactive", action="store_true", help="仅用参数生成配置，不询问缺失项")
@@ -392,9 +407,14 @@ def parse_arguments():
         seeds_file=None,
         deployment=None,
     )
-    args = parser.parse_args()
+    env_name, argv = split_target(sys.argv[1:])
+    args = parser.parse_args(argv)
+    args.env_name = env_name
     if args.command == "replay":
         workflow_common.require_code(args.seed or args.seeds_file, "INVALID_ARGUMENT", "replay requires --seed or --seeds-file")
+        workflow_common.require_code(args.backends, "INVALID_ARGUMENT", "replay requires at least one --backend")
+    if args.command == "test":
+        workflow_common.require_code(args.module, "INVALID_ARGUMENT", "test requires --module")
     if args.command.startswith("deploy-"):
         workflow_common.require_code(not (args.dry_run or args.detach or args.ignore_client), "INVALID_ARGUMENT", "deploy 查询不接受执行参数")
     if args.command.startswith("test-"):
@@ -427,7 +447,7 @@ def main():
         return upgrade_mcp(agent=args.agent, profile=args.profile, opencode_format=args.opencode_format)
     if args.command == "config-init":
         result = workflow_config.write_template(args.source, args.output,
-            environment=args.environment, afxx_root=args.afxx_root, mlir=args.mlir,
+            environment=args.environment, account=args.account, afxx_root=args.afxx_root, mlir=args.mlir,
             llvm_build_dir=args.llvm_build_dir, lld_bin=args.lld_bin,
             interactive=sys.stdin.isatty() and not args.non_interactive)
         if sys.stdin.isatty() and not args.non_interactive:
@@ -462,7 +482,10 @@ def main():
             scope = "history"
         if args.command == "platform-login" and args.sync:
             scope = "full"
-        if args.command in ("deploy", "test") and args.source is not None:
+        if args.env_name is not None:
+            source = args.source if args.command in ("deploy", "test") else None
+            c = workflow_config.config(args.config, scope, source, env_name=args.env_name)
+        elif args.command in ("deploy", "test") and args.source is not None:
             c = workflow_config.config(args.config, "full", args.source)
         else:
             c = workflow_config.config(args.config) if scope == "full" else workflow_config.config(args.config, scope)
@@ -474,12 +497,15 @@ def main():
         ) from error
     except (ValueError, OSError, TypeError) as error:
         raise workflow_common.WorkflowError("CONFIG_INVALID", str(error)) from error
-    if args.command in ("init", "update"):
+    if args.command in ("init", "update", "sync"):
         workflow_common.require_code(
             "python_env" in c,
             "CONFIG_INVALID",
             "init/update requires python_env configuration",
         )
+    if args.command == "sync":
+        from afxx.environment.platform_sync import synchronize
+        return synchronize(c, args, _submit_and_follow)
     if args.command == "check":
         try:
             report = workflow_jobs.environment_check(c)
@@ -489,6 +515,8 @@ def main():
         return query_views.environment_check(report, full=args.full, package=args.package)
     if args.command.startswith("test-"):
         workflow_jobs.local_preflight("status")
+        if args.command == "test-wait":
+            return test_runs.wait(c, args.workflow_id, args.run, timeout=args.timeout)
         return test_runs.list_runs(c, args.workflow_id) if args.command == "test-list" else test_runs.status(c, args.workflow_id, args.run, full=args.full)
     if args.command.startswith("deploy-"):
         workflow_jobs.local_preflight("status")
@@ -535,7 +563,7 @@ def main():
         if args.command == "issue-list":
             return platform.issue_list(c, **{key: getattr(args, key) for key in ("dimension", "backend", "status", "q", "after", "limit")})
         if args.command == "issue-cases":
-            return platform.issue_cases(c, args.issue_id, role=args.role, after=args.after)
+            return platform.issue_cases(c, args.issue_id, role=args.role, after=args.after, scope=args.scope)
         if args.command == "issue-claim":
             workflow_common.require_code(args.request_key is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.request_key),
                                          "INVALID_ARGUMENT", "invalid request-key")
@@ -558,7 +586,7 @@ def main():
             return platform.preview(c, args.issue_id, full=args.full)
         if args.command == "verify-status":
             return query_views.issue_status(platform.poll(c, args.issue_id, args.round_no, include_tasks=True), full=args.full, non_pass=args.non_pass)
-        workflow_jobs.local_preflight("status")
+        workflow_jobs.local_preflight("status", False, c["connection"])
         if not args.job:
             workflow_common.require_code(bool(args.issue_id), "INVALID_ARGUMENT", "verify requires --issue-id")
             lease = platform.claimed(c, args.issue_id)
@@ -577,7 +605,8 @@ def main():
         )
         return result["verification"]
     workflow_jobs.local_preflight(
-        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else "status" if args.command == "env-status" else args.command, args.dry_run
+        "deploy" if args.command == "doctor" else "status" if args.command.startswith("evidence-") else "package" if args.command == "deploy" and args.ci_package else "status" if args.command == "env-status" else args.command,
+        args.dry_run and not (args.command == "deploy" and args.ci_package), c.get("connection")
     )
     if args.command == "doctor":
         return {
@@ -589,10 +618,10 @@ def main():
                 key: c[key] for key in ("local", "remote", "runtime", "build", "replay")
             },
         }
-    if args.command in ("evidence-list", "evidence-read"):
-        value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1],
-            path=getattr(args, "path", None), offset=args.offset,
-            limit=getattr(args, "limit", 8192), sha256=getattr(args, "sha256", None))
+    if args.command in ("evidence-list", "evidence-fetch"):
+        options = dict(offset=args.offset, path=args.path, full=args.full) if args.command == "evidence-list" else dict(
+            path=args.path, max_bytes=args.max_bytes, max_files=args.max_files)
+        value = replay_runs.evidence(c, args.workflow_id, args.run, args.command.split("-", 1)[1], **options)
         return query_views.evidence_list(value, full=args.full) if args.command == "evidence-list" else value
     if args.command == "env-status":
         workflow_common.require_code(args.wait or (args.since is None and args.timeout is None),
@@ -616,8 +645,6 @@ def main():
         return workflow_jobs.complete_config_save(c, args.job, data)
     values = []
     if args.command == "replay":
-        if args.dump:
-            c["replay"]["dump"] = True
         values = replay_adapter.requested_seeds(args.seed, args.seeds_file)
     request = {
         "command": args.command,
@@ -627,15 +654,16 @@ def main():
     }
     if args.command == "replay":
         request.pop("deployment")
+        request["dump"] = args.dump
         if args.no_upload:
             request["no_upload"] = True
-        if args.backends:
-            request["backends"] = args.backends
+        request["backends"] = args.backends
         from afxx.run_groups import auto_workflow_id
         return replay_runs.submit(c, request, args.workflow_id or auto_workflow_id(c, "replay"), args.dry_run)
     if args.command == "test":
-        workflow_common.require_code(c["build"]["enable_mlir"], "INVALID_ARGUMENT", "MLIR tests require build.enable_mlir=true")
-        request.update(module=args.module or "mlir", suite=args.suite or "all")
+        suite = args.suite or "all"
+        testing.suite_flags(c, args.module, suite)
+        request.update(module=args.module, suite=suite)
     if args.command == "deploy":
         workflow_common.require_code(not args.confirm_package or args.ci_package,
                                      "INVALID_ARGUMENT", "--confirm-package requires --ci-package")
@@ -660,7 +688,11 @@ def main():
             request["client_shutdown"] = confirm(report, args.stop_client)
         if args.save_config:
             from afxx.config_save import prepare
-            request["save_config"] = prepare(args.config, request["updates"])
+            request["save_config"] = prepare(args.config, request["updates"], env_name=args.env_name)
+    return _submit_and_follow(args, c, request)
+
+
+def _submit_and_follow(args, c, request):
     if args.command in ("init", "update"):
         data = workflow_jobs.submit_environment(c, request, args.dry_run)
     elif args.command == "test":
@@ -745,15 +777,17 @@ def cli():
 
         mcp_main(sys.argv[2:])
         return 0
-    command = sys.argv[1] if len(sys.argv) > 1 else None
-    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(sys.argv) > 2 and not sys.argv[2].startswith("-"):
-        command += "-" + sys.argv[2]
-    if command == "replay-evidence" and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
-        command = "evidence-" + sys.argv[3]
-    if command == "env" and sys.argv[2:3] == ["status"]:
+    _, tokens = split_target(sys.argv[1:])
+    argv = [sys.argv[0], *tokens]
+    command = argv[1] if len(argv) > 1 else None
+    if command in ("issue", "verify", "config", "skills", "mcp", "client", "case", "platform", "retest", "replay", "deploy", "test") and len(argv) > 2 and not argv[2].startswith("-"):
+        command += "-" + argv[2]
+    if command == "replay-evidence" and len(argv) > 3 and not argv[3].startswith("-"):
+        command = "evidence-" + argv[3]
+    if command == "env" and argv[2:3] == ["status"]:
         command = "env-status"
-    if command in ("client-fuzz", "client-retest") and len(sys.argv) > 3 and not sys.argv[3].startswith("-"):
-        command += "-" + sys.argv[3]
+    if command in ("client-fuzz", "client-retest") and len(argv) > 3 and not argv[3].startswith("-"):
+        command += "-" + argv[3]
     if command == "_python_check":
         return main()
     from afxx.business_status import context_from_arguments
@@ -761,6 +795,9 @@ def cli():
     indent = 2 if sys.stdout.isatty() else None
     try:
         data = main()
+        if command == "evidence-list" and sys.stdout.isatty() and isinstance(data.get("directories"), list):
+            print(query_views.evidence_tree(data), flush=True)
+            return 0
         print(
             json.dumps(response(command, data, context=context), ensure_ascii=False, indent=indent),
             flush=True,

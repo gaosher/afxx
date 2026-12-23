@@ -4,6 +4,16 @@ import pytest
 from afxx import cli, common, jobs, deploy_runs, replay_runs, run_groups
 
 
+def test_only_mlir_source_build_requires_toolchain(cfg, monkeypatch):
+    cfg["build"].update(enable_mlir=True, llvm_build_dir=None, lld_bin=None)
+    monkeypatch.setattr(run_groups, "submit", lambda *args, **kwargs: {"state": "prepared"})
+    with pytest.raises(common.WorkflowError, match="build.llvm_build_dir and build.lld_bin"):
+        deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
+    assert deploy_runs.submit(cfg, {"command": "deploy", "ci_package": {"pr": 3175}}, "repair", True)["state"] == "prepared"
+    cfg["build"]["enable_mlir"] = False
+    assert deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)["state"] == "prepared"
+
+
 def test_deploy_rounds_are_isolated_from_replay(cfg, monkeypatch):
     submissions = []
     def submit(c, request, execution, dry):
@@ -15,7 +25,7 @@ def test_deploy_rounds_are_isolated_from_replay(cfg, monkeypatch):
     assert sorted(row["run"] for row in values) == list(range(1, 9))
     assert len({execution for execution, _ in submissions}) == 8
     assert {request["source"] for _, request in submissions} == set(range(8))
-    assert replay_runs.submit(cfg, {"seeds": ["ABC"]}, "repair")["run"] == 1
+    assert replay_runs.submit(cfg, {"seeds": ["ABC"], "backends": ["cpu"]}, "repair")["run"] == 1
     assert len(run_groups.load(cfg, "repair", "deploy")["runs"]) == 8
     cfg["connection"]["environment"] = "other"
     with pytest.raises(common.WorkflowError, match="state_dir"):
@@ -95,7 +105,7 @@ def test_grouped_local_and_remote_paths_and_query(cfg, monkeypatch, tmp_path):
     cfg["remote"]["state_dir"] = str(tmp_path / "remote")
     first = deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
     second = deploy_runs.submit(cfg, {"command": "deploy"}, "repair", True)
-    replay = replay_runs.submit(cfg, {"command": "replay", "seeds": ["ABC"]}, "repair", True)
+    replay = replay_runs.submit(cfg, {"command": "replay", "seeds": ["ABC"], "backends": ["cpu"]}, "repair", True)
     assert first["remote"].endswith("/repair/deploy/run-1")
     assert second["remote"].endswith("/repair/deploy/run-2")
     assert replay["remote"].endswith("/repair/replay/run-1")
@@ -274,12 +284,12 @@ def test_automatic_timestamp_group_reservation(cfg, monkeypatch):
 @pytest.mark.parametrize('kind', ['deploy', 'replay'])
 def test_legacy_group_history_and_new_runs_share_identity(cfg, kind):
     submit = deploy_runs.submit if kind == 'deploy' else replay_runs.submit
-    first = submit(cfg, {'command': kind, **({'seeds': ['ABC']} if kind == 'replay' else {})}, 'repair', True)
+    first = submit(cfg, {'command': kind, **({'seeds': ['ABC'], 'backends': ['cpu']} if kind == 'replay' else {})}, 'repair', True)
     path = run_groups._path(cfg, 'repair', kind)
     legacy = common.read(path)
     legacy['request_id'] = legacy.pop('workflow_id')
     common.write(path, legacy)
-    second = submit(cfg, {'command': kind, **({'seeds': ['ABC']} if kind == 'replay' else {})}, 'repair', True)
+    second = submit(cfg, {'command': kind, **({'seeds': ['ABC'], 'backends': ['cpu']} if kind == 'replay' else {})}, 'repair', True)
     assert (first['run'], second['run'], second['workflow_id']) == (1, 2, 'repair')
     assert run_groups.select(cfg, 'repair', 1, kind)['run'] == 1
     assert 'request_id' not in run_groups.load(cfg, 'repair', kind)

@@ -1,14 +1,18 @@
-# 日常配置；路径填写绝对路径。local.source_dir 必填；启用 MLIR 时 LLVM/LLD 必填。
+# 日常配置；路径填写绝对路径。MLIR 源码构建和专项测试需要 LLVM/LLD。
 local:
   source_dir: null  # 本地 graph-autofusion 源码仓库绝对路径，不再按脚本位置推导
-connection:
-  environment: "DevEnv_**"  # npussh 环境名或 ID
+# 无前缀命令使用默认别名；afxx npu1 client status 显式选择目标。
+default_environment: npu1
+environments:
+  npu1:
+    account: "example"
+    environment: "DevEnv_**"
 afxx_root: "/path/to/afxx"  # 远端统一根目录；使用独立目录
 # 自动派生 python/、venv/、Ascend/cann/、graph-autofusion/ 及任务/结果目录。
 # build 位于 graph-autofusion/build/，沿用 build.sh 的目录约定。
 build:
-  gcc_bin_dir: null  # 远端 gcc/g++ 所在目录；设置 CC/CXX，切换已有编译器需清理 build 缓存
-  enable_mlir: true    # false 时不要求 LLVM/LLD，deploy 不启用 MLIR
+  gcc_bin_dir: null  # 远端 gcc/g++ 所在目录；设置 CC/CXX 并前置到 PATH，切换已有编译器需清理 build 缓存
+  enable_mlir: true    # 仅用于源码部署的构建和验收；仓库测试单独选模块
   llvm_build_dir: null  # LLVM/MLIR 根目录
   lld_bin: null         # ld.lld 绝对路径
   jobs: null           # 正整数：使用指定并行度；留空或省略：远端自适应

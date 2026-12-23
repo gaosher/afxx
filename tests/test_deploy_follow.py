@@ -10,7 +10,12 @@ from afxx import cli, common, config, jobs
 
 @pytest.fixture
 def submitted(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, 'config', lambda *_: {'connection': {'environment': 'test-npu'}, 'local': {'state_dir': str(tmp_path)}, 'remote': {'state_dir': '/state'}})
+    monkeypatch.setattr(config, 'config', lambda *_: {
+        'connection': {'environment': 'test-npu'},
+        'local': {'state_dir': str(tmp_path)},
+        'remote': {'state_dir': '/state'},
+        'build': {'enable_mlir': False},
+    })
     monkeypatch.setattr(jobs, 'local_preflight', lambda *a: None)
     monkeypatch.setattr(jobs, 'submit', lambda *a: {
         'job': 'deploy-test', 'remote': '/state/deploy-test', 'state': 'queued'})

@@ -42,13 +42,11 @@ def test_versions_failure_never_falls_back(cfg, monkeypatch, code, payload):
     assert error.value.code == 'AFX_ENV_VERSIONS_FAILED'
 
 
-def test_verification_requires_mlir_and_uses_combined_identity():
+@pytest.mark.parametrize('backends', [('af-legacy',), ('af-mlir',), ('af-legacy', 'af-mlir')])
+def test_verification_uses_the_shared_autofuse_identity(backends):
     package = {'version': '9.2_rc', 'sha256': 'd' * 64}
-    assert runtime.af_identity({'af-mlir': package}) == package
-    for unavailable in ({}, {'af-legacy': package}, {'cann': '9.2', 'autofuse_binary': 'a' * 64}):
-        with pytest.raises(common.WorkflowError) as error:
-            runtime.af_identity(unavailable)
-        assert error.value.code == 'AF_BACKEND_UNAVAILABLE'
+    versions = {backend: dict(package, backend=backend) for backend in backends}
+    assert runtime.af_identity(versions) == package
 
 
 def test_snapshot_records_version_failure_without_blocking_first_deploy(cfg, monkeypatch):
@@ -82,10 +80,18 @@ def test_versions_process_failure(cfg, monkeypatch, failure):
     assert error.value.code == 'AFX_ENV_VERSIONS_FAILED'
 
 
-def test_missing_af_identity_prevents_platform_submission(cfg, monkeypatch):
+@pytest.mark.parametrize('versions,code', [
+    ({}, 'AF_BACKEND_UNAVAILABLE'),
+    ({'eager-npu': {'version': '9.2', 'sha256': 'a' * 64}}, 'AF_BACKEND_UNAVAILABLE'),
+    ({'af-legacy': {'version': '9.2', 'sha256': 'a' * 64},
+      'af-mlir': {'version': '9.2', 'sha256': 'b' * 64}}, 'AFX_ENV_VERSIONS_FAILED'),
+    ({'af-legacy': {'version': '9.2', 'sha256': 'a' * 64},
+      'af-mlir': {'version': '9.3', 'sha256': 'a' * 64}}, 'AFX_ENV_VERSIONS_FAILED'),
+])
+def test_unavailable_or_conflicting_af_identity_prevents_platform_submission(cfg, monkeypatch, versions, code):
     from afxx.afx import platform
-    monkeypatch.setattr(runtime, 'backend_versions', lambda c: {})
-    monkeypatch.setattr(platform, 'call', lambda *a, **k: pytest.fail('must not POST without af-mlir'))
+    monkeypatch.setattr(runtime, 'backend_versions', lambda c: versions)
+    monkeypatch.setattr(platform, 'call', lambda *a, **k: pytest.fail('must not POST without a shared Autofuse identity'))
     with pytest.raises(common.WorkflowError) as error:
         platform.verify_current(cfg, {'id': 'F001', 'lease_id': 'lease'})
-    assert error.value.code == 'AF_BACKEND_UNAVAILABLE'
+    assert error.value.code == code

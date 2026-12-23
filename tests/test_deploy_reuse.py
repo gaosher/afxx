@@ -119,7 +119,7 @@ def test_failed_reuse_probe_keeps_traceback_in_file(cfg, installed, monkeypatch,
     job, manifest, _, previous = installed
     reference = (runtime.registry(cfg).with_suffix('.json')).read_bytes()
 
-    def probe(c, env, job, *, stderr):
+    def probe(c, env, job, *, stderr, require_mlir):
         return common.capture(
             [sys.executable, '-c', "raise ValueError('loaded codegen was built without the MLIR bridge')"],
             stderr=stderr,
@@ -151,6 +151,70 @@ def test_runtime_probe_stderr_is_redirected_only_when_requested(cfg, tmp_path, m
     output = capfd.readouterr()
     assert ('Traceback' in output.err) == (not redirect)
     assert ('Traceback' in (tmp_path / 'probe.log').read_text()) == redirect
+
+
+@pytest.mark.parametrize('mapped', ['installed', 'foreign', 'missing', 'ambiguous', 'deleted',
+                                    'mlir', 'missing_api', 'missing_bridge'])
+def test_probe_checks_the_actual_loaded_codegen(cfg, tmp_path, mapped, capfd):
+    cfg['build']['enable_mlir'] = True  # Default probes inspect the installed artifacts.
+    root = Path(cfg['runtime']['install_root'])
+    package = root / 'autofuse'
+    package.mkdir(parents=True)
+    (package / '__init__.py').touch()
+    adapter = package / 'compile_adapter.py'
+    adapter.touch()
+    debugger = tmp_path / 'autofusex'
+    debugger.mkdir()
+    (debugger / '__init__.py').touch()
+    # Supply process mappings without requiring Linux or real Autofuse libraries.
+    codegen = root / 'lib with spaces' / 'libaihac_codegen.so'
+    codegen.parent.mkdir()
+    codegen.write_text('installed codegen')
+    foreign = tmp_path / codegen.name
+    foreign.write_text('foreign codegen')
+    paths = {
+        'installed': [codegen, codegen],
+        'foreign': [foreign],
+        'missing': [],
+        'ambiguous': [codegen, foreign],
+        'deleted': [str(codegen) + ' (deleted)'],
+    }.get(mapped, [codegen])
+    maps = ''.join(f'1000-2000 r-xp 0000 00:00 1 {path}\n' for path in paths)
+    extension = package / 'pyautofuse.py'
+    extension.write_text(
+        'from pathlib import Path\n'
+        '_read_text = Path.read_text\n'
+        'def read_text(self, *args, **kwargs):\n'
+        f'    if str(self) == "/proc/self/maps": return {maps!r}\n'
+        '    return _read_text(self, *args, **kwargs)\n'
+        'Path.read_text = read_text\n'
+    )
+    args = (cfg, {'PYTHONPATH': f'{root}:{tmp_path}'}, tmp_path)
+    mlir = mapped in ('mlir', 'missing_api', 'missing_bridge')
+    if mlir:
+        # The stub AFX package has no private backend modules.
+        if mapped != 'missing_api':
+            adapter.write_text('build_tiling_obj = build_kernel_obj = build_kernel_so = len')
+        nm = tmp_path / 'nm'
+        symbol = 'Other' if mapped == 'missing_bridge' else 'RunMlirCodegen'
+        nm.write_text(f'#!/bin/sh\n[ "$3" = "{codegen}" ] || exit 1\necho "000 T {symbol}"\n')
+        nm.chmod(0o755)
+        args[1]['PATH'] = str(tmp_path)
+    if mapped in ('missing_api', 'missing_bridge'):
+        with pytest.raises(subprocess.CalledProcessError):
+            runtime.probe(*args, interpreter=sys.executable, require_mlir=True)
+        expected = 'missing compile APIs' if mapped == 'missing_api' else 'without the MLIR bridge'
+        assert expected in capfd.readouterr().err
+    elif mapped in ('installed', 'mlir'):
+        evidence = runtime.probe(*args, interpreter=sys.executable, require_mlir=mlir)
+        for key, path in {'pyautofuse': extension, 'adapter': adapter, 'codegen': codegen}.items():
+            assert evidence[key] == {'path': str(path.resolve()), 'sha256': common.sha(path)}
+    elif mapped == 'foreign':
+        with pytest.raises(ValueError, match='loaded outside installation: codegen'):
+            runtime.probe(*args, interpreter=sys.executable)
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            runtime.probe(*args, interpreter=sys.executable)
 
 
 @pytest.mark.parametrize('change', ['source','config','path','hash','failed','old_record','receipt'])
@@ -206,7 +270,7 @@ def test_deploy_reuses_install_without_build_or_client_restart(cfg, installed, m
     from afxx.afx import launcher
     job, _, _, _ = installed
     monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
-    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'environment', lambda *a, **kw: {})
     monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(launcher, 'control', lambda *a, **k: pytest.fail('must not restart client'))
     original = common.run
@@ -265,7 +329,7 @@ def test_rebuild_options_skip_package_reuse_and_clean_only_build(cfg, tmp_path, 
     (remote / 'build' / 'old-cache').touch()
     (remote / 'keep').touch()
     monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
-    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'environment', lambda *a, **kw: {})
     monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(source, 'sync_source', lambda *a: (remote, {}))
     monkeypatch.setattr(execution, 'reuse_installed', lambda *a: pytest.fail('must rebuild'))
@@ -288,7 +352,7 @@ def test_clean_refuses_build_symlink(cfg, tmp_path, monkeypatch):
     (outside / 'keep').touch()
     (remote / 'build').symlink_to(outside, target_is_directory=True)
     monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
-    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'environment', lambda *a, **kw: {})
     monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(source, 'sync_source', lambda *a: (remote, {}))
     with pytest.raises(ValueError, match='symlink'):
@@ -305,7 +369,7 @@ def test_deploy_rechecks_reused_source_after_acquiring_lock(cfg, tmp_path, monke
     assert source.prepare_reuse(cfg, job, manifest, {'command': 'deploy'})
     common.write(job/'source.json', dict(manifest, reuse_workspace=True))
     monkeypatch.setattr(execution, 'record_environment', lambda *a: None)
-    monkeypatch.setattr(runtime, 'environment', lambda *a: {})
+    monkeypatch.setattr(runtime, 'environment', lambda *a, **kw: {})
     monkeypatch.setattr(runtime, 'venv_preflight', lambda *a: None)
     monkeypatch.setattr(execution, 'reuse_installed', lambda *a: pytest.fail('must fail before package reuse'))
     monkeypatch.setattr(common, 'run', lambda *a, **k: pytest.fail('must not build or sync'))

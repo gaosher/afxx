@@ -315,7 +315,7 @@ def read_lock(path):
     return {p["name"]: normalize(p) for p in data["packages"]}
 
 
-def resolve(c, artifacts, job, previous=None, changed=()):
+def resolve(c, artifacts, job, previous=None, changed=(), triton_version=None):
     p = c["python_env"]
     roots = list(
         dict.fromkeys(
@@ -339,6 +339,8 @@ def resolve(c, artifacts, job, previous=None, changed=()):
         ("autofusex[execution]" if previous is None or "autofusex" in changed else "autofusex")
         + " @ " + Path(artifacts["afx"]["path"]).as_uri(),
     ]
+    if triton_version:
+        roots.append("triton==" + triton_version)
     if "triton_ascend" in artifacts:
         roots.append("triton-ascend @ " + Path(artifacts["triton_ascend"]["path"]).as_uri())
         # uv source bindings apply to project dependencies; retain the wheel's
@@ -698,11 +700,12 @@ def cache_wheel(c, target, job, staging, cache):
 
 
 def verify(c, job, rollback=False, *, initial=False):
-    workflow_runtime.venv_preflight(c, workflow_runtime.environment(c), job, "full")
+    env = workflow_runtime.environment(c)
+    workflow_runtime.venv_preflight(c, env, job, "full")
     if initial or not workflow_runtime.registry(c).with_suffix(".json").exists():
         # deploy verifies AF libraries after installing its freshly built package.
         return
-    evidence = workflow_runtime.probe(c, workflow_runtime.environment(c), job)
+    evidence = workflow_runtime.probe(c, env, job)
     if rollback:
         previous = workflow_common.read(job / "result.json").get("rollback", {})
         workflow_common.update_record(
@@ -873,8 +876,11 @@ def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
     workflow_common.require_code(bool(selection), "INVALID_ARGUMENT",
                                  "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
-    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops"},
+    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "triton"},
                                  "INVALID_ARGUMENT", "unknown update component")
+    if "triton" in selection:
+        workflow_common.require_code("triton_ascend" in selection and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", selection["triton"]),
+                                     "INVALID_ARGUMENT", "triton requires an exact version and triton_ascend")
     workflow_common.require_code(not selection.get("ops") or "cann" in selection,
                                  "INVALID_ARGUMENT", "--ops requires --cann")
     for name in ("torch_npu", "cann"):
@@ -1064,10 +1070,13 @@ def update(c, job, selection):
     torch_changed = selection.get("torch", actual["torch"]) != actual["torch"]
     if torch_changed:
         changed.append("torch")
+    if "triton" in selection and selection["triton"] != actual.get("triton"):
+        changed.append("triton")
     artifacts = dict(before["artifacts"])
     artifacts.update(plan)
     allowed = dependency_changes(c, changed, artifacts) if changed else []
-    locked = (resolve(c, artifacts, job, previous=previous_lock, changed=allowed)
+    pins = {"triton_version": selection["triton"]} if "triton" in selection else {}
+    locked = (resolve(c, artifacts, job, previous=previous_lock, changed=allowed, **pins)
               if changed else previous_lock)
     if changed:
         workflow_common.update_record(job / "result.json", package_plan={

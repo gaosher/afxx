@@ -59,7 +59,7 @@ def _replace(text, path, value):
     return text[:node.start_mark.index] + json.dumps(value, ensure_ascii=False) + text[node.end_mark.index:]
 
 
-def render(text, updates):
+def render(text, updates, *, env_name=None):
     raw = yaml.safe_load(text)
     for section, values in updates.items():
         for name, value in values.items():
@@ -78,16 +78,16 @@ def render(text, updates):
                     text = _replace(text, [section, name, field], item)
             else:
                 text = _replace(text, [section, name], value)
-    config.validate_config(config.normalize_config(yaml.safe_load(text)))
+    config.validate_config(config.normalize_config(config.select_environment(yaml.safe_load(text), env_name)))
     return text
 
 
-def prepare(path, selection):
+def prepare(path, selection, *, env_name=None):
     common.require_code(bool(selection), 'INVALID_ARGUMENT', '--save-config requires an update component')
     path = Path(path).expanduser().resolve()
     text = path.read_text()
     _tree(text)
-    return {'path': str(path), 'sha256': hashlib.sha256(text.encode()).hexdigest()}
+    return {'path': str(path), 'env_name': env_name, 'sha256': hashlib.sha256(text.encode()).hexdigest()}
 
 
 def _complete(c, job_id, data, report):
@@ -110,9 +110,9 @@ def _complete(c, job_id, data, report):
         updates = report.get('config_updates')
         common.require_code(bool(updates), 'CONFIG_SAVE_FAILED', 'successful update did not return resolved versions')
         path = Path(intent['path'])
-        with common.lock(Path(c['local']['state_dir']) / ('config-' + common.digest(str(path)) + '.lock')):
+        with common.lock(path.with_name('.' + path.name + '.lock')):
             text = path.read_text()
-            new = render(text, updates)
+            new = render(text, updates, env_name=intent.get('env_name'))
             digest = hashlib.sha256(text.encode()).hexdigest()
             if digest != intent['sha256']:
                 # A retry after replacement but before receipt persistence is harmless.

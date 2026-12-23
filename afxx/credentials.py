@@ -93,6 +93,8 @@ def login(c, *, sync_remote=False):
     common.require_code("platform" in c, "PLATFORM_CREDENTIAL_MISSING", "请先配置 platform 平台连接")
     prepare(c)
     if sync_remote:
+        from afxx.jobs import check_login
+        check_login(c["connection"])
         return sync(c)
     return {"state": "ready", "local_file": config.platform_settings(c, remote=False)["token_file"]}
 

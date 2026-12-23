@@ -8,12 +8,12 @@ from afxx import cli, common, jobs, replay_runs as runs
 def test_concurrent_allocation_and_frozen_context(cfg, monkeypatch):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: runs.submit(cfg, {'seeds': ['ABC']}, 'repair'), range(8)))
+        results = list(pool.map(lambda _: runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair'), range(8)))
     assert sorted(item['run'] for item in results) == list(range(1, 9))
     assert len({row['execution'] for row in runs._load(cfg, 'repair')['runs']}) == 8
     cfg['connection']['environment'] = 'different'
     with pytest.raises(common.WorkflowError, match='state_dir'):
-        runs.submit(cfg, {'seeds':['ABC']}, 'repair')
+        runs.submit(cfg, {'seeds':['ABC'], 'backends': ['cpu']}, 'repair')
 
 
 def test_submission_failure_remains_queryable(cfg, monkeypatch):
@@ -21,7 +21,7 @@ def test_submission_failure_remains_queryable(cfg, monkeypatch):
         raise common.WorkflowError('REMOTE_UNAVAILABLE', 'connection lost')
     monkeypatch.setattr(jobs, 'submit', fail)
     with pytest.raises(common.WorkflowError) as error:
-        runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+        runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair')
     assert error.value.data['run'] == 1
     monkeypatch.setattr(jobs, 'query_job', lambda *a: {'state': 'running', 'phase': 'replay'})
     view = runs.status(cfg, 'repair')
@@ -33,7 +33,7 @@ def test_submission_failure_remains_queryable(cfg, monkeypatch):
 def test_dry_run_and_missing_history(cfg, monkeypatch):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'prepared'})
     monkeypatch.setattr(jobs, 'query_job', lambda *a: pytest.fail('dry run has no remote job'))
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair', True)
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair', True)
     assert runs.status(cfg, 'repair')['run'] == 1
     assert runs.list_runs(cfg, 'repair')['runs'][0]['state'] == 'prepared'
     with pytest.raises(common.WorkflowError):
@@ -53,7 +53,7 @@ def test_history_cli_routes(cfg, monkeypatch, action, options):
 
 def test_terminal_show_downloads_evidence_and_preserves_runtime(cfg, monkeypatch):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair')
     monkeypatch.setattr(jobs, 'query_job', lambda *a: {
         'state': 'failed', 'result.json': {'passed': False, 'runtime': {'pyautofuse': {'sha256': 'actual'}}},
         'environment.json': {'actual': True}})
@@ -89,7 +89,7 @@ def test_missing_seed_rejected_before_loading_config(monkeypatch):
 
 def test_replay_view_distinguishes_submission_and_execution(cfg, monkeypatch):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair')
     monkeypatch.setattr(jobs, 'query_job', lambda *a: {
         'state': 'success', 'result.json': {'execution_mode': 'fuzz_replay', 'passed': True,
             'execution_environments': {'attempt': {'autofuse_binary': 'actual'}}},
@@ -99,31 +99,32 @@ def test_replay_view_distinguishes_submission_and_execution(cfg, monkeypatch):
     assert result['submission_environment'] == {'af': 'submitter'}
 
 
-@pytest.mark.parametrize('action', ['list', 'read'])
+@pytest.mark.parametrize('action', ['list', 'fetch'])
 def test_evidence_selects_run_and_pins_latest(cfg,monkeypatch,action):
+    from afxx import evidence_fetch
     monkeypatch.setattr(jobs,'submit',lambda *a:{'state':'queued'})
-    runs.submit(cfg,{'seeds':['A']},'repair')
-    runs.submit(cfg,{'seeds':['B']},'repair')
+    runs.submit(cfg,{'seeds':['A'], 'backends': ['cpu']},'repair')
+    runs.submit(cfg,{'seeds':['B'], 'backends': ['cpu']},'repair')
     entries=runs._load(cfg,'repair')['runs']
     calls=[]
     def query(c,execution,act,**options):
         calls.append((execution,act,options))
         return {'files':[], 'next_offset':3}
     monkeypatch.setattr(jobs,'query_evidence',query)
-    monkeypatch.setattr(jobs,'localize_replay',lambda *a:pytest.fail('must not download'))
-    latest=runs.evidence(cfg,'repair',None,action,offset=0)
+    monkeypatch.setattr(evidence_fetch, 'fetch', lambda c, execution, workflow_id, run, **kw: query(c, execution, 'fetch', **kw))
+    options = {'offset': 0} if action == 'list' else {'path': '/remote/kernel.cpp'}
+    latest=runs.evidence(cfg,'repair',None,action,**options)
     assert latest['workflow_id']=='repair' and latest['run']==2
-    runs.submit(cfg,{'seeds':['C']},'repair')
-    runs.evidence(cfg,'repair',latest['run'],action,offset=3)
-    runs.evidence(cfg,'repair',1,action,path='/remote/kernel.cpp',sha256='a'*64)
+    runs.submit(cfg,{'seeds':['C'], 'backends': ['cpu']},'repair')
+    runs.evidence(cfg,'repair',latest['run'],action,**options)
+    runs.evidence(cfg,'repair',1,action,**options)
     assert [row[0] for row in calls]==[entries[1]['execution'],entries[1]['execution'],entries[0]['execution']]
-    assert calls[-1][2]['sha256']=='a'*64
 
 
 @pytest.mark.parametrize('problem', ['missing','run','dry'])
 def test_evidence_rejects_invalid_group_before_remote(cfg,monkeypatch,problem):
     monkeypatch.setattr(jobs,'submit',lambda *a:{'state':'prepared'})
-    runs.submit(cfg,{'seeds':['A']},'repair',problem=='dry')
+    runs.submit(cfg,{'seeds':['A'], 'backends': ['cpu']},'repair',problem=='dry')
     monkeypatch.setattr(jobs,'query_evidence',lambda *a,**k:pytest.fail('must not query remote'))
     with pytest.raises(common.WorkflowError):
         runs.evidence(cfg,'missing' if problem=='missing' else 'repair',0 if problem=='run' else None,'list')
@@ -140,7 +141,7 @@ def test_removed_compare_rejected_before_execution(monkeypatch):
 @pytest.mark.parametrize('case_state', ['ok', 'error', 'cancelled'])
 def test_diagnostic_status_separates_outcome_and_process(cfg, monkeypatch, case_state):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair')
     report = {
 
         'batch': {'complete': True, 'total': 1, 'submitted': 1},
@@ -235,7 +236,7 @@ def test_status_seed_lists_use_raw_results_and_deduplicate(cfg, monkeypatch):
 @pytest.mark.parametrize('state', ['queued', 'running', 'success', 'failed'])
 def test_list_is_round_overview_only(cfg, monkeypatch, state):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'queued'})
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair')
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair')
     report = {
         'batch': {'total': 100},
         'references': [{'state': 'collected'}, {'state': 'pending'}],
@@ -256,7 +257,7 @@ def test_list_is_round_overview_only(cfg, monkeypatch, state):
 
 def test_list_unknown_total_and_dry_run(cfg, monkeypatch):
     monkeypatch.setattr(jobs, 'submit', lambda *a: {'state': 'prepared'})
-    runs.submit(cfg, {'seeds': ['ABC']}, 'repair', True)
+    runs.submit(cfg, {'seeds': ['ABC'], 'backends': ['cpu']}, 'repair', True)
     monkeypatch.setattr(jobs, 'query_job', lambda *a: pytest.fail('dry run is local'))
     row = runs.list_runs(cfg, 'repair')['runs'][0]
     assert row['total'] is None and row['collected'] == 0

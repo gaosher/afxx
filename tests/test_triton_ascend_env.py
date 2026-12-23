@@ -100,18 +100,19 @@ def test_frozen_config_pins_optional_wheel(env_cfg, tmp_path):
     assert frozen["environment_lock"]["wheels"]["triton_ascend"] == "triton-sha"
 
 
-def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, monkeypatch):
+@pytest.mark.parametrize("pin", [None, "3.6.0"])
+def test_resolve_optional_wheel_protects_unselected_versions(env_cfg, tmp_path, monkeypatch, pin):
     previous = tmp_path / "previous.toml"
     previous.write_text('[[packages]]\nname="triton-ascend"\nversion="3.2.0"\n')
     artifacts = {name: {"path": str(tmp_path / (name + ".whl"))} for name in env.DISTRIBUTIONS}
-    artifacts["triton_ascend"]["metadata"] = {"requires": ["triton==3.6.0", "pandas>=2", "torch>=2"]}
+    artifacts["triton_ascend"]["metadata"] = {"requires": ["triton>=3" if pin else "triton==3.6.0", "pandas>=2", "torch>=2"]}
     seen = {}
     def compile(c, args, job):
         seen["project"] = env.tomllib.loads((job / "pyproject.toml").read_text())
         seen["constraints"] = (job / "stable-constraints.txt").read_text()
         Path(args[args.index("--output-file") + 1]).write_text(previous.read_text())
     monkeypatch.setattr(env, "uv", compile)
-    env.resolve(env_cfg, artifacts, tmp_path, previous=previous, changed=["autofusex"])
+    env.resolve(env_cfg, artifacts, tmp_path, previous=previous, changed=["autofusex"], triton_version=pin)
     project = seen["project"]
     assert "triton==3.6.0" in project["project"]["dependencies"]
     assert "pandas>=2" in project["project"]["dependencies"]

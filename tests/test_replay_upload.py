@@ -19,5 +19,5 @@ def test_upload_configuration_removed(cfg):
 
 @pytest.mark.parametrize('value', [False, True, None])
 def test_upload_request_override_rejected(cfg, value):
-    with pytest.raises(common.WorkflowError):
-        validate_options(cfg, {'upload': value})
+    with pytest.raises(common.WorkflowError, match='use no_upload'):
+        validate_options(cfg, {'upload': value, 'seeds': ['seed'], 'backends': ['cpu']})

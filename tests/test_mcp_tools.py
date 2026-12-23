@@ -63,6 +63,16 @@ def test_mutually_exclusive_replay_fields(monkeypatch):
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
+@pytest.mark.parametrize('options', [{}, {'backends': []}, {'backends': ['cpu', 'cpu']}])
+def test_replay_submit_requires_unique_explicit_backends(monkeypatch, options):
+    async def forbidden(*a):
+        pytest.fail('CLI must not execute')
+    monkeypatch.setattr(m, 'invoke', forbidden)
+    result = call(m.create_server(), 'afxx_replay', dict(workflow_id='r', seed='ABC', **options))
+    assert result.structuredContent['error']['code'] == 'INVALID_ARGUMENT'
+    assert 'backends' in result.structuredContent['error']['message']
+
+
 @pytest.mark.parametrize('options', [
     dict(workflow_id='one', arguments=['--workflow-id=two']),
     dict(arguments=['--workflow-id=one', '--workflow-id', 'two']),
@@ -146,7 +156,8 @@ def test_real_cli_result_retained(tmp_path,monkeypatch):
         time.sleep(.05)
     assert result['data']['result']['ok'] is True
     assert result['data']['result']['data']['agent']=='codex'
-    assert len(result['data']['result']['data']['skills'])==2
+    from afxx.skills import SKILLS
+    assert {item['name'] for item in result['data']['result']['data']['skills']} == set(SKILLS)
     assert op.status('absent')['error']['code']=='OPERATION_NOT_FOUND'
 
 
@@ -184,7 +195,7 @@ def test_detached_worker_outlives_submitter(tmp_path):
     # A disposable CLI delays its response so the submitting process exits first.
     package=tmp_path/'afxx';package.mkdir()
     (package/'__init__.py').write_text('')
-    for name in ('query_views.py', 'business_status.py'):
+    for name in ('query_views.py', 'business_status.py', 'evidence_files.py'):
         (package/name).write_text((Path(op.__file__).parent/name).read_text())
     (package/'cli.py').write_text("import time,json; time.sleep(0.5); print(json.dumps({'ok':True,'data':{'job_id':'recorded-job'},'error':None}))")
     import os
@@ -212,9 +223,10 @@ print(o.submit('deploy',['deploy'],None,'outlive')['data']['state'],flush=True)
     ('afxx_case', {'action':'spec','case_key':'seed'}, ['case','spec','--config','/config','--case-key','seed']),
     ('afxx_case', {'action':'history','case_key':'seed','full':True}, ['case','history','--config','/config','--case-key','seed','--limit','10','--full']),
     ('afxx_case', {'action':'history','case_key':'seed','after':42,'limit':2}, ['case','history','--config','/config','--case-key','seed','--limit','2','--after','42']),
+    ('afxx_evidence_list', {'workflow_id':'repair','run':2,'path':'/dump'}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--path','/dump']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2']),
     ('afxx_evidence_list', {'workflow_id':'repair','run':2,'full':True}, ['replay','evidence','list','--config','/config','--workflow-id','repair','--offset','0','--run','2','--full']),
-    ('afxx_evidence_read', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','read','--config','/config','--workflow-id','repair','--path','/remote/a','--offset','0','--limit','8192','--run','2']),
+    ('afxx_evidence_fetch', {'workflow_id':'repair','run':2,'path':'/remote/a'}, ['replay','evidence','fetch','--config','/config','--workflow-id','repair','--path','/remote/a','--max-bytes','536870912','--max-files','10000','--run','2']),
 ])
 def test_platform_tools_share_cli(monkeypatch, tool, arguments, tokens):
     async def invoke(args):
@@ -239,8 +251,8 @@ def test_case_list_generic_mcp(monkeypatch):
     ('afxx_case_execution', {'exec_uuid':'exec-0001'}, ['case','execution','--exec-uuid','exec-0001']),
     ('afxx_verify', {'action':'status','issue_id':'F152','round_no':2}, ['verify','status','--issue-id','F152','--round-no','2']),
     ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':10}, ['replay','evidence','list','--workflow-id','a'*32,'--offset','10']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--offset','0','--limit','8192']),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','offset':8192,'limit':1024,'sha256':'b'*64}, ['replay','evidence','read','--workflow-id','a'*32,'--path','/remote/a','--offset','8192','--limit','1024','--sha256','b'*64]),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/dump/a b.mlir'}, ['replay','evidence','fetch','--workflow-id','a'*32,'--path','/remote/dump/a b.mlir','--max-bytes','536870912','--max-files','10000']),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_bytes':1024,'max_files':2}, ['replay','evidence','fetch','--workflow-id','a'*32,'--path','/remote/a','--max-bytes','1024','--max-files','2']),
 ])
 def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
     payload={'ok':False,'data':None,'error':{'code':'EVIDENCE_UNAVAILABLE','message':'missing'}}
@@ -259,10 +271,10 @@ def test_diagnostic_tools_share_cli(monkeypatch, tool, arguments, tokens):
     ('afxx_verify', {'action':'status','issue_id':'../F152','round_no':1}),
     ('afxx_evidence_list', {'workflow_id':'../bad'}),
     ('afxx_evidence_list', {'workflow_id':'a'*32,'offset':-1}),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','limit':65537}),
-    ('afxx_evidence_read', {'workflow_id':'a'*32,'path':'/remote/a','sha256':'bad'}),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_bytes':0}),
+    ('afxx_evidence_fetch', {'workflow_id':'a'*32,'path':'/remote/a','max_files':0}),
     ('afxx_evidence_list', {'workflow_id':'repair','run':0}),
-    ('afxx_evidence_read', {'workflow_id':'repair','run':-1,'path':'/remote/a'}),
+    ('afxx_evidence_fetch', {'workflow_id':'repair','run':-1,'path':'/remote/a'}),
     ('afxx_evidence_list', {'job_id':'a'*32}),
 ])
 def test_diagnostic_tool_schema_rejects_invalid_args(monkeypatch, tool, args):
@@ -274,10 +286,10 @@ def test_diagnostic_tool_schema_rejects_invalid_args(monkeypatch, tool, args):
 
 
 @pytest.mark.parametrize('path', ['relative/file', '/remote/../secret'])
-def test_evidence_read_rejects_invalid_remote_path(monkeypatch,path):
+def test_evidence_fetch_rejects_invalid_remote_path(monkeypatch,path):
     async def forbidden(*a): pytest.fail('must not execute CLI')
     monkeypatch.setattr(m,'invoke',forbidden)
-    result=call(m.create_server(),'afxx_evidence_read',{'workflow_id':'a'*32,'path':path})
+    result=call(m.create_server(),'afxx_evidence_fetch',{'workflow_id':'a'*32,'path':path})
     assert result.structuredContent['error']['code']=='INVALID_ARGUMENT'
 
 
@@ -373,7 +385,10 @@ def test_consolidated_tool_inventory():
     assert 'afxx_deploy_wait' in names
     assert 'afxx_test' in names
     assert 'afxx_job_status' not in names
-    assert len(names)==14
+    assert 'afxx_evidence_read' not in names
+    assert 'afxx_evidence_fetch' in names
+    assert 'afxx_test_wait' in names
+    assert len(names)==15
 
 
 def test_verify_check_mcp_is_direct_readonly(monkeypatch):
@@ -745,3 +760,141 @@ def test_deploy_ci_arguments_and_read_rejection(monkeypatch):
     assert '--ci-package' in seen[0][0][1]
     assert '--confirm-package' in seen[0][0][1]
     assert call(m.create_server(), 'afxx_deploy', dict(workflow_id='pr3175', action='status', ci_package=True)).isError
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_blocking_timeout_and_resume(monkeypatch, wait_tool):
+    submissions = []
+    payload = {'ok': True, 'command': 'mcp operation',
+               'data': {'operation_id': 'wait-1', 'state': 'pending'}, 'error': None}
+    def submit(*args):
+        submissions.append(args)
+        return payload
+    monkeypatch.setattr(op, 'submit', submit)
+    monkeypatch.setattr(op, 'status', lambda identity: payload)
+    server = m.create_server('/config')
+    args = dict(workflow_id='repair', operation_id='wait-1', run=1)
+    first = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=0.01))
+    assert first.structuredContent['data'] == {'operation_id': 'wait-1', 'state': 'pending'}
+    payload = {**payload, 'data': {'operation_id': 'wait-1', 'state': 'completed',
+                                 'result': {'ok': False, 'error': {'code': 'BUILD_FAILED'}}}}
+    second = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=300))
+    assert second.structuredContent['data']['result']['ok'] is False
+    assert submissions[0] == submissions[1]  # Same durable request, irrespective of call wait budget.
+    assert '--timeout' not in submissions[0][1]
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_background_does_not_wait(monkeypatch, wait_tool):
+    monkeypatch.setattr(op, 'submit', lambda *args: {'ok': True, 'data': {'state': 'pending'}, 'error': None})
+    async def forbidden(*args):
+        pytest.fail('background mode must return immediately')
+    monkeypatch.setattr(op, 'wait', forbidden)
+    call(m.create_server('/config'), wait_tool, dict(workflow_id='repair', operation_id='wait-1'))
+
+
+@pytest.mark.parametrize('seconds', [0, -1, 301, float('inf'), float('nan')])
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_deploy_wait_rejects_invalid_call_budget(monkeypatch, seconds, wait_tool):
+    monkeypatch.setattr(op, 'submit', lambda *args: pytest.fail('invalid budget must not submit'))
+    with pytest.raises(Exception, match='wait_timeout'):
+        call(m.create_server(), wait_tool, dict(workflow_id='repair', operation_id='wait-1',
+                                                      blocking=True, wait_timeout=seconds))
+
+
+def test_receipt_wait_completes_and_preserves_result(monkeypatch):
+    pending = {'ok': True, 'data': {'state': 'pending', 'operation_id': 'wait-1'}}
+    completed = {'ok': True, 'data': {'state': 'completed', 'operation_id': 'wait-1', 'result': {'ok': True}}}
+    monkeypatch.setattr(op, 'status', lambda identity: completed)
+    assert asyncio.run(op.wait('wait-1', 0.01, pending)) == completed
+
+
+@pytest.mark.parametrize('state', ['unknown', 'completed'])
+def test_receipt_wait_returns_nonpending_immediately(monkeypatch, state):
+    payload = {'ok': True, 'data': {'state': state, 'operation_id': 'wait-1'}}
+    monkeypatch.setattr(op, 'status', lambda *args: pytest.fail('must not poll'))
+    assert asyncio.run(op.wait('wait-1', 300, payload)) == payload
+
+
+def test_receipt_wait_cancellation_leaves_operation_available(monkeypatch):
+    payload = {'ok': True, 'data': {'state': 'pending', 'operation_id': 'wait-1'}}
+    monkeypatch.setattr(op, 'status', lambda identity: payload)
+    async def scenario():
+        task = asyncio.create_task(op.wait('wait-1', 300, payload))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert op.status('wait-1') == payload
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("wait_tool", ["afxx_deploy_wait", "afxx_test_wait"])
+def test_blocking_wait_reuses_durable_worker_and_rejects_changed_run(tmp_path, monkeypatch, wait_tool):
+    monkeypatch.setattr(op, 'root', lambda: tmp_path/'receipts')
+    launches = []
+    class Child:
+        pid = 123
+        def poll(self):
+            return None
+    monkeypatch.setattr(op.subprocess, 'Popen', lambda *a, **k: launches.append(a) or Child())
+    monkeypatch.setattr(op, 'status', lambda identity: {'ok': True, 'command': 'mcp operation',
+                        'data': {'operation_id': identity, 'state': 'pending'}, 'error': None})
+    monkeypatch.setattr(op, '_CHILDREN', [])
+    server = m.create_server(str(tmp_path/'config'))
+    args = dict(workflow_id='repair', operation_id='wait-durable', run=1)
+    call(server, wait_tool, args)
+    resumed = call(server, wait_tool, dict(**args, blocking=True, wait_timeout=0.01))
+    assert resumed.structuredContent['data']['operation_id'] == 'wait-durable'
+    assert len(launches) == 1
+    conflict = call(server, wait_tool, dict(**{**args, 'run': 2}, blocking=True))
+    assert conflict.structuredContent['error']['code'] == 'REQUEST_CONFLICT'
+    assert len(launches) == 1
+
+
+@pytest.mark.parametrize("options", [{}, {"dump": False}, {"dump": True}])
+def test_replay_dump_parameter_controls_cli_flag(monkeypatch, options):
+    seen = []
+    async def invoke(args):
+        seen.append(args)
+        return 0, json.dumps({'ok': True, 'data': {}, 'error': None})
+    monkeypatch.setattr(m, 'invoke', invoke)
+    call(m.create_server('/config'), 'afxx_replay', dict(workflow_id='r', seed='ABC', backends=['cpu'], **options))
+    assert ('--dump' in seen[0]) is options.get('dump', False)
+
+
+@pytest.mark.parametrize('role,scope', [('affected', 'current'), ('regression', 'all')])
+def test_issue_cases_scope_generic_mcp(monkeypatch, role, scope):
+    arguments = ['--issue-id', 'F14437', '--role', role, '--scope', scope, '--after', '100']
+    data = {'cases': [{'case_key': 'seed'}], 'next_cursor': None}
+    async def invoke(args):
+        assert args == ['issue', 'cases', '--config', '/config', *arguments]
+        return 0, json.dumps({'ok': True, 'data': data, 'error': None})
+    monkeypatch.setattr(m, 'invoke', invoke)
+    result = call(m.create_server('/config'), 'afxx_run', {'command': 'issue cases', 'arguments': arguments})
+    assert result.structuredContent['data'] == data
+
+
+def test_environment_alias_forwarding(monkeypatch):
+    from afxx.business_status import context_from_arguments, enrich, mcp_next_query
+    seen = []
+
+    async def invoke(args):
+        seen.append(args)
+        return 0, json.dumps({'ok': True, 'data': {}})
+
+    def submit(command, args, path, receipt_id):
+        seen.append(args)
+        return {'ok': True, 'data': {'state': 'pending'}}
+
+    monkeypatch.setattr(m, 'invoke', invoke)
+    monkeypatch.setattr(op, 'submit', submit)
+    server = m.create_server('/config')
+    call(server, 'afxx_deploy', dict(env_name='one', action='status', workflow_id='F001'))
+    call(server, 'afxx_run', dict(env_name='two', command='env update', arguments=['--afx', 'latest']))
+    assert seen[0][:3] == ['one', 'deploy', 'status']
+    assert seen[1][:3] == ['two', 'env', 'update']
+    result = enrich({'command': 'env', 'ok': True, 'data': {'state': 'running', 'job_id': 'ENV-UPDATE-X'}},
+                    context_from_arguments(seen[1]))
+    assert mcp_next_query(result)['next_query']['arguments'] == {
+        'env_name': 'two', 'config': '/config', 'command': 'env status', 'arguments': ['--job-id', 'ENV-UPDATE-X']}

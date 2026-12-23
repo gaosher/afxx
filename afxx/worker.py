@@ -48,13 +48,14 @@ def worker(job):
                 and not workflow_common.inside(source, other),
                 "resolved remote paths overlap",
             )
-        for key in ("llvm_build_dir", "lld_bin"):
-            if c["build"][key] is None:
-                continue
-            workflow_common.require(
-                not workflow_common.inside(Path(c["build"][key]).resolve(), source),
-                "resolved toolchain overlaps source",
-            )
+        if (request["command"] == "test" and request.get("module") == "mlir"
+                or request["command"] == "deploy" and not request.get("ci_package") and c["build"]["enable_mlir"]):
+            workflow_config.require_mlir_toolchain(c)
+            for key in ("llvm_build_dir", "lld_bin"):
+                workflow_common.require(
+                    not workflow_common.inside(Path(c["build"][key]).resolve(), source),
+                    "resolved toolchain overlaps source",
+                )
         workflow_common.phase(job, "starting")
         if request["command"] == "deploy":
             workflow_execution.deploy(c, job)

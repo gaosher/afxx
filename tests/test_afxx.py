@@ -49,7 +49,6 @@ def cfg(tmp_path):
         "replay": {
             "results_dir": str(tmp_path / "results"),
             "batch_timeout_seconds": 300,
-            "dump": False,
         },
     }
     source = Path(c["local"]["source_dir"])
@@ -86,7 +85,7 @@ def test_config_rejects_unknown_null_overlap_and_bad_budget(cfg, tmp_path):
         ("build", "jobs", True),
         ("build", "jobs", 1.5),
         ("build", "jobs", "32"),
-        ("build", "lld_bin", None),
+        ("build", "lld_bin", "relative"),
         ("local", "state_dir", cfg["local"]["source_dir"]),
         ("replay", "devices", ["npu:0", "npu:0"]),
         ("replay", "workers", True),
@@ -186,7 +185,7 @@ def test_build_failure_does_not_install(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow_execution, "record_environment", lambda c, job: None)
     job = job_snapshot(cfg, tmp_path / "job")
     retry = job_snapshot(cfg, tmp_path / "retry")
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
     monkeypatch.setattr(workflow_runtime, "venv_preflight", lambda *a: {})
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: "Python fixture")
@@ -263,7 +262,7 @@ def test_deploy_publishes_only_verified_install(
         path = Path(cfg["build"]["llvm_build_dir"]) / "lib/cmake" / package
         path.mkdir(parents=True)
         (path / (package.upper() + "Config.cmake")).write_text(package)
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
     monkeypatch.setattr(workflow_runtime, "venv_preflight", lambda *a: {})
     monkeypatch.setattr(workflow_common, "capture", lambda *a, **k: "Python fixture")
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
@@ -303,7 +302,7 @@ def test_deploy_publishes_only_verified_install(
         return original(argv, **kwargs)
 
     monkeypatch.setattr(workflow_common, "run", fake_run)
-    monkeypatch.setattr(workflow_runtime, "probe", lambda *a: evidence)
+    monkeypatch.setattr(workflow_runtime, "probe", lambda *a, **kw: evidence)
     if managed:
         cfg["platform"] = {}
         workflow_common.write(
@@ -406,7 +405,8 @@ def test_toolchain_parent_directory_is_allowed(cfg, tmp_path):
 
 
 @pytest.mark.parametrize("failure", [None, "launch", "replay"])
-def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("dump", [False, True])
+def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure, dump):
     job = tmp_path / "managed-job"
     job.mkdir()
     monkeypatch.setattr(workflow_execution, "record_environment", lambda *a: {"af": {"sha": "submitter"}})
@@ -420,16 +420,17 @@ def test_replay_managed_worker_routing(cfg, tmp_path, monkeypatch, failure):
                                      error_code="AFX_TEST_ERROR", error="replay failed")
         return subprocess.CompletedProcess(argv, 2 if failure else 0)
     monkeypatch.setattr(workflow_common, "run", run)
+    request = {"seeds": ["123"], "backends": ["cpu"], "dump": dump}
     if failure:
         with pytest.raises((ValueError, OSError)):
-            workflow_execution.replay(cfg, job, {"seeds": ["123"]})
+            workflow_execution.replay(cfg, job, request)
     else:
-        workflow_execution.replay(cfg, job, {"seeds": ["123"]})
+        workflow_execution.replay(cfg, job, request)
     report = workflow_common.read(job / "result.json")
     assert report["state"] == ("failed" if failure else "success")
     assert report["execution_mode"] == "client_replay"
     assert "runtime" not in report  # submitting interpreter is not the execution identity
-    assert "evidence" in report
+    assert report["evidence"]["dump_enabled"] is dump
 
 
 def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
@@ -438,7 +439,7 @@ def test_replay_does_not_require_deployment(cfg, tmp_path, monkeypatch):
         raise RuntimeError("actual environment capture reached")
     monkeypatch.setattr(workflow_execution, "record_environment", capture)
     with pytest.raises(RuntimeError, match="actual environment capture reached"):
-        workflow_execution.replay(cfg, tmp_path, {"workflow_id": "repair", "run": 1, "seeds": ["123"]})
+        workflow_execution.replay(cfg, tmp_path, {"workflow_id": "repair", "run": 1, "seeds": ["123"], "backends": ["cpu"]})
 
 
 def test_dependency_report_collects_import_failures_and_prefix(cfg, monkeypatch):
@@ -506,7 +507,7 @@ def test_dependency_failure_report_saved(cfg, tmp_path, monkeypatch):
 def test_dependency_failure_blocks_sync(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(workflow_execution, "record_environment", lambda c, job: None)
     monkeypatch.setattr(workflow_runtime, "registry", lambda c: tmp_path / "registry")
-    monkeypatch.setattr(workflow_runtime, "environment", lambda c: {})
+    monkeypatch.setattr(workflow_runtime, "environment", lambda c, **kw: {})
 
     def fail(*args):
         raise ValueError("dependency failure")
@@ -1022,22 +1023,23 @@ def test_missing_local_source_does_not_fall_back_to_script_location(cfg):
         workflow_config.validate_config(workflow_config.normalize_config(raw))
 
 
-@pytest.mark.parametrize("configured,flag,expected", [(False, False, False), (True, False, True), (False, True, True)])
-def test_replay_dump_override_is_frozen_without_editing_config(cfg, tmp_path, configured, flag, expected):
+@pytest.mark.parametrize("flag", [False, True])
+def test_replay_dump_is_saved_in_request_without_editing_config(cfg, tmp_path, flag):
     import yaml
-    cfg["replay"]["dump"] = configured
     path = tmp_path / "replay.yaml"
     original = yaml.safe_dump(cfg)
     path.write_text(original)
     result = subprocess.run(
         [sys.executable, "-m", "afxx.cli", "replay", "--config", str(path),
-         "--workflow-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--dry-run",
+         "--workflow-id", "repair", "--seed", "F0SQR0HF7D3QEYXA8AE8QS7927Z", "--backend", "cpu", "--dry-run",
          *(["--dump"] if flag else [])], capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(result.stdout)["data"]
     frozen = yaml.safe_load((Path(data["local"]) / "config.yaml").read_text())
-    assert frozen["replay"]["dump"] is expected
+    assert "dump" not in frozen["replay"]
+    request = json.loads((Path(data["local"]) / "request.json").read_text())
+    assert request["dump"] is flag
     assert path.read_text() == original
 
 
@@ -1120,5 +1122,13 @@ def test_sync_replaces_remote_symlink_parent(cfg, tmp_path):
 def test_config_rejects_replay_compile_threads(cfg):
     raw = minimal_config(cfg)
     raw["replay"] = {"compile_threads": 4}
+    with pytest.raises(ValueError, match="unknown configuration"):
+        workflow_config.normalize_config(raw)
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_replay_dump_configuration_is_rejected(cfg, value):
+    raw = minimal_config(cfg)
+    raw["replay"] = {"dump": value}
     with pytest.raises(ValueError, match="unknown configuration"):
         workflow_config.normalize_config(raw)

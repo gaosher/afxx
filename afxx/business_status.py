@@ -4,10 +4,22 @@ Transport success and local invocation completion are never business verdicts.
 """
 
 
+TARGET_COMMANDS = {"env", "deploy", "test", "replay", "client", "doctor", "issue", "verify", "case", "platform", "retest"}
+RESERVED_NAMES = TARGET_COMMANDS | {"config", "skills", "mcp", "help", "_python_check"}
+
+
+def split_target(arguments):
+    if (len(arguments) >= 2 and arguments[0] not in RESERVED_NAMES
+            and not arguments[0].startswith("-") and arguments[1] in TARGET_COMMANDS):
+        return arguments[0], arguments[1:]
+    return None, arguments
+
+
 def context_from_arguments(arguments):
     fields = {"--workflow-id": "workflow_id", "--job-id": "job_id", "--job": "job_id",
               "--issue-id": "issue_id", "--round-no": "round_no", "--run": "run", "--config": "config"}
-    out = {}
+    env_name, arguments = split_target(arguments)
+    out = {"env_name": env_name} if env_name else {}
     for index, item in enumerate(arguments):
         option, separator, value = item.partition("=")
         if item in ("--full", "--non-pass"):
@@ -110,7 +122,7 @@ def summarize(kind, data, error=None):
 def next_query(kind, data, summary, context=None):
     identity = dict(context or {})
     identity.update({k: v for k, v in data.items() if v is not None})
-    config = {"config": identity["config"]} if identity.get("config") else {}
+    config = {key: identity[key] for key in ("config", "env_name") if identity.get(key)}
     if summary["terminal"] and (summary["outcome"] == "passed" or summary["reason"] in
                                  ("not_executed", "results_collected_without_pass_verdict")):
         return None
@@ -170,7 +182,7 @@ def enrich(payload, context=None):
             kind = (data.get("command") or "").split(" ")[0]
             query = next_query(kind, data, summary, context)
         return dict(payload, summary=summary, next_query=query)
-    supported = {"test", "test status", "deploy", "deploy status", "deploy wait", "replay", "replay status",
+    supported = {"test", "test status", "test wait", "deploy", "deploy status", "deploy wait", "replay", "replay status",
                  "verify submit", "verify status", "verify wait", "env status", "env", "init", "update", "env init", "env update"}
     if command.startswith("client "):
         # Client lifecycle is distinct from task execution: idle can be a completed start.
@@ -214,6 +226,7 @@ def mcp_next_query(payload):
         target = dict(tool="afxx_client", arguments=dict(args, action="status"))
     else:
         config = args.pop("config", None)
+        env_name = args.pop("env_name", None)
         tokens = []
         for key, value in args.items():
             if value is None or value is False:
@@ -222,6 +235,8 @@ def mcp_next_query(payload):
             if value is not True:
                 tokens.append(str(value))
         arguments = dict(command=command, arguments=tokens)
+        if env_name:
+            arguments["env_name"] = env_name
         if config:
             arguments["config"] = config
         target = dict(tool="afxx_run", arguments=arguments)

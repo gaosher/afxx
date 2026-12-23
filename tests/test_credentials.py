@@ -173,10 +173,11 @@ def test_platform_login_route(platform_cfg, monkeypatch, sync_remote):
     monkeypatch.setattr(config, 'config', lambda *args: platform_cfg)
     monkeypatch.setattr(sys, 'argv', ['afxx', 'platform', 'login'] + (['--sync'] if sync_remote else []))
     calls = []
+    monkeypatch.setattr('afxx.jobs.check_login', lambda connection: calls.append('resolve'))
     monkeypatch.setattr(auth, 'prepare', lambda c: calls.append('validate'))
     monkeypatch.setattr(auth, 'sync', lambda c: calls.append('sync') or {'state': 'ready'})
     assert cli.main()['state'] == 'ready'
-    assert calls == ['validate'] + (['sync'] if sync_remote else [])
+    assert calls == ['validate'] + (['resolve', 'sync'] if sync_remote else [])
 
 
 def test_successful_init_without_token_does_not_sync(platform_cfg, monkeypatch):

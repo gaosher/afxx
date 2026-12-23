@@ -28,7 +28,7 @@
 | `GET /api/issues` | Issue List | 已封装 | `issue list` | 仅通过 `afxx_run` | 筛选、字符串游标分页，limit 为 1–200。 |
 | `POST /api/issues/claim` | Claim | 已封装 | `issue claim` | `afxx_issue(action="claim")` + `afxx_run` | CLI 与结构化 MCP 均必填 issue_id，保存本地租约。 |
 | `GET /api/issues/{issue_id}` | Issue Detail | 已封装 | `issue detail` | 仅通过 `afxx_run` | 默认紧凑元数据，--full 展开原始详情；内部 status/wait 仍使用完整数据。 |
-| `GET /api/issues/{issue_id}/cases` | Issue Cases | 已封装 | `issue cases` | 仅通过 `afxx_run` | affected/regression、整数游标；不提供 limit；preview 也会内部调用。 |
+| `GET /api/issues/{issue_id}/cases` | Issue Cases | 已封装 | `issue cases` | 仅通过 `afxx_run` | affected/regression、scope=all/current/history（regression 仅 all）、整数游标；不提供 limit；preview 也会内部调用。 |
 | `GET /api/issues/{issue_id}/rounds/{round_no}/tasks` | Round Tasks | 已封装 | `verify status` 内部调用 | `afxx_verify(action="status")` | 默认返回验证及关联回归的精简任务和 exec_uuid（可为 null）；--full 展开完整任务。 |
 | `POST /api/issues/{issue_id}/renew` | Renew | 已封装 | `issue renew` | 仅通过 `afxx_run` | 显式续租；deploy 不参与租约管理。 |
 | `POST /api/issues/{issue_id}/release` | Release | 已封装 | `issue release` | `afxx_issue(action="release")` + `afxx_run` | 幂等释放并停用本地租约；不取消执行任务。 |
@@ -100,8 +100,8 @@
 | `replay list/status` | `afxx_run` | 本地流程索引与远端执行记录查询；不调用平台 API |
 | `env status` | `afxx_run` | 查询环境初始化/更新任务或等待变化；部署、测试、复跑使用各自 status，不查询平台 model job |
 | `env init/update/check`、`doctor` | 仅通过 `afxx_run` | 环境初始化、更新和检查 |
-| `replay evidence list` | `afxx_evidence_list` + `afxx_run` | 按 workflow_id/run 选择复跑，按文件游标列出远端产物与失败关联 |
-| `replay evidence read` | `afxx_evidence_read` + `afxx_run` | 按 workflow_id/run 选择复跑，按字节偏移/长度读取远端证据；可传 sha256 拒绝变化内容 |
+| `replay evidence list` | `afxx_evidence_list` + `afxx_run` | 按 workflow_id/run 选择复跑，按目录浏览远端产物，--full 查看文件详情与失败关联 |
+| `replay evidence fetch` | `afxx_evidence_fetch` + `afxx_run` | 按 workflow_id/run 下载选定证据文件或目录到 /tmp，校验哈希并复用缓存 |
 | `config init` | 仅 CLI，不提供 MCP 执行入口 | 本地 AFXX 配置，不是 /api/config/me |
 | `skills install` | 无 | 本地安装随包发布的 skills |
 | 无 | `afxx_operation_status` | 查询本地持久化 MCP 调用回执，不等价于远端任务完成 |

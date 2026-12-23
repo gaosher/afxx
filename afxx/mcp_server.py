@@ -14,7 +14,8 @@ from pydantic import Field
 
 from afxx import mcp_operations
 from afxx.common import ISSUE_ID_PATTERN
-from afxx.config import default_config_path
+from afxx.config import default_config_path, valid_env_name
+from afxx.testing import TestModule
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
@@ -22,10 +23,12 @@ from mcp.types import CallToolResult, TextContent
 Command = Literal[
     "env init",
     "env update",
+    "env sync",
     "env check",
     "test",
     "test list",
     "test status",
+    "test wait",
     "deploy",
     "deploy list",
     "deploy status",
@@ -66,7 +69,7 @@ Command = Literal[
     "case execution",
     "case compare",
     "replay evidence list",
-    "replay evidence read",
+    "replay evidence fetch",
 ]
 
 
@@ -96,7 +99,7 @@ async def invoke(arguments):
     return process.returncode, stdout.decode("utf-8", errors="replace")
 
 
-LONG_COMMANDS = {"deploy wait", "verify wait", "env init", "env update", "deploy", "test",
+LONG_COMMANDS = {"test wait", "deploy wait", "verify wait", "env init", "env update", "env sync", "deploy", "test",
                  "client start", "client stop", "client shutdown", "client restart", "client fuzz start", "client fuzz stop", "client retest start", "client retest stop", "verify submit"}
 OperationId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
 WorkflowId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,128}$")]
@@ -161,13 +164,16 @@ def prepare(command, arguments, config, default_config):
 
 def create_server(default_config=None):
     server = FastMCP("AFXX", instructions=(
-        "Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest] and --cann DATE|latest [--ops]; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
-        "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
+        "Use env_name to select an alias in environments for all calls in a workflow. Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest] and --cann DATE|latest [--ops]; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
+        "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update/sync allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_run(command='env status', arguments=['--job-id', ID]) for environment tasks; use business status tools such as "
         "afxx_verify(action=status) next. Replay returns workflow_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
-        "Restart and verify remain separate explicit actions."))
+        "Deploy wait supports blocking=True with wait_timeout up to 300 seconds; resume the same operation_id and request after call timeout. Restart and verify remain separate explicit actions."))
 
-    async def dispatch(command, arguments=None, config=None, workflow_id=None, request_key=None, operation_id=None):
+    async def dispatch(command, arguments=None, config=None, workflow_id=None, request_key=None, operation_id=None, *, env_name=None):
+        if env_name is not None and not valid_env_name(env_name):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "invalid environment alias"))
+        argv = ([env_name] if env_name is not None else []) + command.split()
         arguments = list(arguments or [])
         keyed = command in ("issue claim", "issue release", "issue submit-summary")
         if request_key is not None:
@@ -182,12 +188,12 @@ def create_server(default_config=None):
         if command == "env update" and not any(arg.split("=", 1)[0] in
                 {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
-        environment_command = command in ("env init", "env update", "env check")
+        environment_command = command in ("env init", "env update", "env sync", "env check")
         current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)
-        grouped = command in {"test", "test list", "test status", "deploy", "deploy list", "deploy status", "deploy wait",
+        grouped = command in {"test", "test list", "test status", "test wait", "deploy", "deploy list", "deploy status", "deploy wait",
                               "replay", "replay list", "replay status",
-                              "replay evidence list", "replay evidence read"}
+                              "replay evidence list", "replay evidence fetch"}
         if not grouped and (workflow_id is not None or any(a.split("=", 1)[0] == "--workflow-id" for a in arguments)):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "workflow_id only selects a repair workflow"))
         if operation_id is not None and (environment_command or command not in LONG_COMMANDS or command in ("deploy", "test") or current_verify):
@@ -214,13 +220,13 @@ def create_server(default_config=None):
         if command in LONG_COMMANDS:
             try:
                 receipt_id = uuid.uuid4().hex if command in ("deploy", "test") or current_verify else operation_id
-                payload = mcp_operations.submit(command, [*command.split(), *args], path, receipt_id)
+                payload = mcp_operations.submit(command, [*argv, *args], path, receipt_id)
                 if command in ("deploy", "test") and payload.get("ok"):
                     payload["data"]["workflow_id"] = workflow_id
             except (OSError, ValueError) as error:
                 return tool_result(envelope(command,"OPERATION_STORAGE_ERROR",str(error)))
             return tool_result(payload)
-        code, output = await invoke([*command.split(), *args])
+        code, output = await invoke([*argv, *args])
         try:
             payload = json.loads(output)
             if not isinstance(payload, dict) or type(payload.get("ok")) is not bool:
@@ -237,18 +243,19 @@ def create_server(default_config=None):
 
     @server.tool()
     async def afxx_run(command: Command, arguments: list[str] | None = None,
-                       config: str | None = None, workflow_id: WorkflowId | None = None,
+                       config: str | None = None, env_name: str | None = None, workflow_id: WorkflowId | None = None,
                        operation_id: OperationId | None = None, request_key: WorkflowId | None = None) -> CallToolResult:
         """Fallback for commands without a dedicated typed tool; use afxx_help for arguments.
         config init is CLI-only; initialize configuration in a terminal before using MCP.
         release/submit-summary accept optional request_key, never workflow_id.
         Arguments are tokens, never shell code. Short commands return the CLI envelope directly.
-        Long commands: env init/update, deploy, test, client start/stop/shutdown/restart, verify submit.
+        For env sync first use --dry-run; show versions and package time, then obtain user confirmation before --confirm-package. Never auto-confirm.
+        Long commands: env init/update/sync, deploy, test, client start/stop/shutdown/restart, verify submit.
         Long commands return an invocation receipt; query afxx_operation_status.
-        env init/update allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
+        env init/update/sync allocate IDs automatically; env check returns the result directly. env commands reject workflow_id/operation_id; deploy/test require workflow_id; verify submit uses issue_id and the installed package; client lifecycle and wait commands require operation_id.
         Conflicting explicit config paths are rejected; server config is only a default.
         """
-        return await dispatch(command, arguments, config, workflow_id, request_key, operation_id)
+        return await dispatch(command, arguments, config, workflow_id, request_key, operation_id, env_name=env_name)
 
     @server.tool()
     async def afxx_operation_status(operation_id: OperationId, full: bool = False) -> CallToolResult:
@@ -259,42 +266,45 @@ def create_server(default_config=None):
         """
         return tool_result(mcp_operations.status(operation_id, full=full))
 
-    async def group_query(kind, action, workflow_id, run, full, config):
+    async def group_query(kind, action, workflow_id, run, full, config, *, env_name):
         if action == "list" and (run is not None or full):
             return tool_result(envelope(kind + " list", "INVALID_ARGUMENT", "run/full require status"))
         args = ["--workflow-id", workflow_id]
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
-        return await dispatch(kind + " " + action, args, config)
+        return await dispatch(kind + " " + action, args, config, env_name=env_name)
 
     @server.tool()
     async def afxx_test(workflow_id: WorkflowId, action: Literal["submit", "list", "status"] = "submit",
-                        source: str | None = None, module: Literal["mlir"] | None = None,
+                        source: str | None = None, module: TestModule | None = None,
                         suite: Literal["all", "ut", "st"] | None = None, dry_run: bool = False,
-                        run: int | None = None, full: bool = False, config: str | None = None) -> CallToolResult:
+                        run: int | None = None, full: bool = False, config: str | None = None, env_name: str | None = None) -> CallToolResult:
         """Run run_autofuse_test.sh in the configured NPU environment, without installation or result upload.
         submit snapshots source and returns an operation_id; query operation_status for workflow_id/run,
-        then action=status for the test outcome. Configured toolchain and adaptive/configured jobs are reused.
-        module defaults to mlir; suite defaults to all (UT, lit, ST, E2E). ut selects UT/lit; st selects ST/E2E.
+        then afxx_test_wait for the test outcome (blocking=True avoids repeated status polling). Configured toolchain and adaptive/configured jobs are reused.
+        Submit requires module. all is the repository's non-MLIR aggregate.
+        suite defaults to all suites supported by the selected module; explicit unsupported suites are rejected.
         source overrides local.source_dir only for this run. Each submission allocates a new test run.
         Script success is not an individual-test pass/skip count; inspect logs for detailed coverage.
         """
         if action != "submit":
             if source is not None or module is not None or suite is not None or dry_run:
                 return tool_result(envelope("test", "INVALID_ARGUMENT", "source/module/suite/dry_run require submit"))
-            return await group_query("test", action, workflow_id, run, full, config)
+            return await group_query("test", action, workflow_id, run, full, config, env_name=env_name)
         if run is not None or full:
             return tool_result(envelope("test", "INVALID_ARGUMENT", "run/full require status"))
+        if module is None:
+            return tool_result(envelope("test", "INVALID_ARGUMENT", "submit requires module"))
         args = []
         if source is not None: args += ["--source", source]
-        if module is not None: args += ["--module", module]
+        args += ["--module", module]
         if suite is not None: args += ["--suite", suite]
         if dry_run: args += ["--dry-run"]
-        return await dispatch("test", args, config, workflow_id)
+        return await dispatch("test", args, config, workflow_id, env_name=env_name)
 
     @server.tool()
     async def afxx_deploy(workflow_id: WorkflowId, source: str | None = None,
-                          config: str | None = None, dry_run: bool = False, ignore_client: bool = False,
+                          config: str | None = None, env_name: str | None = None, dry_run: bool = False, ignore_client: bool = False,
                           force: bool = False, clean: bool = False,
                           ci_package: bool = False, confirm_package: str | None = None,
                           action: Literal["submit", "list", "status"] = "submit",
@@ -315,7 +325,7 @@ def create_server(default_config=None):
         if action != "submit":
             if source is not None or dry_run or ignore_client or force or clean or ci_package or confirm_package is not None:
                 return tool_result(envelope("deploy", "INVALID_ARGUMENT", "source/dry_run/ignore_client/force/clean require submit"))
-            return await group_query("deploy", action, workflow_id, run, full, config)
+            return await group_query("deploy", action, workflow_id, run, full, config, env_name=env_name)
         if run is not None or full:
             return tool_result(envelope("deploy", "INVALID_ARGUMENT", "run/full require status"))
         args = ["--dry-run"] if dry_run else []
@@ -331,31 +341,64 @@ def create_server(default_config=None):
             args += ["--clean"]
         if ignore_client:
             args += ["--ignore-client"]
-        return await dispatch("deploy",args,config,workflow_id)
+        return await dispatch("deploy",args,config,workflow_id, env_name=env_name)
 
-    @server.tool()
-    async def afxx_deploy_wait(workflow_id: WorkflowId, operation_id: OperationId,
-                               run: Annotated[int, Field(ge=1)] | None = None,
-                               timeout: Annotated[float, Field(gt=0)] | None = None,
-                               config: str | None = None) -> CallToolResult:
-        """Wait for a fixed deploy run, polling compact status every 60s in a local worker.
-        workflow_id is the deploy group; operation_id is the idempotent waiter receipt key.
-        Omitted run selects latest once when the worker starts. Returns an operation receipt;
-        query afxx_operation_status sparingly. Inspect result.data.passed, not just completed.
-        Timeout or interruption never cancels deployment. No package installation is triggered.
-        """
+    async def wait_for_group(command, workflow_id, operation_id, run, timeout, config, blocking, wait_timeout, *, env_name):
         args = ["--workflow-id", workflow_id]
         if run is not None:
             args += ["--run", str(run)]
         if timeout is not None:
             args += ["--timeout", str(timeout)]
-        return await dispatch("deploy wait", args, config, operation_id=operation_id)
+        receipt = await dispatch(command, args, config, operation_id=operation_id, env_name=env_name)
+        if blocking and not receipt.isError:
+            try:
+                payload = await mcp_operations.wait(operation_id, wait_timeout, receipt.structuredContent)
+            except (OSError, ValueError) as error:
+                return tool_result(envelope(command, "OPERATION_STORAGE_ERROR", str(error)))
+            return tool_result(payload)
+        return receipt
+
+    @server.tool()
+    async def afxx_deploy_wait(workflow_id: WorkflowId, operation_id: OperationId,
+                               run: Annotated[int, Field(ge=1)] | None = None,
+                               timeout: Annotated[float, Field(gt=0)] | None = None,
+                               config: str | None = None, env_name: str | None = None,
+                               blocking: bool = False,
+                               wait_timeout: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 300) -> CallToolResult:
+        """Wait for a fixed deploy run in a durable local worker (background by default).
+        blocking=True waits for this receipt up to wait_timeout seconds (maximum 300).
+        Completion returns the receipt with its result; call timeout returns the same operation_id.
+        Resume with the same operation_id and identical workflow/run/config/timeout arguments;
+        blocking and wait_timeout may change without creating another worker.
+        timeout limits the CLI waiter lifetime, not this MCP call; omit it to keep the worker waiting.
+        Unknown state returns immediately for recovery. Disconnect never cancels deployment or worker.
+        Omitted run selects latest once when the worker starts. Check the business result, not only completed.
+        """
+        return await wait_for_group("deploy wait", workflow_id, operation_id, run, timeout, config, blocking, wait_timeout, env_name=env_name)
+
+    @server.tool()
+    async def afxx_test_wait(workflow_id: WorkflowId, operation_id: OperationId,
+                               run: Annotated[int, Field(ge=1)] | None = None,
+                               timeout: Annotated[float, Field(gt=0)] | None = None,
+                               config: str | None = None, env_name: str | None = None,
+                               blocking: bool = False,
+                               wait_timeout: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 300) -> CallToolResult:
+        """Wait for a fixed test run in a durable local worker (background by default).
+        blocking=True waits for this receipt up to wait_timeout seconds (maximum 300).
+        Completion returns the receipt with its result; call timeout returns the same operation_id.
+        Resume with the same operation_id and identical workflow/run/config/timeout arguments;
+        blocking and wait_timeout may change without creating another worker.
+        timeout limits the CLI waiter lifetime, not this MCP call; omit it to keep the worker waiting.
+        Unknown state returns immediately for recovery. Disconnect never cancels test or worker.
+        Omitted run selects latest once when the worker starts. Check the business result, not only completed.
+        """
+        return await wait_for_group("test wait", workflow_id, operation_id, run, timeout, config, blocking, wait_timeout, env_name=env_name)
 
     @server.tool()
     async def afxx_replay(workflow_id: WorkflowId, seed: str | None = None,
                          seeds_file: str | None = None, dump: bool = False, no_upload: bool = False,
                          backends: list[Literal["cpu", "cpu-compile", "eager-npu", "triton-npu", "af-legacy", "af-mlir"]] | None = None,
-                         config: str | None = None, action: Literal["submit", "list", "status"] = "submit",
+                         config: str | None = None, env_name: str | None = None, action: Literal["submit", "list", "status"] = "submit",
                          run: Annotated[int, Field(ge=1)] | None = None, full: bool = False,
                          attempt: str | None = None, fields: list[str] | None = None) -> CallToolResult:
         """submit (default) runs replay; list/status read existing runs without submitting.
@@ -364,8 +407,8 @@ def create_server(default_config=None):
         list/submit reject attempt/fields.
         Submit one afx replay batch to the client shared retest queue; specify exactly one of seed or local seeds_file.
         Every call starts a new AFXX run in workflow_id, without a deployment reference.
-        backends selects one or more targets; omitted defaults to AF-MLIR.
-        AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics; upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
+        For submit, specify one or more unique targets in backends.
+        AFX executes using the client registered environment, devices and concurrency. dump=True enables task diagnostics for this run only (default False); upload follows client configuration. no_upload=True keeps a separate result database and disables upload without bypassing the client retest scheduler.
         Query with afxx_replay(action="list|status"), optionally run.
         Returns workflow_id, run and submission state; not an MCP operation receipt.
         """
@@ -383,24 +426,23 @@ def create_server(default_config=None):
                 args = ["--workflow-id", workflow_id, "--attempt", attempt]
                 if run is not None: args += ["--run", str(run)]
                 if fields is not None: args += ["--fields", ",".join(fields)]
-                return await dispatch("replay status", args, config)
-            return await group_query("replay", action, workflow_id, run, full, config)
+                return await dispatch("replay status", args, config, env_name=env_name)
+            return await group_query("replay", action, workflow_id, run, full, config, env_name=env_name)
         if run is not None or full:
             return tool_result(envelope("replay", "INVALID_ARGUMENT", "run/full require status"))
         if (seed is None) == (seeds_file is None):
             return tool_result(envelope("replay","INVALID_ARGUMENT","provide exactly one of seed or seeds_file"))
         args = (["--seed",seed] if seed is not None else ["--seeds-file",str(Path(seeds_file).expanduser().resolve())])
-        if backends is not None:
-            if not backends or len(set(backends)) != len(backends):
-                return tool_result(envelope("replay", "INVALID_ARGUMENT", "backends must be nonempty and unique"))
-            for backend in backends: args += ["--backend", backend]
+        if not backends or len(set(backends)) != len(backends):
+            return tool_result(envelope("replay", "INVALID_ARGUMENT", "submit requires a nonempty list of unique backends"))
+        for backend in backends: args += ["--backend", backend]
         if dump: args += ["--dump"]
         if no_upload: args += ["--no-upload"]
-        return await dispatch("replay",args,config,workflow_id)
+        return await dispatch("replay",args,config,workflow_id, env_name=env_name)
 
     @server.tool()
     async def afxx_client(action: Literal["status", "start", "stop", "shutdown", "restart", "fuzz-start", "fuzz-stop", "fuzz-status", "retest-start", "retest-stop", "retest-status"],
-                          operation_id: OperationId | None = None, config: str | None = None,
+                          operation_id: OperationId | None = None, config: str | None = None, env_name: str | None = None,
                           timeout: Timeout | None = None, full: bool = False) -> CallToolResult:
         """Manage the existing unique remote client.
         status returns directly (default timeout 30s), does not prove retest readiness,
@@ -420,13 +462,13 @@ def create_server(default_config=None):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "client status does not accept operation_id"))
         if timeout is None:
             timeout = 30 if action.endswith("status") else 300
-        return await dispatch(command, ["--timeout", str(timeout)] + (["--full"] if full else []), config, operation_id=operation_id)
+        return await dispatch(command, ["--timeout", str(timeout)] + (["--full"] if full else []), config, operation_id=operation_id, env_name=env_name)
 
     @server.tool()
     async def afxx_issue(action: Literal["claim", "preview", "release"],
                          issue_id: Annotated[str, Field(pattern=ISSUE_ID_PATTERN)],
                          request_key: WorkflowId | None = None,
-                         full: bool | None = None, config: str | None = None) -> CallToolResult:
+                         full: bool | None = None, config: str | None = None, env_name: str | None = None) -> CallToolResult:
         """Claim an issue, preview its seeds, or release its lease.
         claim requires request_key; release accepts optional request_key; preview accepts full.
         Use afxx_verify for submission, status and waiting. Irrelevant parameters are rejected.
@@ -440,10 +482,10 @@ def create_server(default_config=None):
                 f"{action}: missing parameters {sorted(required - supplied)}; irrelevant parameters {sorted(supplied - allowed)}"))
         args = ["--issue-id", issue_id]
         if action == "release":
-            return await dispatch(command, args, config, request_key=request_key)
+            return await dispatch(command, args, config, request_key=request_key, env_name=env_name)
         if action == "claim": args += ["--request-key", request_key]
         if full: args += ["--full"]
-        return await dispatch(command, args, config)
+        return await dispatch(command, args, config, env_name=env_name)
 
     @server.tool()
     async def afxx_verify(action: Literal["submit", "status", "wait"],
@@ -453,7 +495,7 @@ def create_server(default_config=None):
                           timeout: Annotated[float, Field(gt=0)] | None = None,
                           full: bool | None = None,
                           non_pass: bool | None = None,
-                          config: str | None = None) -> CallToolResult:
+                          config: str | None = None, env_name: str | None = None) -> CallToolResult:
         """Submit, inspect or wait for platform verification and its associated regression.
         submit uses issue_id and the currently installed NPU package; receipts are reused by issue, lease and package identity. Returns an operation receipt.
         status requires round_no; returns platform states, task counts, non-pass seeds and compact tasks with exec_uuid; full expands task details.
@@ -481,11 +523,11 @@ def create_server(default_config=None):
             if key in ("full", "non_pass"):
                 if value: args += ["--" + key.replace("_", "-")]
             else: args += ["--" + key.replace("_", "-"), str(value)]
-        return await dispatch(command, args, config, operation_id=operation_id)
+        return await dispatch(command, args, config, operation_id=operation_id, env_name=env_name)
 
     @server.tool()
     async def afxx_case_execution(exec_uuid: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")] | None = None,
-                                   config: str | None = None, full: bool = False,
+                                   config: str | None = None, env_name: str | None = None, full: bool = False,
                                    section: Literal["logs", "ascir", "diagnostics"] | None = None,
                                    offset: Annotated[int, Field(ge=0)] | None = None,
                                    limit: Annotated[int, Field(ge=1, le=65536)] | None = None,
@@ -507,49 +549,49 @@ def create_server(default_config=None):
         if section is not None: args += ["--section", section]
         if offset is not None: args += ["--offset", str(offset)]
         if limit is not None: args += ["--limit", str(limit)]
-        return await dispatch("case execution", args, config)
+        return await dispatch("case execution", args, config, env_name=env_name)
 
     @server.tool()
     async def afxx_evidence_list(workflow_id: WorkflowId, offset: Annotated[int, Field(ge=0)] = 0,
                                  run: Annotated[int, Field(ge=1)] | None = None,
-                                 config: str | None = None, full: bool = False) -> CallToolResult:
-        """List remote replay evidence; file association_refs refer to this page's associations map.
-        Default hides lock files and empty logs; full returns the original inventory.
-        Absolute paths remain usable by replay evidence read. offset is a raw file-list cursor.
-        Even an empty filtered page may have next_offset; continue until it is null.
-        Select by workflow_id/run; omitted run means latest. Pin the returned run for pagination.
-        Requires the configured NPU connection; does not start replay or generate missing dumps.
+                                 config: str | None = None, env_name: str | None = None, full: bool = False, path: str | None = None) -> CallToolResult:
+        """Browse one level of evidence directories; path selects a child directory.
+        Directory nodes count supported files recursively; files show name and size.
+        Join root path and entry name for fetch or further browsing. Full returns file details, exclusion reasons and deduplicated associations.
+        Default returns all entries at the current level, with subdirectories collapsed.
+        Nonzero offset requires full; continue full pages when next_offset is present.
+        Pin workflow_id/run. Does not start replay or generate missing dumps.
         """
         args = ["--workflow-id", workflow_id, "--offset", str(offset)]
         if run is not None: args += ["--run", str(run)]
         if full: args += ["--full"]
-        return await dispatch("replay evidence list", args, config)
+        if path is not None: args += ["--path", path]
+        return await dispatch("replay evidence list", args, config, env_name=env_name)
 
     @server.tool()
-    async def afxx_evidence_read(workflow_id: WorkflowId, path: str,
-                                 offset: Annotated[int, Field(ge=0)] = 0,
-                                 limit: Annotated[int, Field(ge=1, le=65536)] = 8192,
-                                 sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None,
-                                 run: Annotated[int, Field(ge=1)] | None = None,
-                                 config: str | None = None) -> CallToolResult:
-        """Read a remote artifact from replay evidence list in byte-sized pages.
-        Select by workflow_id/run; omitted run means latest. Reuse the run returned by replay evidence list.
-        path is the absolute remote path, never a local path. Reuse sha256 from a previous
-        read to reject changed content. CLI enforces allowed evidence roots and symlink restrictions.
+    async def afxx_evidence_fetch(workflow_id: WorkflowId, path: str,
+                                  run: Annotated[int, Field(ge=1)] | None = None,
+                                  max_bytes: Annotated[int, Field(ge=1)] = 536870912,
+                                  max_files: Annotated[int, Field(ge=1)] = 10000,
+                                  config: str | None = None, env_name: str | None = None) -> CallToolResult:
+        """Fetch a diagnostic file or directory into /tmp/afxx-evidence.
+        Includes text and tensor artifacts, preserving relative paths; excludes symlinks,
+        credentials, locks and unsupported binary artifacts. Limits are checked before transfer.
+        Returns local path, manifest path, counts and cache reuse; inspect files locally.
+        The manifest records SHA256, provenance and skipped files. Pin the selected run.
         """
         if not path.startswith("/") or ".." in path.split("/"):
-            return tool_result(envelope("replay evidence read", "INVALID_ARGUMENT", "path must be absolute without parent traversal"))
-        args = ["--workflow-id", workflow_id, "--path", path, "--offset", str(offset), "--limit", str(limit)]
+            return tool_result(envelope("replay evidence fetch", "INVALID_ARGUMENT", "path must be absolute without parent traversal"))
+        args = ["--workflow-id", workflow_id, "--path", path,
+                "--max-bytes", str(max_bytes), "--max-files", str(max_files)]
         if run is not None: args += ["--run", str(run)]
-        if sha256 is not None:
-            args += ["--sha256", sha256]
-        return await dispatch("replay evidence read", args, config)
+        return await dispatch("replay evidence fetch", args, config, env_name=env_name)
 
     @server.tool()
     async def afxx_case(action: Literal["spec", "history", "compare"], case_key: str | None = None,
                         after: Annotated[int, Field(ge=0)] | None = None,
                         limit: Annotated[int, Field(ge=1, le=200)] | None = None,
-                        config: str | None = None,
+                        config: str | None = None, env_name: str | None = None,
                         exec_uuids: Annotated[list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{8,64}$")]], Field(min_length=2, max_length=2)] | None = None,
                         full: bool | None = None,
                         section: Literal["environment", "coverage", "fusion_graphs", "results"] | None = None) -> CallToolResult:
@@ -571,7 +613,7 @@ def create_server(default_config=None):
             args = ["--exec-uuids", *exec_uuids]
             if section: args += ["--section", section]
             if full: args += ["--full"]
-            return await dispatch(command, args, config)
+            return await dispatch(command, args, config, env_name=env_name)
         if not case_key or exec_uuids is not None or section is not None or (action == "spec" and full is not None):
             return tool_result(envelope(command, "INVALID_ARGUMENT", "spec/history require case_key; exec_uuids/section are compare-only and full is not accepted by spec"))
         if action == "spec" and (after is not None or limit is not None):
@@ -581,7 +623,7 @@ def create_server(default_config=None):
             args += ["--limit", str(limit if limit is not None else 10)]
             if after is not None: args += ["--after", str(after)]
             if full: args += ["--full"]
-        return await dispatch(command, args, config)
+        return await dispatch(command, args, config, env_name=env_name)
 
     # Reject removed/unknown parameters instead of silently ignoring them.
     for name in ("afxx_issue", "afxx_verify"):

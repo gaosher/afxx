@@ -297,7 +297,7 @@ def test_generated_registration_starts_shared_stdio_server(agent_home, agent):
                     ClientSession(reader, writer) as session):
             await session.initialize()
             tools = await session.list_tools()
-            assert {'afxx_help', 'afxx_operation_status', 'afxx_evidence_read'} <= {t.name for t in tools.tools}
+            assert {'afxx_help', 'afxx_operation_status', 'afxx_evidence_fetch'} <= {t.name for t in tools.tools}
             help_result = await session.call_tool('afxx_help', {'command': 'deploy'})
             assert not help_result.isError and '--workflow-id' in help_result.content[0].text
             error = await session.call_tool('afxx_run', {'command': 'issue list', 'config': str(agent_home / 'missing.yaml')})

@@ -173,7 +173,7 @@ def test_doctor_has_no_task_or_remote_side_effect(
     assert afxx.cli.cli() == 0
     result = json.loads(capsys.readouterr().out)
     assert result["ok"] and result["data"]["login"] == "passed"
-    assert calls == [("deploy", False)]
+    assert calls == [("deploy", False, cfg["connection"])]
     assert not Path(cfg["local"]["state_dir"]).exists()
 
 
@@ -511,7 +511,8 @@ def test_invalid_arguments_stop_before_config_or_io(args, monkeypatch, capsys):
 
 
 def test_replay_groups_without_deploy(cfg, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["workflow", "replay", "--workflow-id", "repair", "--seed", "123"])
+    monkeypatch.setattr(sys, "argv", ["workflow", "replay", "--workflow-id", "repair", "--seed", "123",
+                                      "--backend", "af-legacy", "--backend", "cpu"])
     monkeypatch.setattr(w.workflow_config, "config", lambda *args: cfg)
     monkeypatch.setattr(workflow_jobs, "local_preflight", lambda *a: None)
     requests = []
@@ -523,6 +524,14 @@ def test_replay_groups_without_deploy(cfg, monkeypatch):
     assert w.main()["run"] == 2
     assert all("deployment" not in request for request in requests)
     assert requests[0]["seeds"] == ["123"]
+    assert requests[0]["backends"] == ["af-legacy", "cpu"]
+
+
+def test_replay_cli_requires_backend_before_reading_config(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["afxx", "replay", "--seed", "123", "--dry-run"])
+    monkeypatch.setattr(w.workflow_config, "config", lambda *a: pytest.fail("unexpected config read"))
+    with pytest.raises(workflow_common.WorkflowError, match="at least one --backend"):
+        w.main()
 
 
 def test_claim_response_preserves_issue_id_and_empty_result():

@@ -39,7 +39,7 @@ def managed_environment_key(key):
         'CMAKE_PREFIX_PATH', 'CPATH', 'CPLUS_INCLUDE_PATH'} or key.startswith(('ASCEND_', 'CANN_', 'TOOLCHAIN_'))
 
 
-def environment(c, *, clean=False):
+def environment(c, *, clean=False, mlir_toolchain=False):
     root = Path(c["runtime"]["install_root"]) / "cann"
     venv = Path(c["runtime"]["venv_dir"])
     # Source vendor scripts without nounset; use the selected interpreter to serialize env.
@@ -75,12 +75,16 @@ def environment(c, *, clean=False):
     )
     for name, key in (("LLVM_BUILD_DIR", "llvm_build_dir"), ("LLD_BIN", "lld_bin")):
         env.pop(name, None)
-        if c["build"]["enable_mlir"]:
+        if mlir_toolchain:
             env[name] = c["build"][key]
     gcc_bin_dir = c["build"].get("gcc_bin_dir")
     if gcc_bin_dir:
         env["CC"] = str(Path(gcc_bin_dir) / "gcc")
         env["CXX"] = str(Path(gcc_bin_dir) / "g++")
+        env["PATH"] = os.pathsep.join([str(gcc_bin_dir), *[
+            entry for entry in env.get("PATH", "").split(os.pathsep)
+            if entry and entry != str(gcc_bin_dir)
+        ]])
     env["PYTHONPATH"] = (
         str(root / "python/site-packages") + os.pathsep + env.get("PYTHONPATH", "")
     )
@@ -238,21 +242,53 @@ def venv_preflight(c, env, job, scope):
     return report
 
 
-def probe(c, env, job, *, interpreter=None, stderr=None):
-    code = (
-        'import json,sys,importlib\n'
-        + """
-m=importlib.import_module('autofusex.execution.backends.mlir_capability')
-p=importlib.import_module('autofuse.pyautofuse')
-print(json.dumps({'pyautofuse':p.__file__,'adapter':m.verify_compile_adapter(),'codegen':m.verify_runtime(),
-'debugger':importlib.import_module(sys.argv[1]).__file__}))
+def requires_mlir_bridge(c, provenance):
+    return 'ci_package' not in provenance and c['build']['enable_mlir']
+
+
+def probe(c, env, job, *, interpreter=None, stderr=None, require_mlir=False):
+    """Identify loaded Autofuse artifacts and check the bridge when requested."""
+    code = r"""
+import importlib
+import json
+from pathlib import Path
+import re
+import sys
+
+pyautofuse = importlib.import_module('autofuse.pyautofuse')
+adapter = importlib.import_module('autofuse.compile_adapter')
+libraries = set()
+for line in Path('/proc/self/maps').read_text().splitlines():
+    fields = line.split(maxsplit=5)
+    if len(fields) != 6:
+        continue
+    path = fields[5]
+    name = Path(path.removesuffix(' (deleted)')).name
+    if re.fullmatch(r'libaihac_codegen\.so(?:\.\d+)*', name):
+        libraries.add(path)
+if len(libraries) != 1:
+    raise ValueError('expected exactly one loaded codegen library')
+codegen = libraries.pop()
+if codegen.endswith(' (deleted)'):
+    raise ValueError('loaded codegen library was deleted')
+if '--enable-mlir' in sys.argv[1:]:
+    import subprocess
+    required = ('build_tiling_obj', 'build_kernel_obj', 'build_kernel_so')
+    missing = [name for name in required if not callable(getattr(adapter, name, None))]
+    if missing:
+        raise ValueError('missing compile APIs: ' + ', '.join(missing))
+    symbols = subprocess.run(['nm', '-D', '--defined-only', codegen], stdout=subprocess.PIPE,
+                             text=True, timeout=15, check=True).stdout
+    if 'RunMlirCodegen' not in symbols:
+        raise ValueError('loaded codegen was built without the MLIR bridge')
+print(json.dumps({'pyautofuse': pyautofuse.__file__, 'adapter': adapter.__file__, 'codegen': codegen,
+                  'debugger': importlib.import_module('autofusex').__file__}))
 """
-    )
+    argv = [interpreter or python(c), "-c", code]
+    if require_mlir:
+        argv.append("--enable-mlir")
     paths = json.loads(
-        workflow_common.capture(
-            [interpreter or python(c), "-c", code, "autofusex"], env=env, cwd=job,
-            stderr=stderr,
-        ).splitlines()[-1]
+        workflow_common.capture(argv, env=env, cwd=job, stderr=stderr).splitlines()[-1]
     )
     root = Path(c["runtime"]["install_root"]).resolve()
     for key in ("pyautofuse", "adapter", "codegen"):
@@ -461,10 +497,17 @@ def backend_versions(c, env=None):
 
 
 def af_identity(versions):
-    identity = versions.get("af-mlir")
-    workflow_common.require_code(isinstance(identity, dict), "AF_BACKEND_UNAVAILABLE",
-                                 "afx env versions did not report af-mlir; verify cannot be submitted")
-    return {"version": identity["version"], "sha256": identity["sha256"]}
+    """Read the shared Autofuse package identity from AFX's backend map."""
+    identities = [
+        {"version": versions[backend]["version"], "sha256": versions[backend]["sha256"]}
+        for backend in ("af-legacy", "af-mlir") if backend in versions
+    ]
+    workflow_common.require_code(identities, "AF_BACKEND_UNAVAILABLE",
+                                 "afx env versions did not report an Autofuse package identity; verify cannot be submitted")
+    workflow_common.require_code(len(identities) == 1 or identities[0] == identities[1],
+                                 "AFX_ENV_VERSIONS_FAILED",
+                                 "afx env versions reported different package identities for af-legacy and af-mlir")
+    return identities[0]
 
 
 if __name__ == "__main__":

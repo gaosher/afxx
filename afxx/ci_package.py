@@ -1,5 +1,5 @@
 """Select and pin a PR artifact before downloading or changing an installation."""
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 import platform
@@ -47,8 +47,10 @@ def preview(c):
     return record
 
 
-def confirm(c, token=None, *, dry_run=False):
+def confirm(c, token=None, *, dry_run=False, environment_config=None):
     record = preview(c)
+    if environment_config is not None:
+        record['confirmation'] = common.digest([record['confirmation'], environment_config])
     if dry_run:
         return record
     if token is not None:
@@ -59,7 +61,8 @@ def confirm(c, token=None, *, dry_run=False):
     if not sys.stdin.isatty():
         raise common.WorkflowError('PACKAGE_CONFIRMATION_REQUIRED',
             '请向用户展示包更新时间并确认，再传 --confirm-package <confirmation>；尚未下载或安装', {'ci_package': record})
-    print(f"PR: 3175\n包: {record['url']}\nOBS 包更新时间 (UTC): {record['updated_at']}\n"
+    updated_at = datetime.fromisoformat(record["updated_at"]).astimezone(timezone(timedelta(hours=8))).isoformat()
+    print(f"PR: 3175\n包: {record['url']}\nOBS 包更新时间 (UTC+8): {updated_at}\n"
           f"大小: {record['size']} bytes\nETag: {record['etag']}\n"
           '该时间不证明产物对应 PR 最新提交，请核对是否为预期版本。', file=sys.stderr)
     print('确认下载并安装？[y/N]: ', end='', file=sys.stderr, flush=True)

@@ -10,6 +10,10 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from afxx.afx import replay as adapter
 
 
+BACKENDS = ("cpu", "af-legacy")
+EXPECTED = {("123", backend): 3 for backend in BACKENDS}
+
+
 def results(shapes=3):
     return [
         dict(
@@ -25,18 +29,19 @@ def results(shapes=3):
                 for i in range(shapes)
             ],
         )
-        for backend in ("cpu", "af-mlir")
+        for backend in BACKENDS
     ]
 
 
 @pytest.mark.parametrize("count", [1, 2, 8])
 def test_shape_counts_and_cpu_reference(count):
-    report = adapter.summarize(results(count), [["123", count]])
+    report = adapter.summarize(results(count), [["123", count]],
+                               expected={("123", backend): count for backend in BACKENDS})
     assert report["passed"], report
     assert adapter.normalized_seeds(json.dumps([["123", count]])) == [["123", count]]
 
 
-@pytest.mark.parametrize("backend", ["cpu", "af-mlir"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     "failure",
     [
@@ -65,15 +70,15 @@ def test_reference_exception_does_not_hide_failures(backend, failure):
         attempts.remove(row)
     else:
         row["shape_results"][0]["correctness"] = failure
-    assert not adapter.summarize(attempts, [["123", 3]])["passed"]
+    assert not adapter.summarize(attempts, [["123", 3]], expected=EXPECTED)["passed"]
 
 
 def test_duplicate_and_unexpected_attempts():
     with pytest.raises(ValueError, match="duplicate"):
-        adapter.summarize(results() + [results()[0]], [["123", 3]])
+        adapter.summarize(results() + [results()[0]], [["123", 3]], expected=EXPECTED)
     extra = dict(results()[0], backend="eager-npu")
-    assert not adapter.summarize(results() + [extra], [["123", 3]])["passed"]
-    assert not adapter.summarize([], [["123", 3]])["passed"]
+    assert not adapter.summarize(results() + [extra], [["123", 3]], expected=EXPECTED)["passed"]
+    assert not adapter.summarize([], [["123", 3]], expected=EXPECTED)["passed"]
 
 
 def test_seed_command_uses_installed_current_contract(tmp_path):

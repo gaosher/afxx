@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import re
+from afxx.evidence_files import evidence_type
 
 
 def bounded(value, depth=0):
@@ -102,24 +103,28 @@ def execution(value, full=False, section=None, offset=None, limit=None):
 
 def evidence_list(value, *, full=False):
     """Compact one raw inventory page without changing its pagination cursor."""
-    if full:
+    if "files" not in value:
         return value
-    out = {key: value[key] for key in ("workflow_id", "run", "dump_enabled", "truncated", "next_offset")
-           if key in value}
-    for key in ("errors", "failures"):
+    value = {**value, "files": [{**row, **evidence_type(row.get("path", ""), row.get("size_bytes"))}
+                               for row in value.get("files", [])]}
+    fields = ("workflow_id", "run", "dump_enabled") if full else (
+        "workflow_id", "run", "dump_enabled", "truncated", "next_offset")
+    out = {key: value[key] for key in fields if key in value}
+    if full and value.get("next_offset") is not None:
+        out["next_offset"] = value["next_offset"]
+    for key in (("errors", "failures", "manifests") if full else ("errors", "failures")):
         if value.get(key):
             out[key] = value[key]
     files, associations, identities = [], {}, {}
-    hidden = {"lock_files": 0, "empty_logs": 0}
+    hidden = {"lock_files": 0, "empty_logs": 0, "unsupported_files": 0}
     for source in value.get("files", []):
-        path = source.get("path", "")
-        if path.endswith(".lock"):
-            hidden["lock_files"] += 1
+        if not full and not source["fetchable"]:
+            count = {"lock_file": "lock_files", "empty_log": "empty_logs"}.get(source["reason"], "unsupported_files")
+            hidden[count] += 1
             continue
-        if source.get("size_bytes") == 0 and (path.endswith(".log") or source.get("category") in ("job_log", "replay_log")):
-            hidden["empty_logs"] += 1
-            continue
-        row = {key: source[key] for key in ("path", "category", "size_bytes", "association_state") if key in source}
+        fields = ("path", "size_bytes", "kind", "reason") if full else (
+            "path", "category", "size_bytes", "association_state", "kind", "reader", "fetchable")
+        row = {key: source[key] for key in fields if key in source}
         references = []
         for association in source.get("associations", []):
             item = {key: val for key, val in association.items() if key != "shape_indices" or val}
@@ -134,8 +139,11 @@ def evidence_list(value, *, full=False):
         if references:
             row["association_refs"] = references
         files.append(row)
-    out.update(files=files, associations=associations, returned_file_count=len(files),
-               hidden_file_counts=hidden, full_available=True)
+    out["files"] = files
+    if associations or not full:
+        out["associations"] = associations
+    if not full:
+        out.update(returned_file_count=len(files), hidden_file_counts=hidden, full_available=True)
     return out
 
 
@@ -293,6 +301,7 @@ def operation_result(value):
     keys = ("workflow_id", "operation_id", "job_id", "request_key", "run", "task_type", "state", "phase", "passed", "event", "terminal",
             "issue_id", "round_no", "status", "outcome", "reason", "next_action", "error_code", "error",
             "log", "config", "artifact", "installation_state", "client_coordination", "daemon_running",
+            "target", "update_job_id", "update_state",
             "home", "pid", "reused", "ci_package", "dry_run", "failure_count", "failures", "failures_truncated", "timed_out", "verification", "regression")
     if isinstance(data, dict):
         summary = {k: bounded(data[k]) for k in keys if k in data}
@@ -381,3 +390,20 @@ def client(value, *, full=False):
                       if run.get("state") not in ("stopped", "interrupted", "failed", "completed", "succeeded", "cancelled")]
     result.pop("status", None)
     return result
+
+
+def evidence_tree(value):
+    """Render the directory view for an interactive terminal."""
+    lines = [f"workflow: {value.get('workflow_id')}  run: {value.get('run')}"]
+    for directory in value.get('directories', []):
+        lines.extend(['', directory['path'].rstrip('/') + '/'])
+        for index, node in enumerate(directory['entries']):
+            branch = '└── ' if index == len(directory['entries']) - 1 else '├── '
+            label = (node['name'] + '/  ' + str(node['file_count']) + ' files'
+                     if node['type'] == 'directory' else node['name'] + '  ' + str(node['size_bytes']) + ' B')
+            lines.append(branch + label)
+    if 'next_offset' in value:
+        lines.append('next: --offset ' + str(value['next_offset']))
+    for error in value.get('errors', []):
+        lines.append('error: ' + str(error))
+    return '\n'.join(lines)

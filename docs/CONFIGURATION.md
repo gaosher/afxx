@@ -8,12 +8,12 @@
 afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afxx/config.yaml
 ```
 
-`config init` 在终端中引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受，通常无需再手动编辑配置文件。Python 3.11 由工具自动准备；启用 MLIR 时需提供远端 LLVM/LLD 路径。完整问答流程见[交互式创建配置](#交互式创建配置)。生成的文件保留模板注释，已有文件不会被覆盖；后续需要调整时再编辑配置。私人配置不要纳入版本控制。
+`config init` 在终端中引导填写源码目录、远端环境、构建和软件配置；有默认值的选项可直接回车接受。Python 3.11 由工具自动准备。LLVM/LLD 由远端提供，MLIR 源码构建和专项测试在提交时检查配置。完整问答流程见[交互式创建配置](#交互式创建配置)。生成的文件保留模板注释，已有文件不会被覆盖；私人配置不要纳入版本控制。
 
 默认配置路径为 `~/.config/afxx/config.yaml`，可用 `--config` 覆盖。CLI 与 MCP 按操作读取所需字段：
 
 - `case`、`platform`、`retest list`，以及除 `verify submit` 外的 issue 命令：只校验平台地址、agent_id、本地 token 路径和本地状态目录，不要求 NPU、LLVM、CANN 或 Python 环境配置，也不检查 npussh 登录。
-- `deploy list/status、replay list/status`、`deploy wait`、`env status`、`replay evidence list/read`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
+- `deploy list/status、replay list/status`、`deploy wait`、`env status`、`replay evidence list/fetch`：先通过本地索引定位已有任务，再使用该任务保存的 `config.yaml` 连接原 NPU、读取原目录；不按新版完整配置 schema 重新校验历史文件。运行中任务也属于已有任务。当前配置只提供可选的 `local.state_dir`，默认 `~/.local/state/afxx`；默认配置文件不存在也可查询。自定义状态目录需要用 `--config` 指向含该路径的 YAML，不能从另一目录自动发现记录。
 - 环境操作、新部署、新复跑、client 管理和 `verify submit`：继续使用当前完整配置。查询旧记录不会切换或还原远端运行环境。
 
 已有分组不能通过修改当前配置迁移到另一 NPU 或工作目录后继续提交新轮次；应使用新分组。冻结配置及本地索引用于查询定位，不应删除。提交尚未写出配置时，只能按分组记录的原目标检查状态；找不到本地任务记录时不会猜测当前远端目录。
@@ -48,10 +48,10 @@ afxx config init --source /absolute/path/graph-autofusion --output ~/.config/afx
 | `python_env.state_dir` | `<afxx_root>/workflow-env-state` |
 | `replay.results_dir` | `<afxx_root>/workflow-results` |
 | 编译并行度 | `build.jobs` 配置正整数时直接使用；留空或省略时按远端有效 CPU 核数自动计算，最多 32，失败回退到 8 |
-| `replay.batch_timeout_seconds` / `dump` | 300 / false |
+| `replay.batch_timeout_seconds` | 300 |
 | `sync.include_ignored_paths` / `exclude_paths` | 空列表，相对于源码根目录的精确路径 |
 
-Python 3.11 由工具自动准备；LLVM 和 LLD 仍由远端提供。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
+Python 3.11 由工具自动准备。LLVM 和 LLD 由远端提供给 MLIR 源码构建和专项测试。修改 afxx_root 只影响路径推导；创建新环境应使用新目录，已有 venv 和编译缓存包含绝对路径。
 
 ## 初始化和更新环境
 
@@ -82,6 +82,17 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post2`，venv 内使用 uv 0.11
 
 `tf_env` 配置默认随模板启用，`enabled: true` 时 `afxx env init` 会继续安装独立 TF 环境。`root` 默认 `<afxx_root>/envs/tf`，`python` 指定 Python 3.7.5~3.7.11 解释器，`plugin_whl` 指向匹配 CANN 版本的 `npu_bridge` wheel；aarch64 还需 `tensorflow_whl`。`enabled: false` 关闭。已有配置未包含 `tf_env` 时不会自动安装。
 
+**从平台同步已初始化的环境**
+
+```bash
+afxx env sync --dry-run       # 读取平台配置，检查远端 Python 和 OBS 包信息，不安装
+afxx env sync                 # 交互确认后更新默认环境
+afxx debug env sync           # 更新别名 debug 对应的实例
+```
+
+从 `platform.url` 的公开接口 `GET /api/environment-config` 读取一次配置，不需要登录或发送 token。校验远端 Python 精确版本后，先按 `env update` 更新 Torch、Torch-NPU、Triton、Triton Ascend、CANN Toolkit 和 OPS，再按 `deploy --ci-package` 安装 Graph Autofusion。Triton 基础版本与构建日期组合为 `3.6.0+dev20261202` 这样的 Ascend 版本。当前仅支持 Toolkit 与 OPS 同日、CANN 不降级、流水线 PR 3175。Python 不匹配时停止，不替换解释器。不会回写共享配置或主动升级 AFX。
+
+MCP 使用 `afxx_run(command="env sync", arguments=["--dry-run"])`，通过 `afxx_operation_status` 查询回执。向用户展示目标版本和包更新时间，经确认后将 `--confirm-package <ci_package.confirmation>` 传给同一环境的 `env sync`；目标版本、实例或包身份变化须重新确认。如需关闭占用环境的客户端，获得授权后加 `--stop-client`。CLI 持续等待两个阶段，不支持 `--detach`。更新失败不启动部署；部署失败不撤销已成功的更新，可根据 `update_job_id` 和部署的 `workflow_id`、`run` 分别查询。中断 CLI 不取消已提交的远端任务，但不会继续提交后续阶段。
 `env init` 使用上述版本配置创建环境。`env update` 只使用配置定位目标环境和包源，以已安装环境清单为基础应用显式更新参数，不把配置中的旧版本重新装回去，默认不改写用户配置。
 
 ```bash
@@ -182,7 +193,7 @@ AFXX 使用 AFX 0.13.4+ 的 `afx replay <seed...>`，一次提交整批 seed × 
 
 AFXX workflow_id/run 保存 AFX request_id、队列路径、task/attempt ID、结果摘要和日志。任务关联直接来自 AFX 公共 replay 回执；结果通过 `afx results list <database> --attempt <id>` 精确读取，不再直接读取队列表。
 
-`--dump` 或 `replay.dump: true` 传递给 AFX 逐任务开启采集。使用 `replay evidence list/read --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
+dump 默认关闭，仅由 CLI `--dump` 或 MCP `dump=true` 为本次复跑开启。配置不再接受 `replay.dump`，旧配置需删除该项。使用 `replay evidence list/fetch --workflow-id ID --run N` 按需读取远端产物；不自动复制整个共享 dump 目录。新增或发生文件变化的 worker 目录仅标为候选证据，只有诊断中的明确路径才能关联到 attempt；文件种类及保留期限由 AFX 管理，缺少 IR/kernel 时仍需报告证据缺口。
 
 seed 顺序提交；设备选择和并发由 AFX 管理，AFXX 不接受 `replay.devices` 或 `replay.workers` 配置。编译线程由 AFX 管理，AFXX 不接受 `replay.compile_threads` 配置；batch_timeout_seconds 限制单 seed 提交及等待时间，超时保留回执，不自动重提。
 
@@ -226,11 +237,37 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 
 实际 jobs、资源依据和警告写入 job.log 与构建阶段 status，成功后保存在部署 result.json 的 build_resources 中。不依赖 NPU 卡数，不在构建过程中动态调整；并行度不受内存限制。显式配置时 build_resources.source 为 config；0、负数、布尔值、字符串和小数会被拒绝。
 
+### 一份配置选择多个环境
+
+使用 `npussh@0.2.6`，重复执行 `npussh login` 添加账号，用 `npussh list` 查看账号、环境名和环境 ID。在 `~/.config/afxx/config.yaml` 中使用以下顶层字段：
+
+```yaml
+default_environment: npu1
+environments:
+  npu1: {account: "alice", environment: "train"}
+  npu2: {account: "bob", environment: "train", afxx_root: "/mnt/workspace/afxx-workspace"}
+```
+
+```bash
+afxx npu1 env update --torch-npu 20261201
+afxx npu2 client status
+afxx npu1 deploy --workflow-id F001
+afxx npu1 deploy status --workflow-id F001 --run 1
+```
+
+环境名是本地别名，不能与顶层命令同名。省略前缀使用 `default_environment` 指向的别名，与显式指定该别名共享历史。旧配置未设置 `default_environment` 时继续使用原 `connection` 和原历史目录。命名环境独立指定 `environment`，不继承默认账号。可选 `account` 对应列表第一列，不是 Linux 用户。可选 `afxx_root` 覆盖共享远端根目录。源码、工具链、平台凭据和版本配置共享；`env update` 只操作选中实例，显式 `--save-config` 写回共享版本。
+
+命名环境的历史在 `<local.state_dir>/environments/<env_name>/`。领取、部署、复跑、验证和查询使用相同前缀；同名工作流在不同别名下单独编号。历史记录仍指向提交时的实例。MCP 使用 `env_name="npu1"`，例如 `afxx_client(action="status", env_name="npu1")`；`afxx_operation_status` 仍只需操作 ID。
+
+指定账号或列表包含多个账号时，AFXX 精确匹配环境名、环境 ID 或 DevStage ID，要求选中的环境 ID 在列表中唯一。SSH、文件传输和新任务历史使用解析出的环境 ID。重名、账号无匹配或列表不完整时请检查 `npussh list`。普通离线预演不校验账号；CI 包预览需连接目标。
+
 ### 交互式创建配置
 
-终端执行 `afxx config init`，逐项填写 local.source_dir、connection.environment、afxx_root（默认 /mnt/workspace/afxx-workspace），选择是否启用 MLIR。选择启用后，继续填写 build.llvm_build_dir 和 build.lld_bin；选择关闭则只写 build.enable_mlir: false，不要求 LLVM/LLD，deploy 不传 --enable-mlir，也不注入相关环境变量。旧配置未填写 enable_mlir 时默认 true。
+终端执行 `afxx config init`，填写源码目录后自动读取 `npussh list`，显示账号、环境名、状态和 ID。输入 `2,3` 选择多台实例，回车全选（包括异常实例）。为所选实例逐一设置别名，再选择默认别名，回车默认第一项。`--account` 可限制展示的账号；同一账号存在重名实例时保存环境 ID。列表读取失败时不写文件，可用 `--environment` 指定单个目标跳过列表查询。该模式自动使用合法环境名作为别名，否则使用 `npu1`。
 
-已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是）；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
+随后填写共享的 `afxx_root`（默认 `/mnt/workspace/afxx-workspace`），选择是否启用 MLIR 源码部署构建。LLVM/LLD 路径可以留空。启用 MLIR 的源码部署及 `test --module mlir` 需要 `build.llvm_build_dir` 和 `build.lld_bin`。环境管理、客户端操作等通用命令可使用未配置这两个路径的配置。关闭 MLIR 部署时，也可在初始化命令中显式保存工具链路径供专项测试使用。旧配置未填写 enable_mlir 时默认 true。
+
+已有命令行参数会跳过对应询问。必填项空输入、无效环境名或路径会重新询问；EOF 不写文件，已有配置绝不覆盖。源码目录检查在本机进行；远端路径只做格式检查；选择提供 token 后会连接 NPU 同步凭据。交互填写 GCC bin 目录、Torch 版本、Torch NPU 日期、AFX 版本、Triton Ascend 开关（默认安装）及版本、CANN 安装根目录/日期/OPS/NNAL，以及 agent_id；平台地址沿用默认值，不额外询问。引导镜像统一询问是否配置（默认否），选择是后分别填写 uv wheel 与 CPython 根地址，留空沿用默认源。配置写入后询问是否提供平台 token（默认是），只同步到默认环境，其他环境可运行 `afxx npu2 platform login --sync`；登录或同步失败时配置仍保留，可使用 `afxx platform login --sync` 重试。
 
 交互提示走 stderr，结果 JSON 走 stdout。`config init` 仅通过 CLI 执行，不通过 MCP 调用；脚本可使用非交互参数生成完整配置：
 
@@ -238,10 +275,10 @@ AFX 公共 CLI 暂未暴露完整 AF 加载身份和 NNSmith 源码校验；这�
 afxx config init --non-interactive --source /absolute/path/graph-autofusion \
   --environment DevEnv_example --afxx-root /mnt/workspace/afxx-workspace \
   --mlir --llvm-build-dir /mnt/workspace/llvm --lld-bin /usr/bin/ld.lld-14
-# 非 MLIR 构建使用 --no-mlir，省略两个工具链参数。
+# 关闭 MLIR 部署时改用 --no-mlir。仍可保存两个路径供 MLIR 专项测试使用。
 ```
 
-`--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；参数填齐并通过配置校验后返回 ready=true。ready 仅表示本地配置完整，不代表远端依赖或平台凭据已就绪。
+`--output` 指定新文件位置。非交互仅传 --source 仍可生成待编辑模板，返回 ready=false；通用配置填齐并通过校验后返回 ready=true。LLVM/LLD、远端依赖和平台凭据按所选命令检查。
 
 ### 部署源码覆盖
 
@@ -249,7 +286,7 @@ afxx config init --non-interactive --source /absolute/path/graph-autofusion \
 
 ### GCC 工具链覆盖
 
-可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。
+可选 `build.gcc_bin_dir` 指定远端 gcc/g++ 所在目录，例如 `/mnt/workspace/env/gcc-13.3.0/bin`。AFXX 设置 CC 为该目录的 gcc、CXX 为 g++，同时将该目录前置到 PATH（去除该目录的重复项），使直接调用 gcc/g++ 与 CC/CXX 一致；省略或 null 时保留环境默认值。该项不依赖 MLIR 开关，不安装编译器，也不自动清理 CMake 缓存或检查版本。切换已有 build 的编译器前需清理 build 目录，再重新部署。
 
 ### 初始化引导下载镜像
 
@@ -277,7 +314,7 @@ python_env:
 | 安装或状态目录不可写 | `afxx_root`、`local.state_dir`、`python_env.python_dir`、`python_env.state_dir`；迁移历史任务目录前先核对已有记录 |
 | CANN 路径或驱动动态库缺失 | `cann.install_root`、`cann.driver_library_dirs`；仅在自动探测失败且确认实际路径后覆盖 |
 | 源码同步范围不符 | `sync.include_ignored_paths`、`sync.exclude_paths` |
-| 复跑超时或需要默认采集 dump | `replay.batch_timeout_seconds`、`replay.dump` |
+| 复跑超时 | `replay.batch_timeout_seconds` |
 
 修改配置只影响后续新任务；历史任务查询仍使用冻结配置。不要为绕过校验随意指向另一套 Python/CANN；失败 init 的恢复先确认原任务已结束。
 

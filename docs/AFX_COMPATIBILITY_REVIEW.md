@@ -6,7 +6,7 @@
 
 补充核对本地 AFX `0f688a2`：`afx env versions` 在当前进程环境调用 `collect` 和 `installed_packages`，无需客户端初始化或 daemon。AF-MLIR 与 AF-legacy 使用 pyautofuse 和 codegen 的组合指纹；可选 NPU 后端经 AFX 能力探测后返回，不可用者省略。
 
-AFXX 的环境快照与 `env check` 统一调用该 CLI 并保存 `backend_versions`；verify 使用其中的 `af-mlir` 身份，不再解析 `afx status` 或直接导入 AFX 内部采集函数。部署仍独立核对实际加载库路径、哈希和 MLIR 能力，复跑仍以 attempt 保存的执行环境为准，不用当前版本查询改写历史结果。
+AFXX 的环境快照与 `env check` 统一调用该 CLI 并保存 `backend_versions`。verify 从 `af-legacy` 或 `af-mlir` 读取同一份 Autofuse 公共包身份，两个键同时出现时核对版本和组合哈希。部署独立核对实际加载库路径和哈希，启用 MLIR 时同时检查 MLIR 能力。复跑沿用 attempt 保存的执行环境。
 
 契约测试调用真实 AFX CLI 和指纹逻辑，仅替换硬件探测输入，验证 codegen 单独改变会改变包身份、缺失后端不会产生伪造身份。不代表已完成真实 NPU 端到端验证。
 
@@ -34,7 +34,7 @@ AFXX 的环境快照与 `env check` 统一调用该 CLI 并保存 `backend_versi
 | --- | --- |
 | AFX replay | 支持批量 seed、后端、dump、database、no-upload、device、static-only、perf、等待与批次查询 |
 | AFXX replay / MCP | 暴露 seed/文件、后端、dump、no-upload；私有数据库由 AFXX 分配，等待由批次工作流负责；未开放 device/static-only/perf 和任意 database |
-| 默认后端 | AFXX 显式指定 af-mlir；AFX 自身未指定时读取 client 配置 |
+| 后端选择 | AFXX 提交时要求显式指定后端；直接调用 AFX 时可由 client 配置提供默认值 |
 | dump 路径 | AFX 和 AFXX replay 都没有独立 dump-dir 参数 |
 | 客户端完整关闭/重启 | AFXX 负责等待收尾、调用 daemon stop、确认退出；restart 另更新 local 注册环境，不能描述为直接透传 afx restart |
 | 上传确认 | AFXX 不确认平台上传完成，仅保存 AFX 的上传策略 |
