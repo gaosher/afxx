@@ -152,6 +152,20 @@ if [[ "$ARCH" == "aarch64" ]]; then
   [[ -n "$TF_WHL" ]] || die "aarch64 requires --tensorflow-whl (compile TensorFlow 1.15 per the Ascend doc; HDF5 1.10.5 + h5py==2.8.0 are also required)."
   [[ -f "$TF_WHL" ]] || die "TensorFlow wheel not found: $TF_WHL"
   log "installing aarch64 TensorFlow prerequisites"
+  # h5py==2.8.0 on aarch64 may build from source and needs HDF5 headers.
+  # Use the same conda that provides Python to install an isolated HDF5 prefix.
+  HDF5_PREFIX="$ROOT/hdf5"
+  if [[ ! -f "$HDF5_PREFIX/include/hdf5.h" ]]; then
+    log "installing HDF5 1.10.5 headers/libraries into $HDF5_PREFIX"
+    if [[ -d "$HDF5_PREFIX/conda-meta" ]]; then
+      run conda install -y -p "$HDF5_PREFIX" -c conda-forge hdf5=1.10.5
+    else
+      run conda create -y -p "$HDF5_PREFIX" -c conda-forge hdf5=1.10.5
+    fi
+  fi
+  export HDF5_DIR="$HDF5_PREFIX"
+  export CPATH="$HDF5_PREFIX/include${CPATH:+:$CPATH}"
+  export LD_LIBRARY_PATH="$HDF5_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "Cython<3" wheel numpy
   run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "h5py==2.8.0"
   run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "$TF_WHL" "protobuf<3.21"
@@ -164,6 +178,9 @@ else
     run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "tensorflow-cpu==1.15" "protobuf<3.21"
   fi
 fi
+
+# test-dev libs use these packages for logs, CSV/XLSX and result analysis.
+run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" openpyxl pandas decorator psutil scipy sympy attrs
 
 # --- verify TensorFlow -------------------------------------------------------
 if [[ "$DRY_RUN" == "1" ]]; then

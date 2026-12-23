@@ -92,6 +92,8 @@ STABLE_REQUIREMENTS = [
     "wheel",
     "packaging",
     "numpy",
+    "openpyxl",
+    "pandas",
     "sympy",
     "attrs>=23",
     "decorator>=5.1",

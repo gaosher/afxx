@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 from afxx import common as workflow_common
@@ -36,6 +37,9 @@ def install(c, job):
     env = dict(os.environ)
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "PIP_TARGET", "PIP_PREFIX", "PIP_USER"):
         env.pop(key, None)
+    conda_bin = Path("/opt/conda/bin")
+    if not shutil.which("conda") and (conda_bin / "conda").is_file():
+        env["PATH"] = str(conda_bin) + os.pathsep + env.get("PATH", "")
     workflow_common.phase(job, "tf_environment")
     workflow_common.run(argv, env=env)
     manifest = root / "env.json"
