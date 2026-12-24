@@ -257,12 +257,25 @@ def normalize_config(raw):
             "plugin_dir": None,
             "index_url": None,
         }
+    if "agent_cli" in raw:
+        defaults["agent_cli"] = {
+            "enabled": True,
+            "root": under("agent-cli"),
+            "provider": "cannbot",
+            "model": None,
+            "timeout_seconds": 300,
+            "cannbot_version": "1.2.3",
+            "codex_version": "0.167.2",
+            "npm_registry": None,
+        }
     c = merge_config(defaults, raw)
     if "tf_env" in c:
         if c["tf_env"]["root"] is None:
             c["tf_env"]["root"] = under("envs/tf")
         if c["tf_env"]["plugin_dir"] is None and c["tf_env"]["root"]:
             c["tf_env"]["plugin_dir"] = str(Path(c["tf_env"]["root"]) / "tfplugin")
+    if "agent_cli" in c and c["agent_cli"]["root"] is None:
+        c["agent_cli"]["root"] = under("agent-cli")
     if c["connection"]["account"] is None:
         c["connection"].pop("account")
     if "python_env" in c:
@@ -442,7 +455,7 @@ def validate_config(c):
         set(FIELDS) | {"schema_version"} <= set(c)
         and set(c)
         <= set(FIELDS)
-        | {"schema_version", "python_env", "cann", "environment_lock", "platform", "tf_env"}
+        | {"schema_version", "python_env", "cann", "environment_lock", "platform", "tf_env", "agent_cli"}
         and type(c["schema_version"]) is int
         and c["schema_version"] == 1,
         "invalid configuration schema",
@@ -539,6 +552,48 @@ def validate_config(c):
                 and not parsed.query
                 and not parsed.fragment,
                 "tf_env.index_url must be HTTPS without credentials/query/fragment",
+            )
+    if "agent_cli" in c:
+        agent = c["agent_cli"]
+        workflow_common.require(
+            isinstance(agent, dict)
+            and set(agent) == {"enabled", "root", "provider", "model", "timeout_seconds",
+                               "cannbot_version", "codex_version", "npm_registry"},
+            "invalid agent_cli configuration",
+        )
+        workflow_common.require(type(agent["enabled"]) is bool, "agent_cli.enabled must be boolean")
+        workflow_common.require(
+            isinstance(agent["root"], str)
+            and re.fullmatch(r"/[A-Za-z0-9_./+\-]+", agent["root"])
+            and ".." not in Path(agent["root"]).parts
+            and len(Path(agent["root"]).parts) > 2,
+            "invalid agent_cli.root",
+        )
+        workflow_common.require(agent["provider"] in {"cannbot", "codex"},
+                                "agent_cli.provider must be cannbot or codex")
+        workflow_common.require(
+            agent["model"] is None
+            or isinstance(agent["model"], str) and 1 <= len(agent["model"].strip()) <= 256,
+            "agent_cli.model must be null or a nonempty model name",
+        )
+        workflow_common.require(
+            type(agent["timeout_seconds"]) in (int, float)
+            and math.isfinite(agent["timeout_seconds"])
+            and 1 <= agent["timeout_seconds"] <= 3600,
+            "agent_cli.timeout_seconds must be in 1..3600",
+        )
+        for key in ("cannbot_version", "codex_version"):
+            workflow_common.require(
+                isinstance(agent[key], str) and re.fullmatch(r"[0-9A-Za-z_.+\-]+", agent[key]),
+                "invalid " + key,
+            )
+        if agent["npm_registry"] is not None:
+            parsed = urllib.parse.urlsplit(agent["npm_registry"])
+            workflow_common.require(
+                parsed.scheme == "https" and parsed.hostname
+                and not parsed.username and not parsed.password
+                and not parsed.query and not parsed.fragment,
+                "agent_cli.npm_registry must be HTTPS without credentials/query/fragment",
             )
     local = Path(c["local"]["source_dir"]).resolve()
     workflow_common.require(

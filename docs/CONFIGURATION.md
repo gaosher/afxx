@@ -82,6 +82,32 @@ Python 环境锁包含 `nnsmith-autofusex==0.1.2.post2`，venv 内使用 uv 0.11
 
 `tf_env` 配置默认随模板启用，`enabled: true` 时 `afxx env init` 会继续安装独立 TF 环境。`root` 默认 `<afxx_root>/envs/tf`，`python` 指定 Python 3.7.5~3.7.11 解释器，`plugin_whl` 指向匹配 CANN 版本的 `npu_bridge` wheel；aarch64 还需 `tensorflow_whl`。`enabled: false` 关闭。已有配置未包含 `tf_env` 时不会自动安装。
 
+### Agent CLI 安装
+
+`agent_cli` 配置默认随模板启用，`env init/update` 会在远端同时安装 CANNBot 和 Codex，安装过程只依赖 Node.js/npm，不读取 TF/PyTorch 选择，也不受用例执行或问题回归开关控制。两个 CLI 使用独立的 `<afxx_root>/agent-cli/node_modules`，不写入框架 venv。
+
+```yaml
+agent_cli:
+  enabled: true
+  root: null                 # 默认 <afxx_root>/agent-cli
+  provider: cannbot          # 客户端默认 CLI；也可设为 codex
+  model: null                # CANNBot 默认 cannbot/auto；Codex 默认使用 CLI 当前模型
+  timeout_seconds: 300
+  cannbot_version: "1.2.3"
+  codex_version: "0.167.2"
+  npm_registry: null         # 可选 HTTPS 镜像
+```
+
+安装器校验两个 npm 包的实际版本和二进制路径，写入 `agent-cli.json`；相同版本重复执行不会重新安装。`provider` 只更新 `~/.local/share/autofusex/agent.json` 中默认使用的 CLI，不会重复安装另一个包。已有配置缺少 `agent_cli` 时保持不安装，`enabled: false` 明确关闭。
+
+只安装/检查 Agent CLI、不更新任何框架组件：
+
+```bash
+afxx env update --agent-cli
+```
+
+`env check` 的环境快照包含两个 CLI 的安装状态，但不会为检查而调用付费模型。模型凭证继续由 CLI 本机登录态或安全环境管理，不进入 afxx 配置、任务快照或日志。AFX Worker 启动后再执行最小模型探测。
+
 **从平台同步已初始化的环境**
 
 ```bash

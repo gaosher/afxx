@@ -51,6 +51,18 @@ tf_env:
   tensorflow_whl: null  # aarch64 必填；x86_64 可留空，从 pip 安装 tensorflow-cpu==1.15
   index_url: null  # 可选 HTTPS pip 镜像
 
+# CANNBot/Codex CLI 独立安装；不依赖 TF/PyTorch，也不受执行/回归开关控制。
+# 默认随 env init/update 安装两个 CLI；已有配置缺少此节时保持不安装。
+agent_cli:
+  enabled: true
+  root: null  # 默认 <afxx_root>/agent-cli，npm 包和 node_modules 均位于此处
+  provider: "cannbot"  # 客户端默认 CLI：cannbot 或 codex；两个 CLI 都会安装
+  model: null  # null：CANNBot 使用 cannbot/auto；Codex 使用 CLI 当前默认模型
+  timeout_seconds: 300
+  cannbot_version: "1.2.3"
+  codex_version: "0.167.2"
+  npm_registry: null  # 可选 HTTPS npm 镜像；凭证不写入此配置
+
 # replay 的设备选择和并发由 AFX 管理。
 
 # 默认接入 AFX 平台；无 token 且只需环境/部署时，可删除或注释整个 platform 节。

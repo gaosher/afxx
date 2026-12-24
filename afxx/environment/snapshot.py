@@ -67,6 +67,12 @@ def capture(c, job=None):
             report["af"] = runtime.probe(c, env, job)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             report["errors"].append({"component": "af", "error": str(error)})
+    if c.get("agent_cli"):
+        from afxx.environment import agent_cli
+        try:
+            report["agent_cli"] = agent_cli.inspect(c)
+        except Exception as error:
+            report["errors"].append({"component": "agent_cli", "error": str(error)})
     if job is not None:
         common.write(Path(job) / "environment.json", report)
     return report

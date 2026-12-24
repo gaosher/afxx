@@ -875,8 +875,8 @@ def install(c, job):
 def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
     workflow_common.require_code(bool(selection), "INVALID_ARGUMENT",
-                                 "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
-    workflow_common.require_code(not set(selection) - {"torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "triton"},
+                                 "请指定具体组件：--agent-cli、--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
+    workflow_common.require_code(not set(selection) - {"agent_cli", "torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "triton"},
                                  "INVALID_ARGUMENT", "unknown update component")
     if "triton" in selection:
         workflow_common.require_code("triton_ascend" in selection and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", selection["triton"]),
@@ -1041,6 +1041,8 @@ print(json.dumps(out))
 
 def update(c, job, selection):
     selection = validate_selection(selection)
+    if set(selection) == {"agent_cli"}:
+        return
     marker = state_path(c)
     require(marker.is_file(), "update only accepts environments created by this installer")
     before = workflow_common.read(marker)
@@ -1157,6 +1159,7 @@ def main():
     parser.add_argument("--config", required=True)
     for name in ("torch", "torch-npu", "afx", "triton-ascend", "cann"):
         parser.add_argument("--" + name)
+    parser.add_argument("--agent-cli", action="store_true")
     parser.add_argument("--ops", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -1237,7 +1240,13 @@ def execute_environment(c, job, mode, component):
                 if component and component.get("cann"):
                     workflow_runtime.check_idle(c["runtime"]["install_root"])
                 update(c, job, component or {})
-            if mode == "update" and not (set(component or {}) & {"torch", "torch_npu", "afx", "triton_ascend"}):
+            # Agent CLIs are independent of the selected framework/component.
+            # Existing configs without agent_cli deliberately remain unchanged.
+            from afxx.environment import agent_cli
+            agent_cli.install(c, job)
+            if mode == "update" and set(component or {}) == {"agent_cli"}:
+                pass  # CLI-only installation does not read or freeze framework manifests.
+            elif mode == "update" and not (set(component or {}) & {"torch", "torch_npu", "afx", "triton_ascend"}):
                 # A CANN-only update must not require or claim a refreshed Python lock.
                 frozen = copy.deepcopy(c)
                 frozen.pop("environment_lock", None)
