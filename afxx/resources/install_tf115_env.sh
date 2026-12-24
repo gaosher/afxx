@@ -179,6 +179,10 @@ else
   fi
 fi
 
+# TF test-dev cases import libs.autofuse_gen.opinfo, whose shared op definitions
+# import torch; install the CPU torch package required by those shared libraries.
+run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "torch==1.11.0"
+
 # test-dev libs use these packages for logs, CSV/XLSX and result analysis.
 run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" openpyxl pandas decorator psutil scipy sympy attrs
 
@@ -189,7 +193,9 @@ else
   log "verifying TensorFlow"
   "$VENV_PY" - <<'PY'
 import tensorflow as tf
+import torch
 print(f"[tf115] TensorFlow {tf.__version__}")
+print(f"[tf115] torch {torch.__version__}")
 result = tf.reduce_sum(tf.random.normal([1000, 1000]))
 print(f"[tf115] smoke result: {result}")
 PY
@@ -230,13 +236,14 @@ export TFPLUGIN_INSTALL_PATH="$TFPLUGIN_DIR"
 export PYTHONPATH="$TFPLUGIN_DIR\${PYTHONPATH:+:\$PYTHONPATH}"
 EOF
   "$VENV_PY" - "$ROOT" "$VENV_PY" "$TFPLUGIN_DIR" "$PLUGIN_WHL" "$ARCH" "$CANN_ROOT" "$PLUGIN_STATUS" <<'PY'
-import json, sys, tensorflow as tf
+import json, sys, tensorflow as tf, torch
 root, python, plugin_dir, plugin_whl, arch, cann_root, plugin_status = sys.argv[1:]
 data = {
     "profile": "tf",
     "framework": "TF",
     "python": python,
     "tensorflow": tf.__version__,
+    "torch": torch.__version__,
     "tf_plugin_dir": plugin_dir,
     "tf_plugin_wheel": plugin_whl or None,
     "tf_plugin_status": plugin_status,
@@ -252,5 +259,5 @@ else
   log "[dry-run] would write $ENV_SH and $MANIFEST"
 fi
 
-log "done: root=$ROOT python=$VENV_PY tensorflow=1.15 plugin=$PLUGIN_STATUS"
+log "done: root=$ROOT python=$VENV_PY tensorflow=1.15 torch=1.11 plugin=$PLUGIN_STATUS"
 log "load env with: source $ENV_SH"

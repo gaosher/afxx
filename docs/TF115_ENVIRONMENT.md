@@ -41,10 +41,10 @@ scripts/install_tf115_env.sh --root /tmp/afxx-tf115 --skip-plugin --dry-run
 
 ## 产物
 
-- `<root>/venv/`：独立 Python 3.7 虚拟环境（`tensorflow-cpu==1.15`、`protobuf<3.21` 等）
+- `<root>/venv/`：独立 Python 3.7 虚拟环境（`tensorflow-cpu==1.15`、`torch==1.11.0`、`protobuf<3.21` 等；torch 用于 test-dev 共享库导入，避免 TF 用例报缺 torch）
 - `<root>/tfplugin/`：TF Adapter（`npu_bridge`）安装目录
 - `<root>/env.sh`：导出 `AFXX_TF_PROFILE=tf`、`AFXX_TF_PYTHON`、`TFPLUGIN_INSTALL_PATH`、`PYTHONPATH`
-- `<root>/env.json`：profile、Python、TensorFlow 版本、插件路径、架构、CANN 路径等清单
+- `<root>/env.json`：profile、Python、TensorFlow/torch 版本、插件路径、架构、CANN 路径等清单
 
 ## 参考文档
 

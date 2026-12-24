@@ -72,3 +72,10 @@ def test_tf_installer_is_in_frozen_runtime_bundle(cfg):
 
 def pytest_fail(message):
     raise AssertionError(message)
+
+
+def test_tf_installer_includes_torch_for_testdev_shared_libs():
+    script = Path("afxx/resources/install_tf115_env.sh").read_text()
+    assert '"torch==1.11.0"' in script
+    assert "import torch" in script
+    assert '"torch": torch.__version__' in script
