@@ -673,7 +673,7 @@ print(json.dumps(result))
 def environment_check(c):
     local_preflight("status", False, c["connection"])
     modules = ("__init__.py", "common.py", "environment/__init__.py",
-               "environment/runtime.py", "environment/snapshot.py")
+               "environment/runtime.py", "environment/snapshot.py", "environment/agent_cli.py")
     bootstrap = """import base64,json,sys,tempfile,zipfile,io,contextlib
 with tempfile.TemporaryDirectory(prefix='afxx-env-check-') as directory:
     zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.argv[1]))).extractall(directory)

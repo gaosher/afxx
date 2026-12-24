@@ -16,7 +16,7 @@ def require(condition, code, message, data=None):
 
 def occupants(c, selection):
     busy = {}
-    paths = [c['runtime']['venv_dir']]
+    paths = [] if set(selection) == {'agent_cli'} else [c['runtime']['venv_dir']]
     if selection.get('cann'):
         paths.append(c['runtime']['install_root'])
     for path in paths:
