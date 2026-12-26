@@ -781,10 +781,11 @@ def installed_cann(c, job):
 def install(c, job):
     p = c["python_env"]
     target = Path(c["runtime"]["venv_dir"])
-    require(
-        not target.exists() and not target.is_symlink(),
-        "install requires a new, nonexistent venv directory",
-    )
+    if target.exists() or target.is_symlink():
+        raise workflow_common.WorkflowError(
+            "VENV_EXISTS",
+            "目标 venv 已存在：" + str(target) + "；env init 仅用于创建新环境，请改用 afxx env update 更新已有环境，或更换 afxx_root 后重新 init。",
+        )
     if state_path(c).is_file():
         previous = workflow_common.read(state_path(c))
         require(
@@ -1058,7 +1059,12 @@ def update(c, job, selection):
     tf_update = bool(selection.get("tf"))
     if tf_update:
         tf_settings = c.get("tf_env")
-        require(bool(tf_settings and tf_settings.get("enabled")), "tf_env 未启用，请先配置 tf_env 或运行 afxx env init")
+        if not (tf_settings and tf_settings.get("enabled")):
+            raise workflow_common.WorkflowError(
+                "TF_ENV_DISABLED",
+                "tf_env 未启用：请在配置中添加 tf_env（enabled: true；plugin_whl 指向匹配 CANN 的 npu_bridge wheel，"
+                "aarch64 还需 tensorflow_whl）后重试 afxx env update --tf。",
+            )
     python_update = bool(set(selection) & {"torch", "torch_npu", "afx", "triton_ascend"})
     if python_update:
         require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
@@ -1268,9 +1274,10 @@ def execute_environment(c, job, mode, component):
                 )
             workflow_common.update_record(job / "result.json", state="success")
         except BaseException as error:
-            workflow_common.update_record(
-                job / "result.json", state="failed", error=str(error)
-            )
+            failure = {"state": "failed", "error": str(error)}
+            if isinstance(error, workflow_common.WorkflowError):
+                failure.update(error_code=error.code, error_details=error.data)
+            workflow_common.update_record(job / "result.json", **failure)
             raise
     print("Environment ready: " + c["runtime"]["venv_dir"])
     return 0
