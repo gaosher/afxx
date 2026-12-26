@@ -585,3 +585,21 @@ def test_update_uses_normalized_workspace_and_freezes_paths(cfg, tmp_path, monke
 def test_legacy_workspace_can_be_tmp():
     from pathlib import Path
     assert common.remote_workspace({'remote':{'state_dir':'/tmp/state'}}) == Path('/tmp')
+
+
+def test_tf_update_without_config_section_uses_defaults(env_cfg, tmp_path, monkeypatch):
+    from afxx.environment import tf_env
+    before, job = managed(env_cfg, tmp_path)
+    assert 'tf_env' not in env_cfg
+    monkeypatch.setattr(env, 'packages', lambda c: before['packages'])
+    seen = []
+    monkeypatch.setattr(tf_env, 'install', lambda c, job, **kw: seen.append((c, kw)))
+    env.update(env_cfg, job, {'tf': True})
+    assert 'tf_env' not in env_cfg
+    assert seen and seen[0][1] == {'upgrade': True}
+    settings = seen[0][0]['tf_env']
+    root = Path(env_cfg['runtime']['venv_dir']).parent / 'envs/tf'
+    assert settings['enabled'] is True
+    assert settings['root'] == str(root)
+    assert settings['plugin_dir'] == str(root / 'tfplugin')
+    assert common.read(job / 'result.json')['components'] == ['tf']
