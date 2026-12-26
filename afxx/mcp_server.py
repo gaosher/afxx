@@ -164,7 +164,7 @@ def prepare(command, arguments, config, default_config):
 
 def create_server(default_config=None):
     server = FastMCP("AFXX", instructions=(
-        "Use env_name to select an alias in environments for all calls in a workflow. Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest] and --cann DATE|latest [--ops]; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
+        "Use env_name to select an alias in environments for all calls in a workflow. Prefer typed tools; afxx_run is for commands without a typed tool. env update accepts explicit --afx VERSION|latest, --torch-npu DATE|latest, --torch VERSION, --triton-ascend [VERSION|latest], --cann DATE|latest [--ops], --tf and --agent-cli; at least one component selector is required. --ops requires --cann. Optional --save-config writes resolved versions to the submitted config on successful status completion. Read afxx_help before constructing unfamiliar CLI arguments. Long commands return a local "
         "invocation receipt: query afxx_operation_status with the returned operation_id for the CLI result. env init/update/sync allocate IDs automatically; env check returns directly without a receipt. Do not supply workflow_id or operation_id for env commands. "
         "A completed invocation is not necessarily a completed remote job. Use afxx_run(command='env status', arguments=['--job-id', ID]) for environment tasks; use business status tools such as "
         "afxx_verify(action=status) next. Replay returns workflow_id/run directly; query replay status, not operation_status. Disconnecting does not cancel a submitted invocation. "
@@ -186,8 +186,8 @@ def create_server(default_config=None):
             if not keys:
                 arguments += ["--request-key", request_key]
         if command == "env update" and not any(arg.split("=", 1)[0] in
-                {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops"} for arg in arguments):
-            return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx"))
+                {"--afx", "--torch-npu", "--torch", "--triton-ascend", "--cann", "--ops", "--tf", "--agent-cli"} for arg in arguments):
+            return tool_result(envelope(command, "INVALID_ARGUMENT", "请指定具体组件：--afx、--torch-npu、--torch、--triton-ascend、--cann、--ops、--tf 或 --agent-cli；例如 afxx env update --afx"))
         environment_command = command in ("env init", "env update", "env sync", "env check")
         current_verify = command == "verify submit" and not any(
             arg in ("--job-id", "--job") or arg.startswith(("--job-id=", "--job=")) for arg in arguments)

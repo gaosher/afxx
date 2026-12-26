@@ -15,7 +15,7 @@ from pathlib import Path
 from afxx import common as workflow_common
 
 
-def install(c, job):
+def install(c, job, *, upgrade=False):
     settings = c.get("tf_env")
     if not settings or not settings["enabled"]:
         return {"state": "skipped"}
@@ -34,6 +34,8 @@ def install(c, job):
         if value:
             argv.extend([flag, value])
     argv.extend(["--cann-root", str(Path(c["runtime"]["install_root"]).resolve())])
+    if upgrade:
+        argv.append("--upgrade")
     env = dict(os.environ)
     for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "PIP_TARGET", "PIP_PREFIX", "PIP_USER"):
         env.pop(key, None)
