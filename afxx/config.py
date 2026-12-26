@@ -255,7 +255,7 @@ def normalize_config(raw):
             "tensorflow_whl": None,
             "plugin_whl": None,
             "plugin_dir": None,
-            "index_url": None,
+            "index_url": package_source("python_index"),
         }
     if "agent_cli" in raw:
         defaults["agent_cli"] = {
@@ -274,6 +274,8 @@ def normalize_config(raw):
             c["tf_env"]["root"] = under("envs/tf")
         if c["tf_env"]["plugin_dir"] is None and c["tf_env"]["root"]:
             c["tf_env"]["plugin_dir"] = str(Path(c["tf_env"]["root"]) / "tfplugin")
+        if c["tf_env"]["index_url"] is None:
+            c["tf_env"]["index_url"] = package_source("python_index")
     if "agent_cli" in c and c["agent_cli"]["root"] is None:
         c["agent_cli"]["root"] = under("agent-cli")
     if c["connection"]["account"] is None:

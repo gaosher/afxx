@@ -12,6 +12,7 @@ def test_tf_init_template_enables_isolated_profile(tmp_path):
     assert c["tf_env"]["enabled"] is True
     assert c["tf_env"]["root"] == "/mnt/work/envs/tf"
     assert c["tf_env"]["plugin_dir"] == "/mnt/work/envs/tf/tfplugin"
+    assert c["tf_env"]["index_url"] == config.package_source("python_index")
 
 
 def test_tf_installer_invokes_independent_profile(tmp_path, monkeypatch, cfg):
@@ -79,3 +80,11 @@ def test_tf_installer_includes_torch_for_testdev_shared_libs():
     assert '"torch==1.11.0"' in script
     assert "import torch" in script
     assert '"torch": torch.__version__' in script
+
+
+def test_tf_installer_has_network_resilience_defaults():
+    script = Path("afxx/resources/install_tf115_env.sh").read_text()
+    assert "repo.huaweicloud.com/repository/pypi/simple" in script
+    assert '--timeout "${PIP_TIMEOUT:-60}"' in script
+    assert '--retries "${PIP_RETRIES:-5}"' in script
+    assert "unset PYTHONPATH PYTHONHOME" in script

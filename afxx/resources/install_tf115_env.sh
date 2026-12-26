@@ -65,7 +65,7 @@ PYTHON_BIN=""
 TF_WHL=""
 PLUGIN_WHL=""
 TFPLUGIN_DIR=""
-INDEX_URL="${PIP_INDEX_URL:-}"
+INDEX_URL="${PIP_INDEX_URL:-https://repo.huaweicloud.com/repository/pypi/simple}"
 CANN_ROOT=""
 DRY_RUN=0
 SKIP_PLUGIN=0
@@ -89,6 +89,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid --root: $ROOT"
+# Keep the isolated TF profile independent of the caller's CANN/Python env.
+unset PYTHONPATH PYTHONHOME PIP_TARGET PIP_PREFIX PIP_USER
 TFPLUGIN_DIR="${TFPLUGIN_DIR:-$ROOT/tfplugin}"
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -142,7 +144,7 @@ if [[ ! -x "$VENV/bin/python" ]]; then
   run "$PYTHON_BIN" -m venv "$VENV"
 fi
 VENV_PY="$VENV/bin/python"
-PIP_ARGS=(--disable-pip-version-check)
+PIP_ARGS=(--disable-pip-version-check --timeout "${PIP_TIMEOUT:-60}" --retries "${PIP_RETRIES:-5}")
 [[ -n "$INDEX_URL" ]] && PIP_ARGS+=(-i "$INDEX_URL")
 
 run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" --upgrade "pip<24" "setuptools<60" wheel
