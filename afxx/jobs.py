@@ -721,7 +721,7 @@ def submit_environment(c, request, dry_run):
         from afxx.environment.python import validate_selection
         updates = validate_selection(request.get('updates', {}))
         components = [name.replace('_', '-').upper() for name in
-                      ('torch', 'torch_npu', 'afx', 'triton_ascend', 'cann', 'ops') if name in updates]
+                      ('torch', 'torch_npu', 'afx', 'triton_ascend', 'cann', 'ops', 'tf', 'agent_cli') if name in updates]
         prefix += '-'.join(components) + '-'
     state = Path(c['local']['state_dir'])
     with workflow_common.lock(state / 'environment-id.lock'):

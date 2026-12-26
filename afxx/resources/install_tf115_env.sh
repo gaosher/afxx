@@ -39,6 +39,7 @@ Options:
   --cann-root DIR             Optional CANN install root to record/check.
   --skip-plugin               Skip TF Adapter installation (CPU-only local test).
   --force                     Recreate <root>/venv and <root>/tfplugin.
+  --upgrade                   Reinstall TensorFlow and the TF Adapter wheel in place.
   --dry-run                   Print actions without executing them.
   -h, --help                  Show this help.
 
@@ -70,6 +71,7 @@ CANN_ROOT=""
 DRY_RUN=0
 SKIP_PLUGIN=0
 FORCE=0
+UPGRADE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -82,6 +84,7 @@ while [[ $# -gt 0 ]]; do
     --cann-root) CANN_ROOT="${2:?--cann-root requires a value}"; shift 2 ;;
     --skip-plugin) SKIP_PLUGIN=1; shift ;;
     --force) FORCE=1; shift ;;
+    --upgrade) UPGRADE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1 (use --help)" ;;
@@ -170,14 +173,30 @@ if [[ "$ARCH" == "aarch64" ]]; then
   export LD_LIBRARY_PATH="$HDF5_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "Cython<3" wheel numpy
   run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "h5py==2.8.0"
-  run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "$TF_WHL" "protobuf<3.21"
+  if [[ "$UPGRADE" == "1" ]]; then
+    run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" --force-reinstall --no-deps "$TF_WHL"
+    run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "protobuf<3.21"
+  else
+    run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "$TF_WHL" "protobuf<3.21"
+  fi
 else
   if [[ -n "$TF_WHL" ]]; then
     [[ -f "$TF_WHL" ]] || die "TensorFlow wheel not found: $TF_WHL"
-    run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "$TF_WHL" "protobuf<3.21"
+    if [[ "$UPGRADE" == "1" ]]; then
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" --force-reinstall --no-deps "$TF_WHL"
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "protobuf<3.21"
+    else
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "$TF_WHL" "protobuf<3.21"
+    fi
   else
-    log "installing tensorflow-cpu==1.15"
-    run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "tensorflow-cpu==1.15" "protobuf<3.21"
+    if [[ "$UPGRADE" == "1" ]]; then
+      log "upgrading tensorflow-cpu==1.15"
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" --force-reinstall --no-deps "tensorflow-cpu==1.15"
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "protobuf<3.21"
+    else
+      log "installing tensorflow-cpu==1.15"
+      run "$VENV_PY" -m pip install "${PIP_ARGS[@]}" "tensorflow-cpu==1.15" "protobuf<3.21"
+    fi
   fi
 fi
 

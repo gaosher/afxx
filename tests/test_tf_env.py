@@ -88,3 +88,25 @@ def test_tf_installer_has_network_resilience_defaults():
     assert '--timeout "${PIP_TIMEOUT:-60}"' in script
     assert '--retries "${PIP_RETRIES:-5}"' in script
     assert "unset PYTHONPATH PYTHONHOME" in script
+
+
+def test_tf_update_selection_and_upgrade_flag(tmp_path, monkeypatch, cfg):
+    from afxx.environment import python as env_python
+    assert env_python.validate_selection({'tf': True}) == {'tf': True}
+    root = tmp_path / 'tf'
+    cfg['tf_env'] = {
+        'enabled': True, 'root': str(root), 'python': '/usr/bin/python3.7',
+        'tensorflow_whl': None, 'plugin_whl': '/packages/npu_bridge-1.15.0.whl',
+        'plugin_dir': str(root / 'tfplugin'), 'index_url': None,
+    }
+    calls = []
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / 'env.json').write_text(json.dumps({
+            'profile': 'tf', 'framework': 'TF',
+            'python': str(root / 'venv' / 'bin' / 'python'), 'tensorflow': '1.15',
+        }))
+    monkeypatch.setattr(tf_env.workflow_common, 'run', fake_run)
+    tf_env.install(cfg, tmp_path, upgrade=True)
+    assert '--upgrade' in calls[0]

@@ -262,6 +262,7 @@ def parse_arguments():
             cmd.add_argument("--afx", nargs="?", const="latest", help="AFX 版本或 latest；省略值默认 latest")
             cmd.add_argument("--cann", nargs="?", const="latest", help="Toolkit 发布日期 YYYYMMDD 或 latest；省略值默认 latest")
             cmd.add_argument("--ops", action="store_true", help="同时更新同批次 OPS，必须与 --cann 一起使用")
+            cmd.add_argument("--tf", action="store_true", help="使用 tf_env 配置刷新独立 TensorFlow 1.15 环境")
             cmd.add_argument("--agent-cli", action="store_true", help="仅安装/更新 agent_cli 配置的 CANNBot 和 Codex，不更新框架")
         if name == "issue-preview":
             cmd.add_argument(
@@ -438,7 +439,7 @@ def main():
     if args.command == "update":
         from afxx.environment.python import validate_selection
         updates = validate_selection({key: getattr(args, key) for key in
-                                       ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "agent_cli")})
+                                       ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "tf", "agent_cli")})
     if args.command in ("skills-install", "skills-upgrade"):
         from afxx.skills import install
         return install(upgrade=args.command == "skills-upgrade", agent=args.agent,

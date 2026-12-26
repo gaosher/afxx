@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import time
 import uuid
 
@@ -273,3 +274,4 @@ def phase(job, name, **extra):
             **extra,
         },
     )
+    print(f"[phase] {name}", file=sys.stderr, flush=True)

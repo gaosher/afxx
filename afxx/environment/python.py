@@ -875,9 +875,11 @@ def install(c, job):
 def validate_selection(selection):
     selection = {k: v for k, v in selection.items() if v is not None and v is not False}
     workflow_common.require_code(bool(selection), "INVALID_ARGUMENT",
-                                 "请指定具体组件：--agent-cli、--afx、--torch-npu、--torch、--triton-ascend 或 --cann；例如 afxx env update --afx")
-    workflow_common.require_code(not set(selection) - {"agent_cli", "torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "triton"},
+                                 "请指定具体组件：--agent-cli、--afx、--torch-npu、--torch、--triton-ascend、--cann 或 --tf；例如 afxx env update --afx")
+    workflow_common.require_code(not set(selection) - {"agent_cli", "torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "tf", "triton"},
                                  "INVALID_ARGUMENT", "unknown update component")
+    if "tf" in selection:
+        selection["tf"] = True
     if "triton" in selection:
         workflow_common.require_code("triton_ascend" in selection and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", selection["triton"]),
                                      "INVALID_ARGUMENT", "triton requires an exact version and triton_ascend")
@@ -1053,6 +1055,10 @@ def update(c, job, selection):
     actual = packages(c)
     workflow_common.update_record(job / "result.json", installed={
         "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex", "triton-ascend")}, "cann": before["cann"]})
+    tf_update = bool(selection.get("tf"))
+    if tf_update:
+        tf_settings = c.get("tf_env")
+        require(bool(tf_settings and tf_settings.get("enabled")), "tf_env 未启用，请先配置 tf_env 或运行 afxx env init")
     python_update = bool(set(selection) & {"torch", "torch_npu", "afx", "triton_ascend"})
     if python_update:
         require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
@@ -1092,8 +1098,8 @@ def update(c, job, selection):
         release = cann_plan["release"] if cann_plan else before["cann"]["release"]
         require(all(item["release"] == release for item in components),
                 "--save-config cannot represent mixed CANN component releases; include --ops or omit --save-config")
-    workflow_common.update_record(job / "result.json", components=[*changed, *(["cann", "ops"] if selection.get("ops") else ["cann"] if cann_plan else [])])
-    if not changed and not cann_plan:
+    workflow_common.update_record(job / "result.json", components=[*changed, *(["cann", "ops"] if selection.get("ops") else ["cann"] if cann_plan else []), *(["tf"] if tf_update else [])])
+    if not changed and not cann_plan and not tf_update:
         if python_update:
             workflow_common.write(marker, before)
         if save_requested:
@@ -1129,6 +1135,9 @@ def update(c, job, selection):
             manifest = dict(before, state="ready", cann=cann,
                             cann_config=dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"])
         workflow_common.write(marker, manifest)
+        if tf_update:
+            from afxx.environment import tf_env
+            tf_env.install(c, job, upgrade=True)
     except BaseException as failure:
         workflow_common.write(marker, dict(before, state="invalid"))
         workflow_common.update_record(job / "result.json", state="failed", error=str(failure), rollback={"state": "running"})
@@ -1159,15 +1168,16 @@ def main():
     parser.add_argument("--config", required=True)
     for name in ("torch", "torch-npu", "afx", "triton-ascend", "cann"):
         parser.add_argument("--" + name)
+    parser.add_argument("--tf", action="store_true")
     parser.add_argument("--agent-cli", action="store_true")
     parser.add_argument("--ops", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     require(
-        args.mode == "update" or not any(getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")), "init does not accept update options"
+        args.mode == "update" or not any(getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "tf", "agent_cli")), "init does not accept update options"
     )
     c = workflow_config.config(args.config)
-    selection = (validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops")})
+    selection = (validate_selection({k: getattr(args, k) for k in ("torch", "torch_npu", "afx", "triton_ascend", "cann", "ops", "tf", "agent_cli")})
                  if args.mode == "update" else {})
     if args.mode == "init":
         validate(c, args.mode, None)
