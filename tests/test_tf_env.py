@@ -110,3 +110,25 @@ def test_tf_update_selection_and_upgrade_flag(tmp_path, monkeypatch, cfg):
     monkeypatch.setattr(tf_env.workflow_common, 'run', fake_run)
     tf_env.install(cfg, tmp_path, upgrade=True)
     assert '--upgrade' in calls[0]
+
+
+def test_worker_surfaces_environment_error_message(cfg, tmp_path, monkeypatch):
+    import subprocess
+    from afxx import common, jobs
+    from afxx.environment import bootstrap
+    job = tmp_path / 'job'
+    common.write(job / 'config.yaml', cfg)
+    common.write(job / 'request.json', {'command': 'update', 'updates': {'tf': True}})
+    monkeypatch.setattr(jobs.workflow_config, 'validate_config', lambda c: c)
+    monkeypatch.setattr(bootstrap, 'prepare', lambda *args: '/python')
+    def fail(*args, **kwargs):
+        common.write(job / 'result.json', {
+            'state': 'failed', 'error': 'tf_env 未启用：请配置 tf_env',
+            'error_code': 'TF_ENV_DISABLED',
+        })
+        raise subprocess.CalledProcessError(2, 'installer')
+    monkeypatch.setattr(common, 'run', fail)
+    assert jobs.worker(job) == 1
+    status = common.read(job / 'status.json')
+    assert status['error_code'] == 'TF_ENV_DISABLED'
+    assert 'tf_env 未启用' in status['error']

@@ -77,8 +77,13 @@ def worker(job):
                 )
             except subprocess.CalledProcessError:
                 report = workflow_common.read(job / "result.json") if (job / "result.json").is_file() else {}
-                if report.get("error_code"):
-                    raise workflow_common.WorkflowError(report["error_code"], report["error"], report.get("error_details"))
+                if report.get("error_code") or report.get("error"):
+                    previous_status = workflow_common.read(job / "status.json") if (job / "status.json").is_file() else {}
+                    raise workflow_common.WorkflowError(
+                        report.get("error_code") or phase_error(previous_status.get("phase")),
+                        report.get("error") or "environment command failed",
+                        report.get("error_details"),
+                    )
                 raise
         elif request["command"] == "replay":
             workflow_execution.replay(c, job, request)
