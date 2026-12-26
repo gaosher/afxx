@@ -1057,14 +1057,10 @@ def update(c, job, selection):
     workflow_common.update_record(job / "result.json", installed={
         "packages": {k: actual.get(k) for k in ("torch", "torch-npu", "autofusex", "triton-ascend")}, "cann": before["cann"]})
     tf_update = bool(selection.get("tf"))
+    tf_settings = None
     if tf_update:
-        tf_settings = c.get("tf_env")
-        if not (tf_settings and tf_settings.get("enabled")):
-            raise workflow_common.WorkflowError(
-                "TF_ENV_DISABLED",
-                "tf_env 未启用：请在配置中添加 tf_env（enabled: true；plugin_whl 指向匹配 CANN 的 npu_bridge wheel，"
-                "aarch64 还需 tensorflow_whl）后重试 afxx env update --tf。",
-            )
+        from afxx.environment import tf_env
+        tf_settings = tf_env.update_settings(c)
     python_update = bool(set(selection) & {"torch", "torch_npu", "afx", "triton_ascend"})
     if python_update:
         require(all(name in actual for name in ("torch", "torch-npu", "autofusex")),
@@ -1142,8 +1138,7 @@ def update(c, job, selection):
                             cann_config=dict(c["cann"], date=cann["date"]) if cann_plan else before["cann_config"])
         workflow_common.write(marker, manifest)
         if tf_update:
-            from afxx.environment import tf_env
-            tf_env.install(c, job, upgrade=True)
+            tf_env.install(dict(c, tf_env=tf_settings), job, upgrade=True)
     except BaseException as failure:
         workflow_common.write(marker, dict(before, state="invalid"))
         workflow_common.update_record(job / "result.json", state="failed", error=str(failure), rollback={"state": "running"})

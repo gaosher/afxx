@@ -132,3 +132,51 @@ def test_worker_surfaces_environment_error_message(cfg, tmp_path, monkeypatch):
     status = common.read(job / 'status.json')
     assert status['error_code'] == 'TF_ENV_DISABLED'
     assert 'tf_env 未启用' in status['error']
+
+
+def test_tf_update_settings_default_without_config_section(cfg):
+    assert 'tf_env' not in cfg
+    settings = tf_env.update_settings(cfg)
+    root = Path(cfg['runtime']['venv_dir']).parent / 'envs/tf'
+    assert settings == {
+        'enabled': True,
+        'root': str(root),
+        'python': None,
+        'tensorflow_whl': None,
+        'plugin_whl': None,
+        'plugin_dir': str(root / 'tfplugin'),
+        'index_url': config.package_source('python_index'),
+    }
+    cfg['tf_env'] = {
+        'enabled': False, 'root': '/mnt/work/envs/tf', 'python': None,
+        'tensorflow_whl': None, 'plugin_whl': None,
+        'plugin_dir': '/mnt/work/envs/tf/tfplugin', 'index_url': None,
+    }
+    assert tf_env.update_settings(cfg)['enabled'] is True
+    assert tf_env.update_settings(cfg)['root'] == '/mnt/work/envs/tf'
+
+
+def test_tf_installer_discovers_workspace_plugin_wheel(tmp_path, monkeypatch, cfg):
+    import platform
+    workspace = tmp_path / 'work'
+    root = workspace / 'envs/tf'
+    cfg['tf_env'] = {
+        'enabled': True, 'root': str(root), 'python': '/usr/bin/python3.7',
+        'tensorflow_whl': None, 'plugin_whl': None,
+        'plugin_dir': str(root / 'tfplugin'), 'index_url': None,
+    }
+    wheel = workspace / ('npu_bridge-1.15.0-py3-none-manylinux2014_' + platform.machine() + '.whl')
+    wheel.parent.mkdir(parents=True)
+    wheel.write_bytes(b'wheel')
+    calls = []
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / 'env.json').write_text(json.dumps({
+            'profile': 'tf', 'framework': 'TF',
+            'python': str(root / 'venv' / 'bin' / 'python'), 'tensorflow': '1.15',
+        }))
+    monkeypatch.setattr(tf_env.workflow_common, 'run', fake_run)
+    tf_env.install(cfg, tmp_path)
+    command = calls[0]
+    assert command[command.index('--plugin-whl') + 1] == str(wheel)

@@ -9,16 +9,59 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 from pathlib import Path
 
 from afxx import common as workflow_common
+from afxx import config as workflow_config
+
+
+def update_settings(c):
+    """Resolve tf_env for an explicit update --tf, even on older configs."""
+    settings = c.get("tf_env")
+    if settings:
+        return dict(settings, enabled=True)
+    root = Path(c["runtime"]["venv_dir"]).parent / "envs" / "tf"
+    return {
+        "enabled": True,
+        "root": str(root),
+        "python": None,
+        "tensorflow_whl": None,
+        "plugin_whl": None,
+        "plugin_dir": str(root / "tfplugin"),
+        "index_url": workflow_config.package_source("python_index"),
+    }
+
+
+def _find_plugin_wheel(settings):
+    if settings.get("plugin_whl"):
+        return settings["plugin_whl"]
+    plugin_dir = Path(settings["plugin_dir"])
+    if (plugin_dir / "npu_bridge").is_dir():
+        return None
+    arch = platform.machine()
+    workspace = Path(settings["root"]).parent.parent
+    if not workspace.is_dir():
+        return None
+    candidates = []
+    skip = {"venv", ".git", "node_modules", "Ascend", "python", "hdf5", "__pycache__"}
+    for directory, dirnames, filenames in os.walk(workspace):
+        dirnames[:] = [name for name in dirnames if name not in skip]
+        for name in filenames:
+            if name.startswith("npu_bridge-") and name.endswith("_" + arch + ".whl"):
+                candidates.append(Path(directory) / name)
+    return str(max(candidates, key=lambda path: path.stat().st_mtime)) if candidates else None
 
 
 def install(c, job, *, upgrade=False):
     settings = c.get("tf_env")
     if not settings or not settings["enabled"]:
         return {"state": "skipped"}
+    settings = dict(settings)
+    plugin_whl = _find_plugin_wheel(settings)
+    if plugin_whl:
+        settings["plugin_whl"] = plugin_whl
     script = Path(__file__).resolve().parents[1] / "resources" / "install_tf115_env.sh"
     workflow_common.require(script.is_file(), "TF installer is missing from afxx runtime")
     root = Path(settings["root"])
