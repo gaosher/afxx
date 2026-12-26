@@ -89,7 +89,7 @@ def test_install_never_overwrites_existing_venv(env_cfg):
     root = Path(env_cfg["runtime"]["venv_dir"])
     root.mkdir()
     (root / "keep").write_text("existing")
-    with pytest.raises(ValueError, match="nonexistent"):
+    with pytest.raises(ValueError, match="目标 venv 已存在"):
         e.install(env_cfg, root.parent)
     assert (root / "keep").read_text() == "existing"
 
