@@ -59,10 +59,28 @@ def fields(text):
     }
 
 
+def npu_smi_binary():
+    """Locate npu-smi in PATH or standard CANN/driver installation paths."""
+    found = shutil.which("npu-smi")
+    if found:
+        return found
+    for path in (
+        "/usr/local/Ascend/driver/tools/npu-smi",
+        "/usr/local/Ascend/driver/bin/npu-smi",
+        "/usr/local/bin/npu-smi",
+        "/usr/local/sbin/npu-smi",
+        "/usr/bin/npu-smi",
+    ):
+        candidate = Path(path)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def driver_library_dirs():
     """Find installed driver libraries without scanning unrelated filesystems."""
     roots = []
-    smi = shutil.which("npu-smi")
+    smi = npu_smi_binary()
     if smi:
         roots.append(Path(smi).resolve().parent.parent)
     info = Path("/etc/ascend_install.info")
@@ -97,7 +115,11 @@ def npu_smi_environment(cfg):
 
 def detect_ops(cfg):
     env = npu_smi_environment(cfg)
-    mapping = workflow_common.capture(["npu-smi", "info", "-m"], env=env)
+    smi = npu_smi_binary() or "npu-smi"
+    try:
+        mapping = workflow_common.capture([smi, "info", "-m"], env=env)
+    except FileNotFoundError:
+        workflow_common.require(False, "npu-smi not found in PATH or standard Ascend driver paths; install/configure the NPU driver or add its tools directory to PATH")
     chips = set()
     for line in mapping.splitlines():
         match = re.match(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)", line)
@@ -108,7 +130,7 @@ def detect_ops(cfg):
     for board, chip in sorted(chips):
         info = fields(
             workflow_common.capture(
-                ["npu-smi", "info", "-t", "board", "-i", board, "-c", chip], env=env
+                [smi, "info", "-t", "board", "-i", board, "-c", chip], env=env
             )
         )
         name = info.get("Chip Name", "").replace(" ", "")
