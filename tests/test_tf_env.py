@@ -208,3 +208,34 @@ def test_tf_installer_removes_stale_venv_symlink():
     script = Path('afxx/resources/install_tf115_env.sh').read_text()
     assert 'if [[ -L "$VENV" && ! -x "$VENV/bin/python" ]]' in script
     assert 'rm -f "$VENV"' in script
+
+
+def test_tf_install_syncs_autofusex_testdev_config(tmp_path, monkeypatch, cfg):
+    root = tmp_path / "tf"
+    home = tmp_path / "autofusex-home"
+    home.mkdir()
+    (home / "testdev.json").write_text(json.dumps({"inductor_python": "/opt/torch/python", "other": 1}))
+    cfg["tf_env"] = {
+        "enabled": True, "root": str(root), "python": "/usr/bin/python3.7",
+        "tensorflow_whl": None, "plugin_whl": "/packages/npu_bridge-1.15.0.whl",
+        "plugin_dir": str(root / "tfplugin"), "index_url": None,
+    }
+    python = root / "venv" / "bin" / "python"
+    def fake_run(argv, **kwargs):
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text("")
+        (root / "env.json").write_text(json.dumps({
+            "profile": "tf", "framework": "TF", "python": str(python),
+            "tensorflow": "1.15", "tf_plugin_dir": str(root / "tfplugin"),
+        }))
+    monkeypatch.setenv("AUTOFUSEX_HOME", str(home))
+    monkeypatch.setattr(tf_env.workflow_common, "run", fake_run)
+    tf_env.install(cfg, tmp_path)
+    data = json.loads((home / "testdev.json").read_text())
+    assert data["inductor_python"] == "/opt/torch/python"
+    assert data["other"] == 1
+    assert data["tf_python"] == str(python)
+    assert data["tf_plugin"] == str(root / "tfplugin")
+    assert data["frameworks"]["TF"] == {
+        "python": str(python), "plugin": str(root / "tfplugin"),
+    }

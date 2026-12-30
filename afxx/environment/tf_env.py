@@ -75,6 +75,59 @@ def _find_tensorflow_wheel(settings):
     return _find_wheel(settings, "tensorflow-1.15")
 
 
+def _autofusex_home():
+    override = os.environ.get("AUTOFUSEX_HOME")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_DATA_HOME")
+    directory = (Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share") / "autofusex"
+    pointer = directory / "active-home.json"
+    if pointer.is_file():
+        try:
+            value = json.loads(pointer.read_text(encoding="utf-8"))
+            if value.get("version") == 1 and isinstance(value.get("home"), str):
+                home = Path(value["home"])
+                if home.is_absolute():
+                    return home
+        except (OSError, ValueError):
+            pass
+    return directory
+
+
+def _sync_autofusex_testdev(report, settings):
+    home = _autofusex_home()
+    if not home.is_dir():
+        return
+    python = report.get("python")
+    if not python or not Path(python).is_file():
+        return
+    plugin = report.get("tf_plugin_dir") or settings.get("plugin_dir")
+    path = home / "testdev.json"
+    data = {}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return
+        if not isinstance(data, dict):
+            return
+    data["tf_python"] = python
+    if plugin:
+        data["tf_plugin"] = plugin
+    frameworks = data.get("frameworks")
+    frameworks = dict(frameworks) if isinstance(frameworks, dict) else {}
+    entry = frameworks.get("TF")
+    entry = dict(entry) if isinstance(entry, dict) else {}
+    entry["python"] = python
+    if plugin:
+        entry["plugin"] = plugin
+    frameworks["TF"] = entry
+    data["frameworks"] = frameworks
+    temp = path.with_name("." + path.name + ".tmp")
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
 def install(c, job, *, upgrade=False):
     settings = c.get("tf_env")
     if not settings or not settings["enabled"]:
@@ -120,5 +173,6 @@ def install(c, job, *, upgrade=False):
         and report.get("python") == str(root / "venv" / "bin" / "python"),
         "TF 环境清单不完整或路径不匹配",
     )
+    _sync_autofusex_testdev(report, settings)
     workflow_common.update_record(job / "result.json", tf_environment=dict(report, state="ready"))
     return dict(report, state="ready")
