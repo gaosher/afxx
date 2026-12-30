@@ -986,6 +986,9 @@ def test_builtin_ops_mapping_survives_user_additions(cfg, extra):
     raw["cann"] = {} if extra is None else {"ops_compatibility": extra}
     assert workflow_config.normalize_config(raw)["cann"]["ops_compatibility"] == {
         "Ascend910_9362": "A3",
+        "910B3": "910b", "Ascend910B3": "910b", "910B": "910b", "Ascend910B": "910b",
+        "910B1": "910b", "Ascend910B1": "910b", "910B2": "910b", "Ascend910B2": "910b",
+        "910B4": "910b", "Ascend910B4": "910b", "910B2C": "910b", "Ascend910B2C": "910b",
         **(extra or {}),
     }
 

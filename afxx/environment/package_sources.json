@@ -3,7 +3,19 @@
   "torch_npu_daily": "https://pytorch-package.obs.cn-north-4.myhuaweicloud.com/pta/Daily/v{version}/{date}.1/pytorch_v{version}_{python_tag}.tar.gz",
   "cann_repository": "https://ascend.devcloud.huaweicloud.com/artifactory/cann-run-mirror/software/master/",
   "ops_compatibility": {
-    "Ascend910_9362": "A3"
+    "Ascend910_9362": "A3",
+    "910B3": "910b",
+    "Ascend910B3": "910b",
+    "910B": "910b",
+    "Ascend910B": "910b",
+    "910B1": "910b",
+    "Ascend910B1": "910b",
+    "910B2": "910b",
+    "Ascend910B2": "910b",
+    "910B4": "910b",
+    "Ascend910B4": "910b",
+    "910B2C": "910b",
+    "Ascend910B2C": "910b"
   },
   "uv_metadata": "https://pypi.org/pypi/uv/{version}/json",
   "triton_ascend_nightly_index": "https://mirrors.huaweicloud.com/ascend/repos/pypi/nightly",
